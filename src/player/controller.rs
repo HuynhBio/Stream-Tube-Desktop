@@ -562,6 +562,7 @@ impl Player {
             "af".into(),
             audio_filter(&s.eq_preset, s.normalize_volume, self.streams.as_ref().and_then(|i| i.loudness_db)),
         ));
+        opts_owned.push(("vf".into(), rotation_filter(self.rotation).into()));
         // Embedded libmpv can have no default cache directory.
         let cache_dir = store::data_dir().join("playback-cache");
         let cache_dir = match std::fs::create_dir_all(&cache_dir) {
@@ -1522,9 +1523,10 @@ impl Player {
         }
         self.hold_picture = Some(mpv.presented_frames());
         let s = store::settings_snapshot();
-        // The static loudness offset belongs to this video, so refresh the
-        // filter chain before a new file starts; it costs no lookahead.
+        // The static loudness offset and per-video rotation belong to this video,
+        // so refresh both filter chains before a new file starts.
         mpv.set("af", &audio_filter(&s.eq_preset, s.normalize_volume, info.loudness_db));
+        mpv.set("vf", rotation_filter(self.rotation));
         let is_short = self.video.as_ref().is_some_and(|v| v.is_short) && !info.is_live;
         let selection = streams::playback_stream(
             &info,
@@ -1575,7 +1577,7 @@ impl Player {
             return;
         };
         let was_paused = self.paused;
-        let mut opts = vec![format!("speed={}", self.speed), format!("video-rotate={}", self.rotation)];
+        let mut opts = vec![format!("speed={}", self.speed)];
         if self.recovering_picture {
             opts.push("hwdec=no".into());
         } else if info.hls_only && !info.is_live {
@@ -2295,9 +2297,18 @@ impl Player {
     }
 
     pub fn set_rotation(&mut self, degrees: u16) {
+        let degrees = degrees % 360;
+        if self.rotation == degrees {
+            return;
+        }
         self.rotation = degrees;
+        self.auto_crop = Default::default();
         if let Some(mpv) = &self.mpv {
-            mpv.set("video-rotate", &degrees.to_string());
+            mpv.set("vf", rotation_filter(degrees));
+            if self.paused && !self.loading && !self.is_live() {
+                let _ = mpv.command(&["seek", "0", "relative+exact"]);
+            }
+            mpv.redraw();
         }
     }
 
@@ -3032,15 +3043,39 @@ fn rotation_for_video(current_id: Option<&str>, next_id: &str, rotation: u16) ->
     if current_id == Some(next_id) { rotation } else { 0 }
 }
 
+/// mpv `vf` chain for per-video rotation.
+///
+/// Stream Tube renders through libmpv's software render API (`"sw"`), whose
+/// `libswscale` path does not apply VO-level `video-rotate`. Rotating in `vf`
+/// transforms the decoded frame before rendering, updates `dwidth`/`dheight`
+/// for aspect layout, and keeps subtitles upright.
+fn rotation_filter(degrees: u16) -> &'static str {
+    match degrees % 360 {
+        90 => "transpose=1",
+        180 => "hflip,vflip",
+        270 => "transpose=2",
+        _ => "",
+    }
+}
+
 #[cfg(test)]
 mod rotation_tests {
-    use super::rotation_for_video;
+    use super::{rotation_filter, rotation_for_video};
 
     #[test]
     fn rotation_belongs_to_the_current_video() {
         assert_eq!(rotation_for_video(Some("a"), "a", 270), 270);
         assert_eq!(rotation_for_video(Some("a"), "b", 270), 0);
         assert_eq!(rotation_for_video(None, "b", 270), 0);
+    }
+
+    #[test]
+    fn rotation_maps_to_mpv_video_filters() {
+        assert_eq!(rotation_filter(0), "");
+        assert_eq!(rotation_filter(90), "transpose=1");
+        assert_eq!(rotation_filter(180), "hflip,vflip");
+        assert_eq!(rotation_filter(270), "transpose=2");
+        assert_eq!(rotation_filter(360), "");
     }
 }
 
