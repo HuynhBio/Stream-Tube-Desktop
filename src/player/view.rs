@@ -330,7 +330,6 @@ enum Menu {
     Audio,
     Equalizer,
     Aspect,
-    Rotation,
     AudioOnly,
     Ambient,
     Annotations,
@@ -1974,6 +1973,8 @@ impl PlayerView {
         let p = pal(cx);
         let pl = self.player.read(cx);
         let paused = pl.paused;
+        let audio_only = pl.audio_only;
+        let rotation = pl.rotation;
         let volume = pl.volume;
         let muted = pl.muted;
         let segments = pl.segments.clone();
@@ -2465,6 +2466,24 @@ impl PlayerView {
                     })),
                 )
             })
+            .when(!audio_only, |d| {
+                let tip = if rotation == 0 {
+                    translate("Video rotation").to_string()
+                } else {
+                    format!("{} ({rotation}°)", translate("Video rotation"))
+                };
+                d.child(
+                    ctl_btn("c-rotate", "rotate-cw")
+                        .tooltip(move |window, cx| component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.player.update(cx, |p, cx| {
+                                p.cycle_rotation();
+                                cx.notify();
+                            });
+                            this.poke(cx);
+                        })),
+                )
+            })
             .child(ctl_btn("c-settings", "settings").when(self.menu.is_none(), |b| b.tooltip(|window, cx| component::tooltip::Tooltip::new(translate("Settings")).build(window, cx))).on_click(cx.listener(|this, _, _, cx| {
                 // a mouse-down here already closed an open menu (outside click); don't reopen it
                 let just_closed = this.menu_closed_at.elapsed() < std::time::Duration::from_millis(400);
@@ -2767,7 +2786,6 @@ impl PlayerView {
                     .when(!audio_only, |d| {
                         let cur = translate(aspect::label(&store::settings_snapshot().aspect_mode)).to_string();
                         d.child(row("m-ar".into(), Some("ratio"), translate("Aspect ratio").into(), Some(cur), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Aspect); cx.notify() })))
-                            .child(row("m-rotation".into(), Some("rotate-cw"), translate("Video rotation").into(), Some(format!("{}°", pl.rotation)), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Rotation); cx.notify() })))
                     })
                     .child({
                         let ambient = store::settings_snapshot().ambient_mode;
@@ -3158,17 +3176,6 @@ impl PlayerView {
                         t.player.read(cx).restyle_captions();
                         // back to the list, like youtube.com, to change something else
                         t.menu = Some(Menu::CaptionOptions);
-                        cx.notify();
-                    })));
-                }
-            }
-            Menu::Rotation => {
-                let current = self.player.read(cx).rotation;
-                panel = panel.child(header("Video rotation", Menu::Main, cx));
-                for degrees in [0, 90, 180, 270] {
-                    panel = panel.child(row(format!("rotate-{degrees}").into(), None, format!("{degrees}°"), None, current == degrees).on_click(cx.listener(move |t, _, _, cx| {
-                        t.player.update(cx, |p, cx| { p.set_rotation(degrees); cx.notify() });
-                        t.menu = None;
                         cx.notify();
                     })));
                 }

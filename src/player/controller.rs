@@ -2296,6 +2296,12 @@ impl Player {
         self.set_speed(next * 0.25);
     }
 
+    pub fn cycle_rotation(&mut self) -> u16 {
+        let next = next_rotation(self.rotation);
+        self.set_rotation(next);
+        next
+    }
+
     pub fn set_rotation(&mut self, degrees: u16) {
         let degrees = degrees % 360;
         if self.rotation == degrees {
@@ -3043,6 +3049,15 @@ fn rotation_for_video(current_id: Option<&str>, next_id: &str, rotation: u16) ->
     if current_id == Some(next_id) { rotation } else { 0 }
 }
 
+fn next_rotation(degrees: u16) -> u16 {
+    match degrees % 360 {
+        0 => 90,
+        90 => 180,
+        180 => 270,
+        _ => 0,
+    }
+}
+
 /// mpv `vf` chain for per-video rotation.
 ///
 /// Stream Tube renders through libmpv's software render API (`"sw"`), whose
@@ -3060,13 +3075,22 @@ fn rotation_filter(degrees: u16) -> &'static str {
 
 #[cfg(test)]
 mod rotation_tests {
-    use super::{rotation_filter, rotation_for_video};
+    use super::{next_rotation, rotation_filter, rotation_for_video};
 
     #[test]
     fn rotation_belongs_to_the_current_video() {
         assert_eq!(rotation_for_video(Some("a"), "a", 270), 270);
         assert_eq!(rotation_for_video(Some("a"), "b", 270), 0);
         assert_eq!(rotation_for_video(None, "b", 270), 0);
+    }
+
+    #[test]
+    fn rotation_cycles_through_right_angles() {
+        assert_eq!(next_rotation(0), 90);
+        assert_eq!(next_rotation(90), 180);
+        assert_eq!(next_rotation(180), 270);
+        assert_eq!(next_rotation(270), 0);
+        assert_eq!(next_rotation(360), 90);
     }
 
     #[test]
