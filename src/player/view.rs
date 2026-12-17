@@ -337,6 +337,48 @@ enum Menu {
     CaptionOptions,
     CaptionPick(CapField),
     CaptionSize,
+    Download,
+    DownloadVideo,
+    DownloadAudio,
+    DownloadSub,
+}
+
+#[derive(Clone, Debug)]
+struct DownloadSelection {
+    video_id: String,
+    video_format: String,
+    audio_kbps: u32,
+    audio_only: bool,
+    subtitle: Option<usize>,
+}
+
+impl Default for DownloadSelection {
+    fn default() -> Self {
+        Self {
+            video_id: String::new(),
+            video_format: "1080".into(),
+            audio_kbps: 0,
+            audio_only: false,
+            subtitle: None,
+        }
+    }
+}
+
+fn download_video_label(format: &str) -> String {
+    match format {
+        "best" => translate("Best").into(),
+        "mp4" => "MP4 1080p".into(),
+        f if f.starts_with("mp4-") => format!("MP4 {}p", &f[4..]),
+        h if !h.is_empty() && h.chars().all(|c| c.is_ascii_digit()) => format!("{h}p"),
+        other => other.to_string(),
+    }
+}
+
+fn download_audio_label(kbps: u32) -> String {
+    match kbps {
+        0 => translate("Best").into(),
+        k => format!("{k} kbps"),
+    }
 }
 
 /// One caption look setting, picked from Subtitles/CC > Options (saved with the settings).
@@ -361,6 +403,7 @@ pub struct PlayerView {
     show_until: Instant,
     hovering: bool,
     menu: Option<Menu>,
+    dl: DownloadSelection,
     /// the whole player, measured each frame (captions sit above the controls)
     root_bounds: Rc<Cell<Bounds<Pixels>>>,
     menu_closed_at: std::time::Instant,
@@ -411,6 +454,7 @@ impl PlayerView {
             show_until: Instant::now() + Duration::from_secs(3),
             hovering: false,
             menu: None,
+            dl: DownloadSelection::default(),
             root_bounds: Rc::new(Cell::new(Bounds::default())),
             menu_closed_at: std::time::Instant::now() - std::time::Duration::from_secs(5),
             seek_bounds: Rc::new(Cell::new(Bounds::default())),
@@ -436,6 +480,24 @@ impl PlayerView {
             hover_annotation: None,
             controls_shown: true,
             _sub: sub,
+        }
+    }
+
+    fn sync_download_selection(&mut self, cx: &Context<Self>) {
+        let video_id = self.player.read(cx).video.as_ref().map(|v| v.id.clone()).unwrap_or_default();
+        if self.dl.video_id.is_empty() {
+            let saved = store::settings_snapshot().download_format.clone();
+            if saved == "audio" {
+                self.dl.audio_only = true;
+                self.dl.video_format = "1080".into();
+            } else if !saved.is_empty() && !crate::downloads::TRANSCRIPTS.iter().any(|(f, _)| *f == saved) {
+                self.dl.audio_only = false;
+                self.dl.video_format = saved;
+            }
+        }
+        if self.dl.video_id != video_id {
+            self.dl.video_id = video_id;
+            self.dl.subtitle = None;
         }
     }
 
@@ -1989,7 +2051,10 @@ impl PlayerView {
         let has_next = pl.queue_pos.map(|i| i + 1 < pl.queue.len()).unwrap_or(false)
             || crate::player::controller::player(cx) == self.player && crate::ui::app::has_autoplay_next(cx);
         let chapter_title = pl.current_chapter().map(|c| c.title.clone());
-        let is_live = pl.streams.as_ref().map(|s| s.is_live).unwrap_or(false);
+        let is_live = pl.streams.as_ref().map(|s| s.is_live).unwrap_or(false)
+            || pl.video.as_ref().is_some_and(|v| v.is_live);
+        let dl_video_id = pl.video.as_ref().map(|v| v.id.clone());
+        let dl_state = dl_video_id.as_deref().and_then(|id| crate::downloads::video_state(id, cx));
         let sb_show = store::settings_snapshot().sponsorblock;
         let sb_actions = store::settings_snapshot().sb_actions.clone();
         let frac = if duration > 0.0 { (time / duration) as f32 } else { 0.0 };
@@ -2481,6 +2546,30 @@ impl PlayerView {
                                 cx.notify();
                             });
                             this.poke(cx);
+                        })),
+                )
+            })
+            .when(!is_live && dl_video_id.is_some(), |d| {
+                let dl_icon = if dl_state == Some(true) { "check" } else { "download" };
+                let dl_tip = match dl_state {
+                    Some(true) => "Downloaded",
+                    Some(false) => "Downloading…",
+                    None => "Download",
+                };
+                d.child(
+                    ctl_btn("c-download", dl_icon)
+                        .when(self.menu.is_none(), |b| {
+                            b.tooltip(move |window, cx| component::tooltip::Tooltip::new(translate(dl_tip)).build(window, cx))
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let just_closed = this.menu_closed_at.elapsed() < std::time::Duration::from_millis(400);
+                            if this.menu.is_some() || just_closed {
+                                this.menu = None;
+                            } else {
+                                this.sync_download_selection(cx);
+                                this.menu = Some(Menu::Download);
+                            }
+                            cx.notify();
                         })),
                 )
             })
@@ -3188,6 +3277,207 @@ impl PlayerView {
                         t.menu = None;
                         set_aspect_mode(value, cx);
                     })));
+                }
+            }
+            Menu::Download => {
+                let video = pl.video.clone();
+                let captions = pl.streams.as_ref().map(|s| s.captions.clone()).unwrap_or_default();
+                let dl_video = self.dl.video_format.clone();
+                let dl_audio_kbps = self.dl.audio_kbps;
+                let dl_audio_only = self.dl.audio_only;
+                let dl_sub = self.dl.subtitle.filter(|&i| i < captions.len());
+                let auto_label = translate(" (auto-generated)");
+                let sub_value = match dl_sub {
+                    Some(i) => {
+                        let c = &captions[i];
+                        format!("{}{}", c.name, if c.auto && needs_auto_label(&c.name, &c.lang, auto_label) { auto_label } else { "" })
+                    }
+                    None => translate("Off").into(),
+                };
+                let accent = pal(cx).accent;
+                panel = panel
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_4()
+                            .h_10()
+                            .border_b_1()
+                            .border_color(hsla(0., 0., 1., 0.2))
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(white())
+                            .child(icon("download").size_4().text_color(white()))
+                            .child(translate("Download").to_string()),
+                    )
+                    .child(
+                        div()
+                            .id("dl-audio-only")
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .px_4()
+                            .h_10()
+                            .w_full()
+                            .cursor_pointer()
+                            .text_sm()
+                            .text_color(white())
+                            .hover(|s| s.bg(hsla(0., 0., 1., 0.1)))
+                            .child(div().w_5().child(icon("music").size_5().text_color(white())))
+                            .child(div().flex_1().child(translate("Audio only").to_string()))
+                            .child(div().text_color(if dl_audio_only { accent } else { hsla(0., 0., 1., 0.7) }).font_weight(if dl_audio_only { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(translate(if dl_audio_only { "On" } else { "Off" }).to_string()))
+                            .on_click(cx.listener(|t, _, _, cx| {
+                                t.dl.audio_only = !t.dl.audio_only;
+                                cx.notify();
+                            })),
+                    )
+                    .when(!dl_audio_only, |d| {
+                        let label = download_video_label(&dl_video);
+                        d.child(
+                            row("dl-video-q".into(), Some("film"), translate("Quality").into(), Some(label), false)
+                                .on_click(cx.listener(|t, _, _, cx| {
+                                    t.menu = Some(Menu::DownloadVideo);
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .child(
+                        row("dl-audio-q".into(), Some("volume-2"), translate("Audio").into(), Some(download_audio_label(dl_audio_kbps)), false)
+                            .on_click(cx.listener(|t, _, _, cx| {
+                                t.menu = Some(Menu::DownloadAudio);
+                                cx.notify();
+                            })),
+                    )
+                    .when(!captions.is_empty(), |d| {
+                        d.child(
+                            row("dl-sub".into(), Some("captions"), translate("Subtitles/CC").into(), Some(sub_value), false)
+                                .on_click(cx.listener(|t, _, _, cx| {
+                                    t.menu = Some(Menu::DownloadSub);
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .when_some(video, |d, video| {
+                        let track = dl_sub.and_then(|i| captions.get(i).cloned());
+                        let fmt = crate::downloads::custom_format(&dl_video, dl_audio_only, dl_audio_kbps);
+                        d.child(
+                            div().px_3().pt_2().pb_1().child(
+                                div()
+                                    .id("dl-start")
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap_2()
+                                    .h_9()
+                                    .w_full()
+                                    .rounded_lg()
+                                    .bg(accent)
+                                    .hover(|s| s.opacity(0.9))
+                                    .cursor_pointer()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(white())
+                                    .child(icon("download").size_4().text_color(white()))
+                                    .child(translate("Download").to_string())
+                                    .on_click(cx.listener(move |t, _, _, cx| {
+                                        t.menu = None;
+                                        crate::downloads::start_with_subtitle(video.clone(), fmt.clone(), track.clone(), cx);
+                                        cx.notify();
+                                    })),
+                            ),
+                        )
+                    });
+            }
+            Menu::DownloadVideo => {
+                let cur = self.dl.video_format.clone();
+                let mut quals: Vec<(u32, f64)> = pl
+                    .available_qualities()
+                    .into_iter()
+                    .filter(|&q| q > 0)
+                    .map(|q| (q, pl.quality_fps(q)))
+                    .collect();
+                if quals.is_empty() {
+                    quals = [2160, 1440, 1080, 720, 480, 360].into_iter().map(|q| (q, 0.0)).collect();
+                }
+                panel = panel
+                    .child(header("Quality", Menu::Download, cx))
+                    .child(
+                        row("dlv-best".into(), None, translate("Best available (up to 4K, large files)").into(), None, cur == "best")
+                            .on_click(cx.listener(|t, _, _, cx| {
+                                t.dl.video_format = "best".into();
+                                t.menu = Some(Menu::Download);
+                                cx.notify();
+                            })),
+                    );
+                for (q, fps) in quals {
+                    let id_str = q.to_string();
+                    let active = cur == id_str;
+                    panel = panel.child(
+                        row(SharedString::from(format!("dlv-{q}")), None, quality_label(q, fps), None, active)
+                            .on_click(cx.listener(move |t, _, _, cx| {
+                                t.dl.video_format = id_str.clone();
+                                t.menu = Some(Menu::Download);
+                                cx.notify();
+                            })),
+                    );
+                }
+                panel = panel.child(div().my_1().h(px(1.)).bg(hsla(0., 0., 1., 0.15)));
+                for &(code, label) in &[
+                    ("mp4", "MP4 (H.264 + AAC, 1080p)"),
+                    ("mp4-720", "MP4 (H.264 + AAC, 720p)"),
+                    ("mp4-480", "MP4 (H.264 + AAC, 480p)"),
+                    ("mp4-360", "MP4 (H.264 + AAC, 360p)"),
+                ] {
+                    let active = cur == code;
+                    panel = panel.child(
+                        row(SharedString::from(format!("dlv-{code}")), None, translate(label).into(), None, active)
+                            .on_click(cx.listener(move |t, _, _, cx| {
+                                t.dl.video_format = code.into();
+                                t.menu = Some(Menu::Download);
+                                cx.notify();
+                            })),
+                    );
+                }
+            }
+            Menu::DownloadAudio => {
+                let cur = self.dl.audio_kbps;
+                panel = panel.child(header("Audio", Menu::Download, cx));
+                for &(kbps, label) in crate::downloads::AUDIO_QUALITIES {
+                    panel = panel.child(
+                        row(SharedString::from(format!("dla-{kbps}")), None, translate(label).into(), None, cur == kbps)
+                            .on_click(cx.listener(move |t, _, _, cx| {
+                                t.dl.audio_kbps = kbps;
+                                t.menu = Some(Menu::Download);
+                                cx.notify();
+                            })),
+                    );
+                }
+            }
+            Menu::DownloadSub => {
+                let tracks = pl.streams.as_ref().map(|s| s.captions.clone()).unwrap_or_default();
+                let cur = self.dl.subtitle.filter(|&i| i < tracks.len());
+                let auto_label = translate(" (auto-generated)");
+                panel = panel
+                    .child(header("Subtitles/CC", Menu::Download, cx))
+                    .child(
+                        row("dls-off".into(), None, translate("Off").into(), None, cur.is_none())
+                            .on_click(cx.listener(|t, _, _, cx| {
+                                t.dl.subtitle = None;
+                                t.menu = Some(Menu::Download);
+                                cx.notify();
+                            })),
+                    );
+                for (i, c) in tracks.iter().enumerate() {
+                    let label = format!("{}{}", c.name, if c.auto && needs_auto_label(&c.name, &c.lang, auto_label) { auto_label } else { "" });
+                    panel = panel.child(
+                        row(SharedString::from(format!("dls-{i}")), None, label, None, cur == Some(i))
+                            .on_click(cx.listener(move |t, _, _, cx| {
+                                t.dl.subtitle = Some(i);
+                                t.menu = Some(Menu::Download);
+                                cx.notify();
+                            })),
+                    );
                 }
             }
         }

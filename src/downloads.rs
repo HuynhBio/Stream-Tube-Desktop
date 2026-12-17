@@ -57,6 +57,50 @@ pub const FORMATS: &[(&str, &str, bool)] = &[
     ("audio", "Audio only", true),
 ];
 
+/// Audio bitrate caps for custom downloads: (max kbps, label). `0` = best available.
+pub const AUDIO_QUALITIES: &[(u32, &str)] = &[
+    (0, "Best"),
+    (160, "High (160 kbps)"),
+    (128, "Medium (128 kbps)"),
+    (64, "Low (64 kbps)"),
+];
+
+fn split_format(format: &str) -> (&str, Option<u32>) {
+    match format.split_once('@') {
+        Some((base, kbps)) => (base, kbps.parse::<u32>().ok().filter(|&k| k > 0)),
+        None => (format, None),
+    }
+}
+
+fn is_audio_format(format: &str) -> bool {
+    split_format(format).0 == "audio"
+}
+
+/// Builds a download format identifier combining video quality (or audio-only)
+/// with an optional audio bitrate cap in kbps (`0` = best available).
+pub fn custom_format(video: &str, audio_only: bool, audio_kbps: u32) -> String {
+    let base = if audio_only { "audio" } else { video };
+    if audio_kbps == 0 {
+        base.to_string()
+    } else {
+        format!("{base}@{audio_kbps}")
+    }
+}
+
+/// Human-readable label for a job's `format` identifier on the Downloads page.
+pub fn format_display(format: &str) -> String {
+    let (base, audio_kbps) = split_format(format);
+    let main = if !base.is_empty() && base.chars().all(|c| c.is_ascii_digit()) {
+        format!("{base}p")
+    } else {
+        base.to_string()
+    };
+    match audio_kbps {
+        Some(kbps) => format!("{main} · {kbps} kbps"),
+        None => main,
+    }
+}
+
 /// Where a video stands in the download list: `Some(true)` once a finished
 /// download's file is still on disk, `Some(false)` while one is queued or running.
 pub fn video_state(id: &str, cx: &App) -> Option<bool> {
@@ -109,6 +153,38 @@ pub fn start(video: VideoItem, format: Option<String>, cx: &mut App) {
     start_with_track(video, format, None, cx);
 }
 
+/// Starts a video/audio download and, when selected, its `.srt` subtitle track,
+/// asking for the download folder at most once.
+pub(crate) fn start_with_subtitle(video: VideoItem, format: String, subtitle: Option<CaptionTrack>, cx: &mut App) {
+    if !store::settings_snapshot().download_dir_chosen {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(translate("Save downloads here").into()),
+        });
+        cx.spawn(async move |cx| {
+            let picked = rx.await.ok().and_then(|r| r.ok()).flatten().and_then(|p| p.into_iter().next());
+            let _ = cx.update(|cx| match picked {
+                Some(dir) => {
+                    store::update_settings(|s| {
+                        s.download_dir = dir.to_string_lossy().into_owned();
+                        s.download_dir_chosen = true;
+                    });
+                    start_with_subtitle(video, format, subtitle, cx);
+                }
+                None => toast(cx, translate("Download cancelled")),
+            });
+        })
+        .detach();
+        return;
+    }
+    start(video.clone(), Some(format), cx);
+    if let Some(track) = subtitle {
+        start_with_track(video, Some("srt".into()), Some(track), cx);
+    }
+}
+
 pub(crate) fn start_with_track(video: VideoItem, format: Option<String>, track: Option<CaptionTrack>, cx: &mut App) {
     // First download: ask where to save (once), like a browser does.
     if !store::settings_snapshot().download_dir_chosen {
@@ -137,7 +213,7 @@ pub(crate) fn start_with_track(video: VideoItem, format: Option<String>, track: 
     let fmt = format.unwrap_or_else(|| store::settings_snapshot().download_format.clone());
     // without yt-dlp only 360p (one combined stream) or audio can be saved
     let transcript = TRANSCRIPTS.iter().any(|(format, _)| *format == fmt);
-    if !transcript && fmt != "audio" && fmt != "single" && streams::ytdlp_path().is_none() {
+    if !transcript && !is_audio_format(&fmt) && fmt != "single" && streams::ytdlp_path().is_none() {
         if YTDLP_FETCHING.load(Ordering::SeqCst) {
             PENDING.lock().push((video, Some(fmt)));
             return;
@@ -160,7 +236,7 @@ pub(crate) fn start_with_track(video: VideoItem, format: Option<String>, track: 
         return;
     }
     // separate video + audio streams need FFmpeg to be joined into one file
-    if !transcript && fmt != "audio" && fmt != "single" && streams::ytdlp_path().is_some() && ffmpeg_path().is_none() {
+    if !transcript && !is_audio_format(&fmt) && fmt != "single" && streams::ytdlp_path().is_some() && ffmpeg_path().is_none() {
         if FFMPEG_FETCHING.load(Ordering::SeqCst) {
             // queued behind the FFmpeg download
             PENDING.lock().push((video, Some(fmt)));
@@ -308,24 +384,39 @@ fn custom_name(video: &crate::api::types::VideoItem, template: &str) -> Option<S
 
 /// yt-dlp's format selector for a download format.
 fn ytdlp_format(format: &str) -> String {
-    match format {
-        "audio" => "bestaudio[ext=m4a]/bestaudio".to_string(),
+    let (base, audio_kbps) = split_format(format);
+    match base {
+        "audio" => match audio_kbps {
+            Some(k) => format!("bestaudio[abr<={k}][ext=m4a]/bestaudio[abr<={k}]/bestaudio[ext=m4a]/bestaudio"),
+            None => "bestaudio[ext=m4a]/bestaudio".to_string(),
+        },
         // one file with video and audio (no FFmpeg needed)
         "single" => "b".to_string(),
         // H.264 + AAC in an MP4 file, which TVs and older players can open (#301).
         // Both fallbacks keep the promise: the first prefers the right codecs in
         // an MP4 container, the second takes a muxed MP4 instead of VP9/AV1.
-        "mp4" => mp4_format(1080),
+        "mp4" => mp4_format(1080, audio_kbps),
         // the smaller MP4 choices, "mp4-720" and so on (#434)
-        f if f.starts_with("mp4-") => mp4_format(f[4..].parse().unwrap_or(1080)),
-        "best" => "bv*+ba/b".to_string(),
-        h => format!("bv*[height<={h}]+ba/b[height<={h}]/b"),
+        f if f.starts_with("mp4-") => mp4_format(f[4..].parse().unwrap_or(1080), audio_kbps),
+        "best" => match audio_kbps {
+            Some(k) => format!("bv*+ba[abr<={k}]/bv*+ba/b"),
+            None => "bv*+ba/b".to_string(),
+        },
+        h => match audio_kbps {
+            Some(k) => format!("bv*[height<={h}]+ba[abr<={k}]/bv*[height<={h}]+ba/b[height<={h}]/b"),
+            None => format!("bv*[height<={h}]+ba/b[height<={h}]/b"),
+        },
     }
 }
 
-/// The MP4 format selector capped at `height`, see [`ytdlp_format`].
-fn mp4_format(height: u16) -> String {
-    format!("bv*[height<={height}][vcodec^=avc1][ext=mp4]+ba[acodec^=mp4a][ext=m4a]/b[height<={height}][ext=mp4]")
+/// The MP4 format selector capped at `height` (and optional audio bitrate cap), see [`ytdlp_format`].
+fn mp4_format(height: u16, audio_kbps: Option<u32>) -> String {
+    match audio_kbps {
+        Some(k) => format!(
+            "bv*[height<={height}][vcodec^=avc1][ext=mp4]+ba[abr<={k}][acodec^=mp4a][ext=m4a]/bv*[height<={height}][vcodec^=avc1][ext=mp4]+ba[acodec^=mp4a][ext=m4a]/b[height<={height}][ext=mp4]"
+        ),
+        None => format!("bv*[height<={height}][vcodec^=avc1][ext=mp4]+ba[acodec^=mp4a][ext=m4a]/b[height<={height}][ext=mp4]"),
+    }
 }
 
 fn run_job(job: &Job, track: Option<&CaptionTrack>, cancel: &AtomicBool, progress: &dyn Fn(f32, &str)) -> anyhow::Result<String> {
@@ -507,8 +598,21 @@ fn ytdlp_run(bin: &str, dir: &std::path::Path, url: &str, fmt: &str, s: &store::
 /// Without yt-dlp: progressive (muxed) stream or audio-only stream.
 fn native_download(job: &Job, dir: &std::path::Path, name: Option<&str>, cancel: &AtomicBool, progress: &dyn Fn(f32, &str)) -> anyhow::Result<String> {
     let info = streams::get_streams(&job.video.id)?;
-    let (fmt, ext) = if job.format == "audio" {
-        let a = info.audio.iter().find(|a| a.mime.contains("mp4")).or(info.audio.first()).ok_or_else(|| anyhow::anyhow!("no audio stream"))?;
+    let (base, audio_kbps) = split_format(&job.format);
+    let (fmt, ext) = if base == "audio" {
+        let cap_bps = audio_kbps.map(|k| k as u64 * 1000);
+        let pick = |prefer_mp4: bool| {
+            let iter = info.audio.iter().filter(|a| !prefer_mp4 || a.mime.contains("mp4"));
+            match cap_bps {
+                Some(cap) => iter
+                    .clone()
+                    .filter(|a| a.bitrate > 0 && a.bitrate <= cap)
+                    .max_by_key(|a| a.bitrate)
+                    .or_else(|| iter.min_by_key(|a| a.bitrate)),
+                None => iter.max_by_key(|a| a.bitrate),
+            }
+        };
+        let a = pick(true).or_else(|| pick(false)).or(info.audio.first()).ok_or_else(|| anyhow::anyhow!("no audio stream"))?;
         (a.clone(), if a.mime.contains("mp4") { "m4a" } else { "webm" })
     } else {
         let m = info.muxed.iter().max_by_key(|m| m.height).ok_or_else(|| anyhow::anyhow!("no combined stream (install yt-dlp for high quality downloads)"))?;
@@ -1143,6 +1247,30 @@ mod format_tests {
         assert_eq!(super::ytdlp_format("best"), "bv*+ba/b");
         assert_eq!(super::ytdlp_format("720"), "bv*[height<=720]+ba/b[height<=720]/b");
         assert_eq!(super::ytdlp_format("audio"), "bestaudio[ext=m4a]/bestaudio");
+    }
+
+    #[test]
+    fn custom_audio_quality_caps_apply_to_video_and_audio_only() {
+        assert_eq!(super::custom_format("1080", false, 0), "1080");
+        assert_eq!(super::custom_format("1080", false, 128), "1080@128");
+        assert_eq!(super::custom_format("1080", true, 0), "audio");
+        assert_eq!(super::custom_format("1080", true, 64), "audio@64");
+        assert_eq!(
+            super::ytdlp_format("1080@128"),
+            "bv*[height<=1080]+ba[abr<=128]/bv*[height<=1080]+ba/b[height<=1080]/b"
+        );
+        assert_eq!(
+            super::ytdlp_format("best@160"),
+            "bv*+ba[abr<=160]/bv*+ba/b"
+        );
+        assert_eq!(
+            super::ytdlp_format("audio@64"),
+            "bestaudio[abr<=64][ext=m4a]/bestaudio[abr<=64]/bestaudio[ext=m4a]/bestaudio"
+        );
+        assert!(super::ytdlp_format("mp4-720@128").contains("ba[abr<=128][acodec^=mp4a][ext=m4a]"));
+        assert_eq!(super::format_display("1080@128"), "1080p · 128 kbps");
+        assert_eq!(super::format_display("audio@64"), "audio · 64 kbps");
+        assert_eq!(super::format_display("mp4"), "mp4");
     }
 }
 
