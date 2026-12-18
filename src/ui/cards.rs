@@ -361,8 +361,12 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
     let mut extras = Vec::new();
     {
         let route = if v.is_short { Route::Shorts(Some(v.id.clone())) } else { watch_route(v) };
+        let route_incog = route.clone();
         extras.push(MenuItem::new("app-window", t("Open in new tab"), move |window, cx| {
             crate::ui::app::open_in_new_tab(route.clone(), false, window, cx)
+        }));
+        extras.push(MenuItem::new("incognito", t("Open in incognito tab"), move |window, cx| {
+            crate::ui::app::open_in_incognito_tab(route_incog.clone(), true, window, cx)
         }));
     }
     let v1 = v.clone();

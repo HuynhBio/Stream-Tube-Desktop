@@ -1,31 +1,68 @@
 //! In-memory Incognito mode: masks the signed-in YouTube account and optional
 //! browser session, and pauses local history/search writes without touching
-//! stored credentials. Always resets to off on app restart.
+//! stored credentials. Supports both app-wide Incognito mode and per-tab
+//! Incognito tabs (propagated into background worker threads). Always resets
+//! to off on app restart.
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-static ACTIVE: AtomicBool = AtomicBool::new(false);
+static GLOBAL_ACTIVE: AtomicBool = AtomicBool::new(false);
+static TAB_ACTIVE: AtomicBool = AtomicBool::new(false);
 
-#[cfg(test)]
 std::thread_local! {
-    static TEST_OVERRIDE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    static THREAD_OVERRIDE: Cell<Option<bool>> = const { Cell::new(None) };
 }
 
 pub fn active() -> bool {
-    #[cfg(test)]
-    if let Some(value) = TEST_OVERRIDE.with(std::cell::Cell::get) {
+    if let Some(value) = THREAD_OVERRIDE.with(Cell::get) {
         return value;
     }
-    ACTIVE.load(Ordering::Acquire)
+    GLOBAL_ACTIVE.load(Ordering::Acquire) || TAB_ACTIVE.load(Ordering::Acquire)
 }
 
-/// Switches Incognito mode on or off. Returns `true` when the state changed.
+pub fn global_active() -> bool {
+    GLOBAL_ACTIVE.load(Ordering::Acquire)
+}
+
+/// Switches app-wide Incognito mode on or off. Returns `true` when the state changed.
 pub fn set(on: bool) -> bool {
-    if ACTIVE.swap(on, Ordering::AcqRel) == on {
+    if GLOBAL_ACTIVE.swap(on, Ordering::AcqRel) == on {
         return false;
     }
     crate::store::bump_history_recording_revision();
     crate::api::streams::clear_cache();
     true
+}
+
+/// Syncs whether the currently focused tab is an Incognito tab.
+/// Returns `true` when the effective incognito state changed.
+pub fn set_tab(on: bool) -> bool {
+    let before = active();
+    if TAB_ACTIVE.swap(on, Ordering::AcqRel) == on {
+        return false;
+    }
+    let after = active();
+    if before != after {
+        crate::store::bump_history_recording_revision();
+        true
+    } else {
+        false
+    }
+}
+
+/// Runs `f` on the current thread with a captured incognito state, so background
+/// work spawned by an Incognito tab stays anonymous even if the user switches
+/// back to a normal tab before the work finishes (and vice versa).
+pub fn with_scope<T>(on: bool, f: impl FnOnce() -> T) -> T {
+    struct Reset(Option<bool>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            THREAD_OVERRIDE.with(|cell| cell.set(self.0));
+        }
+    }
+    let prev = THREAD_OVERRIDE.with(|cell| cell.replace(Some(on)));
+    let _reset = Reset(prev);
+    f()
 }
 
 #[cfg(test)]
@@ -36,7 +73,7 @@ pub(crate) struct TestGuard {
 #[cfg(test)]
 impl TestGuard {
     pub(crate) fn enable() -> Self {
-        let previous = TEST_OVERRIDE.with(|cell| cell.replace(Some(true)));
+        let previous = THREAD_OVERRIDE.with(|cell| cell.replace(Some(true)));
         Self { previous }
     }
 }
@@ -44,7 +81,7 @@ impl TestGuard {
 #[cfg(test)]
 impl Drop for TestGuard {
     fn drop(&mut self) {
-        TEST_OVERRIDE.with(|cell| cell.set(self.previous));
+        THREAD_OVERRIDE.with(|cell| cell.set(self.previous));
     }
 }
 
@@ -103,5 +140,17 @@ mod tests {
         let bytes = crate::assets::Assets.load("icons/incognito.svg").unwrap().unwrap();
         let svg = std::str::from_utf8(&bytes).unwrap();
         assert!(svg.starts_with("<svg ") && svg.ends_with("</svg>"));
+    }
+
+    #[test]
+    fn with_scope_isolates_incognito_tab_threads() {
+        let saw_incognito = std::thread::spawn(|| with_scope(true, || active() && !crate::api::auth::signed_in()))
+            .join()
+            .unwrap();
+        assert!(saw_incognito);
+        let saw_normal = std::thread::spawn(|| with_scope(false, active))
+            .join()
+            .unwrap();
+        assert!(!saw_normal);
     }
 }

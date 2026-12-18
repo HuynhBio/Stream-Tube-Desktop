@@ -1022,5 +1022,16 @@
   "AI?": "AI?",
   "YouTube AI disclosure": "YouTube AI disclosure",
   "Mark AI & suspected AI videos": "Mark AI & suspected AI videos",
-  "Show badges on videos that are AI-generated, use AI tools, or appear to be AI in search and feeds": "Show badges on videos that are AI-generated, use AI tools, or appear to be AI in search and feeds"
+  "Show badges on videos that are AI-generated, use AI tools, or appear to be AI in search and feeds": "Show badges on videos that are AI-generated, use AI tools, or appear to be AI in search and feeds",
+  "Live now": "Şu an canlı",
+  "Live now · {0}": "Şu an canlı · {0}",
+  "New video": "Yeni video",
+  "New videos": "Yeni videolar",
+  "{0} new videos": "{0} yeni video",
+  "Watch live stream": "Canlı yayını izle",
+  "New incognito tab": "Yeni gizli sekme",
+  "Open in incognito tab": "Gizli sekmede aç",
+  "Opened in an incognito tab": "Gizli sekmede açıldı",
+  "Incognito tab · Not signed in": "Gizli sekme · Oturum açılmadı",
+  "Close incognito tab": "Gizli sekmeyi kapat"
 }

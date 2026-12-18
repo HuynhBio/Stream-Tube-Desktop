@@ -1022,5 +1022,16 @@
   "AI?": "Nghi AI",
   "YouTube AI disclosure": "YouTube công bố có dùng AI",
   "Mark AI & suspected AI videos": "Tự động đánh dấu video AI / nghi là AI",
-  "Show badges on videos that are AI-generated, use AI tools, or appear to be AI in search and feeds": "Hiển thị nhãn trên các video AI, có sử dụng AI hoặc nghi là AI trong tìm kiếm và bảng tin"
+  "Show badges on videos that are AI-generated, use AI tools, or appear to be AI in search and feeds": "Hiển thị nhãn trên các video AI, có sử dụng AI hoặc nghi là AI trong tìm kiếm và bảng tin",
+  "Live now": "Đang phát trực tiếp",
+  "Live now · {0}": "Đang phát trực tiếp · {0}",
+  "New video": "Video mới",
+  "New videos": "Video mới",
+  "{0} new videos": "{0} video mới",
+  "Watch live stream": "Xem phát trực tiếp",
+  "New incognito tab": "Mở tab ẩn danh",
+  "Open in incognito tab": "Mở trong tab ẩn danh",
+  "Opened in an incognito tab": "Đã mở trong tab ẩn danh",
+  "Incognito tab · Not signed in": "Tab ẩn danh · Không đăng nhập",
+  "Close incognito tab": "Đóng tab ẩn danh"
 }

@@ -1022,5 +1022,16 @@
   "AI?": "AI?",
   "YouTube AI disclosure": "YouTube AI disclosure",
   "Mark AI & suspected AI videos": "Mark AI & suspected AI videos",
-  "Show badges on videos that are AI-generated, use AI tools, or appear to be AI in search and feeds": "Show badges on videos that are AI-generated, use AI tools, or appear to be AI in search and feeds"
+  "Show badges on videos that are AI-generated, use AI tools, or appear to be AI in search and feeds": "Show badges on videos that are AI-generated, use AI tools, or appear to be AI in search and feeds",
+  "Live now": "بث مباشر الآن",
+  "Live now · {0}": "بث مباشر الآن · {0}",
+  "New video": "فيديو جديد",
+  "New videos": "فيديوهات جديدة",
+  "{0} new videos": "{0} فيديوهات جديدة",
+  "Watch live stream": "مشاهدة البث المباشر",
+  "New incognito tab": "علامة تبويب متخفية جديدة",
+  "Open in incognito tab": "فتح في علامة تبويب متخفية",
+  "Opened in an incognito tab": "تم الفتح في علامة تبويب متخفية",
+  "Incognito tab · Not signed in": "علامة تبويب متخفية · غير مسجّل الدخول",
+  "Close incognito tab": "إغلاق علامة التبويب المتخفية"
 }

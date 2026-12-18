@@ -1022,5 +1022,16 @@
   "AI?": "AI?",
   "YouTube AI disclosure": "YouTube AI disclosure",
   "Mark AI & suspected AI videos": "Mark AI & suspected AI videos",
-  "Show badges on videos that are AI-generated, use AI tools, or appear to be AI in search and feeds": "Show badges on videos that are AI-generated, use AI tools, or appear to be AI in search and feeds"
+  "Show badges on videos that are AI-generated, use AI tools, or appear to be AI in search and feeds": "Show badges on videos that are AI-generated, use AI tools, or appear to be AI in search and feeds",
+  "Live now": "En direct",
+  "Live now · {0}": "En direct · {0}",
+  "New video": "Nouvelle vidéo",
+  "New videos": "Nouvelles vidéos",
+  "{0} new videos": "{0} nouvelles vidéos",
+  "Watch live stream": "Regarder le direct",
+  "New incognito tab": "Nouvel onglet privé",
+  "Open in incognito tab": "Ouvrir dans un onglet privé",
+  "Opened in an incognito tab": "Ouvert dans un onglet privé",
+  "Incognito tab · Not signed in": "Onglet privé · Non connecté",
+  "Close incognito tab": "Fermer l'onglet privé"
 }

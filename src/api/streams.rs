@@ -235,13 +235,16 @@ fn cache() -> &'static parking_lot::Mutex<Cache> {
 const CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(4 * 3600);
 
 fn cache_get(id: &str) -> Option<StreamInfo> {
+    if crate::incognito::active() {
+        return None;
+    }
     let c = cache().lock();
     c.get(id).filter(|(_, t)| t.elapsed() < CACHE_TTL && !c.is_empty()).map(|(i, _)| i.clone())
 }
 
 fn cache_put(id: &str, info: &StreamInfo) {
-    if info.is_live {
-        return; // live manifests expire quickly
+    if info.is_live || crate::incognito::active() {
+        return; // live manifests expire quickly; incognito never populates shared cache
     }
     let mut c = cache().lock();
     c.retain(|_, (_, t)| t.elapsed() < CACHE_TTL);

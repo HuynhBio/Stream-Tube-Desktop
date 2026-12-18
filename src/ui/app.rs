@@ -334,6 +334,12 @@ pub fn open_in_new_tab(route: Route, switch: bool, window: &mut Window, cx: &mut
     }
 }
 
+pub fn open_in_incognito_tab(route: Route, switch: bool, window: &mut Window, cx: &mut App) {
+    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+        app.update(cx, |a, cx| a.new_incognito_tab(route, switch, window, cx));
+    }
+}
+
 pub fn go_back(window: &mut Window, cx: &mut App) {
     if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
         app.update(cx, |a, cx| a.back(window, cx));
@@ -671,6 +677,7 @@ fn open_account_menu(pos: Point<Pixels>, window: &mut Window, cx: &mut App) {
             })
             .detach();
         }),
+        MenuItem::new("incognito", t("New incognito tab"), |window, cx| open_in_incognito_tab(Route::Home, true, window, cx)),
         MenuItem::new("incognito", t("Turn on Incognito"), |_, cx| set_incognito(true, cx)),
         MenuItem::new("log-out", t("Sign out"), |_, cx| sign_out(cx)),
     ];
@@ -827,6 +834,7 @@ struct Tab {
     /// left, so coming back resumes it with its queue (one player is shared)
     playback: Option<(String, Vec<crate::api::types::VideoItem>, Option<usize>, f64)>,
     pinned: bool,
+    incognito: bool,
     player: Option<Entity<Player>>,
     last_active: std::time::Instant,
 }
@@ -835,12 +843,20 @@ impl Tab {
     fn new(id: u64, route: Route, pinned: bool) -> Self {
         Self {
             id, route, pinned,
+            incognito: false,
             page: None,
             history: Vec::new(),
             forward: Vec::new(),
             playback: None,
             player: None,
             last_active: std::time::Instant::now(),
+        }
+    }
+
+    fn new_incognito(id: u64, route: Route) -> Self {
+        Self {
+            incognito: true,
+            ..Self::new(id, route, false)
         }
     }
 }
@@ -2189,7 +2205,7 @@ impl AppView {
     }
 
     fn set_incognito_mode(&mut self, on: bool, cx: &mut Context<Self>) {
-        if crate::incognito::active() == on {
+        if crate::incognito::global_active() == on {
             return;
         }
         cx.set_global(OpenMenu(None));
@@ -2221,6 +2237,7 @@ impl AppView {
             p.update(cx, |pl, cx| pl.stop(cx));
         }
         crate::incognito::set(on);
+        crate::incognito::set_tab(self.tabs.get(self.active_tab).is_some_and(|t| t.incognito));
         self.history.clear();
         self.forward.clear();
         self.yt_playlists = None;
@@ -2251,6 +2268,9 @@ impl AppView {
     fn account_button(&mut self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
         if crate::incognito::active() {
+            let is_global = crate::incognito::global_active();
+            let can_close_tab = !is_global && self.tabs.len() > 1;
+            let active_idx = self.active_tab;
             return div()
                 .id("account-incognito")
                 .flex()
@@ -2262,16 +2282,31 @@ impl AppView {
                 .rounded_full()
                 .bg(p.chip)
                 .border_1()
-                .border_color(p.border)
+                .border_color(if is_global { p.border } else { rgb(0x9333ea).into() })
                 .cursor_pointer()
                 .hover(move |s| s.bg(p.hover))
-                .child(icon("incognito").size_5().text_color(p.text))
-                .on_click(|ev, window, cx| {
-                    let items = vec![
-                        MenuItem::new("incognito", t("You're incognito"), |_, _| {}),
+                .child(icon("incognito").size_5().text_color(if is_global { p.text } else { rgb(0xa855f7).into() }))
+                .on_click(move |ev, window, cx| {
+                    let mut items = vec![
+                        MenuItem::new(
+                            "incognito",
+                            t(if is_global { "You're incognito" } else { "Incognito tab · Not signed in" }),
+                            |_, _| {},
+                        ),
+                        MenuItem::new("incognito", t("New incognito tab"), |window, cx| {
+                            open_in_incognito_tab(Route::Home, true, window, cx);
+                        }),
                         MenuItem::new("settings", t("Settings"), |window, cx| navigate(Route::Settings, window, cx)),
-                        MenuItem::new("incognito", t("Turn off Incognito"), |_, cx| set_incognito(false, cx)),
                     ];
+                    if is_global {
+                        items.push(MenuItem::new("incognito", t("Turn off Incognito"), |_, cx| set_incognito(false, cx)));
+                    } else if can_close_tab {
+                        items.push(MenuItem::new("x", t("Close incognito tab"), move |window, cx| {
+                            if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+                                app.update(cx, |a, cx| a.close_tab(active_idx, window, cx));
+                            }
+                        }));
+                    }
                     open_menu(ev.position(), items, window, cx);
                 })
                 .into_any_element();
@@ -2379,6 +2414,19 @@ impl AppView {
     // ───── tabs ─────
 
     pub fn new_tab(&mut self, route: Route, switch: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let inherit_incognito = self.tabs.get(self.active_tab).is_some_and(|t| t.incognito);
+        self.new_tab_with(route, switch, inherit_incognito, window, cx);
+    }
+
+    pub fn new_normal_tab(&mut self, route: Route, switch: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_tab_with(route, switch, false, window, cx);
+    }
+
+    pub fn new_incognito_tab(&mut self, route: Route, switch: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_tab_with(route, switch, true, window, cx);
+    }
+
+    fn new_tab_with(&mut self, route: Route, switch: bool, incognito: bool, window: &mut Window, cx: &mut Context<Self>) {
         match &route {
             Route::Channel(id) | Route::Playlist(id) | Route::Watch { id, .. } if id.is_empty() => return,
             _ => {}
@@ -2392,11 +2440,16 @@ impl AppView {
         self.next_tab_id += 1;
         // right after the current tab, like a browser
         let at = self.active_tab + 1;
-        self.tabs.insert(at, Tab::new(id, route, false));
+        let tab = if incognito {
+            Tab::new_incognito(id, route)
+        } else {
+            Tab::new(id, route, false)
+        };
+        self.tabs.insert(at, tab);
         if switch {
             self.switch_tab(at, window, cx);
         } else {
-            toast(cx, t("Opened in a new tab"));
+            toast(cx, t(if incognito { "Opened in an incognito tab" } else { "Opened in a new tab" }));
             cx.notify();
         }
     }
@@ -2416,10 +2469,23 @@ impl AppView {
             return;
         }
         let old_route = self.route.clone();
+        let old_incognito = self.tabs[self.active_tab].incognito;
+        let new_incognito = self.tabs[index].incognito;
+        let incognito_changed = old_incognito != new_incognito;
         cx.set_global(OpenMenu(None));
         crate::player::preview::stop(cx);
         crate::ui::image_cache::on_navigate(cx);
         self.drawer_open = false;
+        // When crossing between a normal tab and an incognito tab on a shared player,
+        // stop playback BEFORE flipping incognito state so normal playback flushes its
+        // progress cleanly and incognito playback drops silently without recording.
+        if incognito_changed && !self.independent_tab_playback {
+            if let Some(pip) = crate::ui::pip::handle(cx) {
+                let _ = pip.update(cx, |_, window, cx| crate::ui::pip::close(window, cx));
+            }
+            crate::ui::music::set(false, cx);
+            self.stop_shared_video(cx);
+        }
         // park the shown tab
         let cur = &mut self.tabs[self.active_tab];
         cur.route = self.route.clone();
@@ -2443,6 +2509,15 @@ impl AppView {
         // it can still stop that video
         // and show the other one
         self.active_tab = index;
+        if incognito_changed {
+            self.show_suggestions = false;
+            self.sel_suggestion = None;
+            self.history_suggestions.clear();
+            self.suggestions.clear();
+            self.sidebar_cache = None;
+            self.pending_watch_sync = None;
+            crate::incognito::set_tab(new_incognito);
+        }
         if self.independent_tab_playback {
             self.activate_tab_player(index, cx);
         }
@@ -2623,7 +2698,7 @@ impl AppView {
             .tabs
             .iter()
             .enumerate()
-            .filter(|(_, t)| t.pinned)
+            .filter(|(_, t)| t.pinned && !t.incognito)
             .map(|(i, t)| if i == self.active_tab { self.route.clone() } else { t.route.clone() })
             .collect();
         store::kv_set("pinned_tabs", &serde_json::to_string(&pinned).unwrap_or_default());
@@ -2631,6 +2706,9 @@ impl AppView {
 
     fn toggle_pin_tab(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(tab) = self.tabs.get_mut(index) {
+            if tab.incognito {
+                return;
+            }
             tab.pinned = !tab.pinned;
             self.save_pinned_tabs();
             cx.notify();
@@ -2638,7 +2716,7 @@ impl AppView {
     }
 
     fn tab_bar_visible(&self) -> bool {
-        self.tabs.len() >= 2 || store::settings_snapshot().always_show_tab_bar
+        self.tabs.len() >= 2 || self.tabs.iter().any(|t| t.incognito) || store::settings_snapshot().always_show_tab_bar
     }
 
     fn render_tabs(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -2661,9 +2739,11 @@ impl AppView {
         for i in 0..self.tabs.len() {
             let active = i == self.active_tab;
             let pinned = self.tabs[i].pinned;
+            let incognito = self.tabs[i].incognito;
             let route = if active { self.route.clone() } else { self.tabs[i].route.clone() };
             let id = self.tabs[i].id;
             let label = Self::tab_label(&route, self.tabs[i].player.as_ref(), cx);
+            let incog_color: Hsla = rgb(0xa855f7).into();
             strip = strip.child(
                 div()
                     .id(("tab", id))
@@ -2677,8 +2757,10 @@ impl AppView {
                     .w(if pinned { px(160.) } else { px(200.) })
                     .rounded_lg()
                     .cursor_pointer()
-                    .when(active, |d| d.bg(p.surface2))
-                    .when(!active, |d| d.hover(|d| d.bg(p.hover)))
+                    .when(active && !incognito, |d| d.bg(p.surface2))
+                    .when(active && incognito, |d| d.bg(incog_color.opacity(0.16)).border_1().border_color(incog_color.opacity(0.5)))
+                    .when(!active && incognito, |d| d.bg(incog_color.opacity(0.06)).hover(|d| d.bg(incog_color.opacity(0.14))))
+                    .when(!active && !incognito, |d| d.hover(|d| d.bg(p.hover)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if let Some(i) = this.tabs.iter().position(|t| t.id == id) {
                             this.switch_tab(i, window, cx);
@@ -2698,19 +2780,22 @@ impl AppView {
                         cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                             cx.stop_propagation();
                             let can_close = !pinned && this.tabs.len() > 1;
-                            let mut items = vec![MenuItem::new(
-                                "pin",
-                                t(if pinned { "Unpin tab" } else { "Pin tab" }),
-                                move |_, cx| {
-                                    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
-                                        app.update(cx, |a, cx| {
-                                            if let Some(idx) = a.tabs.iter().position(|t| t.id == id) {
-                                                a.toggle_pin_tab(idx, cx);
-                                            }
-                                        });
-                                    }
-                                },
-                            )];
+                            let mut items = Vec::new();
+                            if !incognito {
+                                items.push(MenuItem::new(
+                                    "pin",
+                                    t(if pinned { "Unpin tab" } else { "Pin tab" }),
+                                    move |_, cx| {
+                                        if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+                                            app.update(cx, |a, cx| {
+                                                if let Some(idx) = a.tabs.iter().position(|t| t.id == id) {
+                                                    a.toggle_pin_tab(idx, cx);
+                                                }
+                                            });
+                                        }
+                                    },
+                                ));
+                            }
                             if can_close {
                                 items.push(MenuItem::new("x", t("Close tab"), move |window, cx| {
                                     if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
@@ -2722,10 +2807,22 @@ impl AppView {
                                     }
                                 }));
                             }
-                            open_menu(ev.position, items, window, cx);
+                            if !items.is_empty() {
+                                open_menu(ev.position, items, window, cx);
+                            }
                         }),
                     )
-                    .child(icon(Self::tab_icon(&route)).size_4().text_color(if active { p.accent } else { p.text2 }))
+                    .child(
+                        icon(if incognito { "incognito" } else { Self::tab_icon(&route) })
+                            .size_4()
+                            .text_color(if incognito {
+                                incog_color
+                            } else if active {
+                                p.accent
+                            } else {
+                                p.text2
+                            }),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -2770,20 +2867,37 @@ impl AppView {
                     }),
             );
         }
-        strip = strip.child(
-            div()
-                .id("tab-new")
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(30.))
-                .rounded_lg()
-                .cursor_pointer()
-                .hover(|d| d.bg(p.hover))
-                .child(icon("plus").size_4().text_color(p.text2))
-                .on_click(cx.listener(|this, _, window, cx| this.new_tab(Route::Home, true, window, cx))),
-        );
+        strip = strip
+            .child(
+                div()
+                    .id("tab-new")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(30.))
+                    .rounded_lg()
+                    .cursor_pointer()
+                    .hover(|d| d.bg(p.hover))
+                    .tooltip(|window, cx| Tooltip::new(t("New tab")).build(window, cx))
+                    .child(icon("plus").size_4().text_color(p.text2))
+                    .on_click(cx.listener(|this, _, window, cx| this.new_normal_tab(Route::Home, true, window, cx))),
+            )
+            .child(
+                div()
+                    .id("tab-new-incognito")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(30.))
+                    .rounded_lg()
+                    .cursor_pointer()
+                    .hover(|d| d.bg(p.hover))
+                    .tooltip(|window, cx| Tooltip::new(t("New incognito tab")).build(window, cx))
+                    .child(icon("incognito").size_4().text_color(rgb(0xa855f7)))
+                    .on_click(cx.listener(|this, _, window, cx| this.new_incognito_tab(Route::Home, true, window, cx))),
+            );
         Some(strip.into_any_element())
     }
 
@@ -3281,8 +3395,12 @@ impl AppView {
             return;
         }
         // tabs & UI scale
+        if (!typing || has_mod) && shortcuts::matches_event(sc, Action::NewIncognitoTab, ev) {
+            self.new_incognito_tab(Route::Home, true, window, cx);
+            return;
+        }
         if (!typing || has_mod) && shortcuts::matches_event(sc, Action::NewTab, ev) {
-            self.new_tab(Route::Home, true, window, cx);
+            self.new_normal_tab(Route::Home, true, window, cx);
             return;
         }
         if self.tabs.len() > 1 && (!typing || has_mod) && shortcuts::matches_event(sc, Action::CloseTab, ev) {
@@ -3657,7 +3775,13 @@ impl AppView {
                         d.child(icon_button("refresh", "rotate-cw", cx).on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))))
                             .child(
                                 icon_button("new-tab", "plus", cx)
-                                    .on_click(cx.listener(|this, _, window, cx| this.new_tab(Route::Home, true, window, cx))),
+                                    .tooltip(|window, cx| Tooltip::new(t("New tab")).build(window, cx))
+                                    .on_click(cx.listener(|this, _, window, cx| this.new_normal_tab(Route::Home, true, window, cx))),
+                            )
+                            .child(
+                                icon_button("new-incognito-tab", "incognito", cx)
+                                    .tooltip(|window, cx| Tooltip::new(t("New incognito tab")).build(window, cx))
+                                    .on_click(cx.listener(|this, _, window, cx| this.new_incognito_tab(Route::Home, true, window, cx))),
                             )
                     })
                     .child(
@@ -3968,6 +4092,10 @@ impl AppView {
                 }
                 items.push(MenuItem::new("app-window", t("Open in new tab"), move |window, cx| {
                     open_in_new_tab(r.clone(), false, window, cx);
+                }));
+                let r_incog = menu_route.clone();
+                items.push(MenuItem::new("incognito", t("Open in incognito tab"), move |window, cx| {
+                    open_in_incognito_tab(r_incog.clone(), true, window, cx);
                 }));
                 if let Some((cid, name)) = unsub.clone() {
                     items.push(MenuItem::new("user-minus", t("Unsubscribe"), move |_, cx| {
@@ -5133,6 +5261,9 @@ impl Render for AppView {
                 Some(self.render_sidebar(ui.sidebar_open && vp.width >= px(RAIL_BELOW), cx))
             };
             let incognito_banner = crate::incognito::active().then(|| {
+                let is_global = crate::incognito::global_active();
+                let can_close = !is_global && self.tabs.len() > 1;
+                let active_idx = self.active_tab;
                 div()
                     .id("incognito-banner")
                     .flex()
@@ -5142,26 +5273,48 @@ impl Render for AppView {
                     .gap_3()
                     .h(px(30.))
                     .px_4()
-                    .bg(p.surface2)
+                    .bg(if is_global { p.surface2 } else { Hsla::from(rgb(0x9333ea)).opacity(0.12) })
                     .border_b_1()
-                    .border_color(p.border)
+                    .border_color(if is_global { p.border } else { Hsla::from(rgb(0x9333ea)).opacity(0.35) })
                     .text_xs()
                     .text_color(p.text2)
-                    .child(icon("incognito").size_4().text_color(p.text))
-                    .child(div().font_weight(FontWeight::MEDIUM).text_color(p.text).child(t("You're incognito")))
+                    .child(icon("incognito").size_4().text_color(if is_global { p.text } else { rgb(0xa855f7).into() }))
                     .child(
                         div()
-                            .id("incognito-banner-off")
-                            .px_2()
-                            .py_0p5()
-                            .rounded_md()
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(p.link)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(p.hover))
-                            .child(t("Turn off"))
-                            .on_click(|_, _, cx| set_incognito(false, cx)),
+                            .text_color(p.text)
+                            .child(t(if is_global { "You're incognito" } else { "Incognito tab · Not signed in" })),
                     )
+                    .when(is_global, |d| {
+                        d.child(
+                            div()
+                                .id("incognito-banner-off")
+                                .px_2()
+                                .py_0p5()
+                                .rounded_md()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(p.link)
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(p.hover))
+                                .child(t("Turn off"))
+                                .on_click(|_, _, cx| set_incognito(false, cx)),
+                        )
+                    })
+                    .when(can_close, |d| {
+                        d.child(
+                            div()
+                                .id("incognito-banner-close")
+                                .px_2()
+                                .py_0p5()
+                                .rounded_md()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(p.link)
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(p.hover))
+                                .child(t("Close tab"))
+                                .on_click(cx.listener(move |this, _, window, cx| this.close_tab(active_idx, window, cx))),
+                        )
+                    })
             });
             root = root.child(self.render_topbar(window, cx)).children(self.render_tabs(cx)).children(incognito_banner).child(
                 div()

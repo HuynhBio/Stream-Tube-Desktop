@@ -1022,5 +1022,16 @@
   "AI?": "AI?",
   "YouTube AI disclosure": "YouTube AI disclosure",
   "Mark AI & suspected AI videos": "Mark AI & suspected AI videos",
-  "Show badges on videos that are AI-generated, use AI tools, or appear to be AI in search and feeds": "Show badges on videos that are AI-generated, use AI tools, or appear to be AI in search and feeds"
+  "Show badges on videos that are AI-generated, use AI tools, or appear to be AI in search and feeds": "Show badges on videos that are AI-generated, use AI tools, or appear to be AI in search and feeds",
+  "Live now": "正在直播",
+  "Live now · {0}": "正在直播 · {0}",
+  "New video": "新影片",
+  "New videos": "新影片",
+  "{0} new videos": "{0} 部新影片",
+  "Watch live stream": "觀看直播",
+  "New incognito tab": "新增無痕分頁",
+  "Open in incognito tab": "在無痕分頁中開啟",
+  "Opened in an incognito tab": "已在無痕分頁中開啟",
+  "Incognito tab · Not signed in": "無痕分頁 · 未登入",
+  "Close incognito tab": "關閉無痕分頁"
 }

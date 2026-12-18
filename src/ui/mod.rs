@@ -136,10 +136,14 @@ pub fn icon(name: &str) -> Svg {
 // ───────────────────────── background work ─────────────────────────
 
 /// Runs blocking work on a dedicated OS thread and returns a future for its result.
+/// Captures the calling thread's incognito state so an Incognito tab's background
+/// requests stay anonymous even if the user switches to a normal tab mid-flight.
 pub fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> impl std::future::Future<Output = T> {
+    let incog = crate::incognito::active();
     let (tx, rx) = futures::channel::oneshot::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(f());
+        let res = crate::incognito::with_scope(incog, f);
+        let _ = tx.send(res);
     });
     async move { rx.await.expect("worker thread panicked") }
 }
