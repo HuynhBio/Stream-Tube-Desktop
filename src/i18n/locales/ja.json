@@ -1015,5 +1015,12 @@
   "Medium (128 kbps)": "Medium (128 kbps)",
   "Low (64 kbps)": "Low (64 kbps)",
   "Select all": "Select all",
-  "{0} selected": "{0} selected"
+  "{0} selected": "{0} selected",
+  "AI-generated": "AI-generated",
+  "Uses AI": "Uses AI",
+  "Suspected AI": "Suspected AI",
+  "AI?": "AI?",
+  "YouTube AI disclosure": "YouTube AI disclosure",
+  "Mark AI & suspected AI videos": "Mark AI & suspected AI videos",
+  "Show badges on videos that are AI-generated, use AI tools, or appear to be AI in search and feeds": "Show badges on videos that are AI-generated, use AI tools, or appear to be AI in search and feeds"
 }

@@ -102,6 +102,8 @@ pub struct Settings {
     pub hide_upcoming: bool,
     /// leave out videos only channel members can watch (#327)
     pub hide_members_only: bool,
+    /// mark videos that are AI-generated, use AI tools, or appear to be AI in search and feeds
+    pub mark_ai_videos: bool,
     pub hide_comments: bool,
     pub hide_related: bool,
     pub hide_watched_in_feed: bool,
@@ -280,6 +282,7 @@ impl Default for Settings {
             hide_live: false,
             hide_upcoming: false,
             hide_members_only: false,
+            mark_ai_videos: true,
             hide_comments: false,
             hide_related: false,
             hide_watched_in_feed: false,

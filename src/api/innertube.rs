@@ -22,6 +22,11 @@ pub fn call(endpoint: &str, body: Value) -> Result<Value> {
     call_with_context(endpoint, body, web_context())
 }
 
+/// Fetches `/next` for background AI disclosure and description inspection.
+pub fn ai_probe_next(video_id: &str) -> Result<Value> {
+    call("next", json!({ "videoId": video_id, "contentCheckOk": true, "racyCheckOk": true }))
+}
+
 fn call_with_context(endpoint: &str, mut body: Value, context: Value) -> Result<Value> {
     body["context"] = context;
     http::post_json(
@@ -1391,6 +1396,7 @@ pub fn watch_next(video_id: &str, playlist_id: Option<&str>) -> Result<WatchInfo
     }
     crate::api::json::one_line(&mut w.title);
     crate::api::json::one_line(&mut w.channel.name);
+    crate::ai_detect::record_from_watch(&w, r.get("engagementPanels").unwrap_or(&Value::Null));
     Ok(w)
 }
 

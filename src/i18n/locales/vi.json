@@ -1015,5 +1015,12 @@
   "Medium (128 kbps)": "Trung bình (128 kbps)",
   "Low (64 kbps)": "Thấp (64 kbps)",
   "Select all": "Chọn tất cả",
-  "{0} selected": "Đã chọn {0}"
+  "{0} selected": "Đã chọn {0}",
+  "AI-generated": "Video AI",
+  "Uses AI": "Có dùng AI",
+  "Suspected AI": "Nghi là AI",
+  "AI?": "Nghi AI",
+  "YouTube AI disclosure": "YouTube công bố có dùng AI",
+  "Mark AI & suspected AI videos": "Tự động đánh dấu video AI / nghi là AI",
+  "Show badges on videos that are AI-generated, use AI tools, or appear to be AI in search and feeds": "Hiển thị nhãn trên các video AI, có sử dụng AI hoặc nghi là AI trong tìm kiếm và bảng tin"
 }

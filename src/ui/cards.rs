@@ -121,6 +121,62 @@ fn members_only_label(v: &VideoItem, p: Pal) -> Option<Div> {
     })
 }
 
+/// Compact pill in the top-left corner of a thumbnail when a video is AI, uses AI, or is suspected AI.
+fn ai_thumb_badge(v: &VideoItem, cx: &App) -> Option<AnyElement> {
+    let _ = cx;
+    if !store::settings_snapshot().mark_ai_videos {
+        return None;
+    }
+    let det = crate::ai_detect::detect_video(v)?;
+    let mut bg: Hsla = rgb(det.status.color_hex()).into();
+    bg.a = 0.9;
+    let tip_title = t(det.status.full_label()).to_string();
+    let tip_signal = t(&det.signal).to_string();
+    let tip = format!("{tip_title} · {tip_signal}");
+    Some(
+        div()
+            .id(SharedString::from(format!("ai-tb-{}", v.id)))
+            .absolute()
+            .top_1()
+            .left_1()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_1p5()
+            .py_0p5()
+            .rounded_sm()
+            .bg(bg)
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(white())
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .child(icon("sparkles").size_3().text_color(white()))
+            .child(t(det.status.short_label()).to_string())
+            .into_any_element(),
+    )
+}
+
+/// Inline badge under search results showing full AI classification and matched signal.
+fn ai_inline_label(v: &VideoItem, p: Pal) -> Option<Div> {
+    if !store::settings_snapshot().mark_ai_videos {
+        return None;
+    }
+    let det = crate::ai_detect::detect_video(v)?;
+    let color: Hsla = rgb(det.status.color_hex()).into();
+    Some(
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(color)
+            .child(icon("sparkles").size_3p5().text_color(color))
+            .child(t(det.status.full_label()).to_string())
+            .child(div().font_weight(FontWeight::NORMAL).text_color(p.text2).child(format!("· {}", t(&det.signal)))),
+    )
+}
+
 fn badge(v: &VideoItem, cx: &App) -> Option<AnyElement> {
     let _ = cx;
     let (text, bg): (String, Hsla) = if v.is_live {
@@ -148,7 +204,81 @@ fn badge(v: &VideoItem, cx: &App) -> Option<AnyElement> {
     )
 }
 
-pub fn thumbnail(v: &VideoItem, url: String, w: Pixels, h: Pixels, radius: Pixels, cx: &App) -> Div {
+#[derive(Default)]
+struct AiProbeState {
+    queue: std::collections::VecDeque<(String, String, String)>,
+    attempted: HashSet<String>,
+    active: usize,
+}
+
+fn ai_probe_state() -> &'static Mutex<AiProbeState> {
+    static STATE: OnceLock<Mutex<AiProbeState>> = OnceLock::new();
+    STATE.get_or_init(Default::default)
+}
+
+/// Schedules a background `/next` check (capped at 4 concurrent requests)
+/// so videos carrying YouTube's official AI disclosure or AI cues in their description
+/// show their thumbnail badge automatically in search and feeds without opening the video.
+fn ensure_ai_probed(v: &VideoItem, cx: &mut App) {
+    if !store::settings_snapshot().mark_ai_videos || !crate::ai_detect::needs_probe(v) {
+        return;
+    }
+    const MAX_CONCURRENT: usize = 4;
+    const MAX_QUEUED: usize = 60;
+    {
+        let mut st = ai_probe_state().lock();
+        if st.attempted.len() >= 4000 {
+            st.attempted.clear();
+        }
+        if !st.attempted.insert(v.id.clone()) {
+            return;
+        }
+        while st.queue.len() >= MAX_QUEUED {
+            if let Some((evicted_id, _, _)) = st.queue.pop_front() {
+                st.attempted.remove(&evicted_id);
+            }
+        }
+        st.queue.push_back((v.id.clone(), v.title.clone(), v.channel_name.clone()));
+        if st.active >= MAX_CONCURRENT {
+            return;
+        }
+        st.active += 1;
+    }
+
+    cx.spawn(async move |cx| {
+        loop {
+            let next = {
+                let mut st = ai_probe_state().lock();
+                match st.queue.pop_front() {
+                    Some(item) => Some(item),
+                    None => {
+                        st.active = st.active.saturating_sub(1);
+                        None
+                    }
+                }
+            };
+            let Some((id, title, channel)) = next else {
+                break;
+            };
+            let found = blocking(move || crate::ai_detect::probe_video(&id, &title, &channel)).await;
+            if found.is_some() {
+                static AI_REDRAW_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                if !AI_REDRAW_PENDING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    cx.spawn(async move |cx| {
+                        cx.background_executor().timer(std::time::Duration::from_millis(120)).await;
+                        AI_REDRAW_PENDING.store(false, std::sync::atomic::Ordering::SeqCst);
+                        let _ = cx.update(|cx| cx.refresh_windows());
+                    })
+                    .detach();
+                }
+            }
+        }
+    })
+    .detach();
+}
+
+pub fn thumbnail(v: &VideoItem, url: String, w: Pixels, h: Pixels, radius: Pixels, cx: &mut App) -> Div {
+    ensure_ai_probed(v, cx);
     let p = pal(cx);
     let progress = watched_progress(&v.id, cx);
     let radius = radius * thumbnail_corner_scale();
@@ -175,6 +305,7 @@ pub fn thumbnail(v: &VideoItem, url: String, w: Pixels, h: Pixels, radius: Pixel
             }
         })
         .child(crate::player::preview::slot_marker(&v.id, cx))
+        .children(ai_thumb_badge(v, cx))
         .children(badge(v, cx))
         .when_some(progress.filter(|p| *p > 0.01), |d, pr| {
             d.child(
@@ -741,6 +872,7 @@ pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
                 )
                 .child(div().text_xs().text_color(p.text2).child(meta))
                 .children(members_only_label(v, p))
+                .children(ai_inline_label(v, p))
                 .when(!v.channel_name.is_empty(), |d| {
                     let cr = channel_route.clone();
                     d.child(

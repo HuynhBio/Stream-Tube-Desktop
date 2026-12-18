@@ -812,12 +812,36 @@ impl WatchPage {
         let share_id = w.id.clone();
         let channel = w.channel.clone();
         let ch_menu = w.channel.clone();
+        let ai_badge = s.mark_ai_videos.then(|| crate::ai_detect::detect_watch(w)).flatten();
         div()
             .flex()
             .flex_col()
             .gap_3()
             .pt_3()
             .child(selectable_text(SharedString::from(format!("watch-title-{}", w.id)), title).text_xl().font_weight(FontWeight::BOLD).text_color(p.text))
+            .when_some(ai_badge, |d, det| {
+                let color: Hsla = rgb(det.status.color_hex()).into();
+                let mut bg = color;
+                bg.a = 0.14;
+                d.child(
+                    div().flex().items_center().child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .px_2p5()
+                            .py_1()
+                            .rounded_full()
+                            .bg(bg)
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color)
+                            .child(icon("sparkles").size_3p5().text_color(color))
+                            .child(translate(det.status.full_label()).to_string())
+                            .child(div().font_weight(FontWeight::NORMAL).text_color(p.text2).child(format!("· {}", translate(&det.signal)))),
+                    ),
+                )
+            })
             .child(
                 div()
                     .flex()
