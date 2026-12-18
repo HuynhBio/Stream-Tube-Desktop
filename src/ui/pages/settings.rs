@@ -9,6 +9,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 enum Section {
     General,
     Player,
+    Shortcuts,
     Premium,
     Tweaks,
     SponsorBlock,
@@ -24,6 +25,7 @@ enum Section {
 const SECTIONS: &[(Section, &str, &str)] = &[
     (Section::General, "General", "palette"),
     (Section::Player, "Player", "circle-play"),
+    (Section::Shortcuts, "Keyboard shortcuts", "keyboard"),
     (Section::Premium, "Premium features", "sparkles"),
     (Section::Tweaks, "Tweaks", "sliders-horizontal"),
     (Section::SponsorBlock, "SponsorBlock & DeArrow", "shield-check"),
@@ -38,6 +40,8 @@ const SECTIONS: &[(Section, &str, &str)] = &[
 
 pub struct SettingsPage {
     section: Section,
+    focus: FocusHandle,
+    recording: Option<crate::shortcuts::Action>,
     scroll: ScrollHandle,
     inputs: Vec<(&'static str, &'static str, Entity<InputState>)>,
     keyword: Entity<InputState>,
@@ -123,6 +127,8 @@ impl SettingsPage {
         }));
         let mut page = Self {
             section: Section::General,
+            focus: cx.focus_handle(),
+            recording: None,
             scroll: ScrollHandle::new(),
             inputs,
             keyword,
@@ -191,6 +197,175 @@ impl SettingsPage {
 
     fn input(&self, key: &str) -> Entity<InputState> {
         self.inputs.iter().find(|(k, _, _)| *k == key).map(|(_, _, e)| e.clone()).unwrap()
+    }
+
+    fn on_shortcut_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(action) = self.recording else { return };
+        cx.stop_propagation();
+        if crate::shortcuts::normalize_key_name(&ev.keystroke.key).eq_ignore_ascii_case("escape") {
+            self.recording = None;
+            cx.notify();
+            return;
+        }
+        let Some(bind) = crate::shortcuts::KeyBind::from_event(ev) else { return };
+        let canonical = bind.to_canonical();
+        let display = bind.display();
+        let mut cleared = None;
+        store::update_settings(|s| {
+            cleared = crate::shortcuts::set_binding(&mut s.shortcuts, action, &canonical);
+        });
+        self.recording = None;
+        if let Some(other) = cleared {
+            toast(cx, tf!("Assigned {0} to {1} (cleared from {2})", display, t(action.label()), t(other.label())));
+        }
+        cx.refresh_windows();
+    }
+
+    fn shortcuts(&self, cx: &mut Context<Self>) -> Div {
+        use crate::shortcuts::{self, Category};
+        let p = pal(cx);
+        let s = store::settings_snapshot();
+        let searching = QUERY.with(|q| !q.borrow().is_empty());
+        let has_custom = !s.shortcuts.is_empty();
+        let mut out = div().flex().flex_col().gap_4();
+
+        if !searching {
+            out = out.child(
+                card(cx).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .flex_wrap()
+                        .gap_3()
+                        .py_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.text2)
+                                .child(t("Click a shortcut and press a new key combination. Press Esc to cancel.").to_string()),
+                        )
+                        .when(has_custom, |d| {
+                            d.child(
+                                pill("sc-reset-all", Some("rotate-ccw"), "Reset all to defaults", cx).on_click(cx.listener(|this, _, _, cx| {
+                                    this.recording = None;
+                                    store::update_settings(|s| shortcuts::reset_all(&mut s.shortcuts));
+                                    toast(cx, t("Shortcuts reset to defaults"));
+                                    cx.refresh_windows();
+                                })),
+                            )
+                        }),
+                ),
+            );
+        }
+
+        for &cat in Category::ALL {
+            let before = HITS.with(|h| h.get());
+            let mut c = card(cx);
+            for &action in shortcuts::ALL.iter().filter(|a| a.category() == cat) {
+                let id = action.id();
+                let is_rec = self.recording == Some(action);
+                let binding = shortcuts::binding_for(&s.shortcuts, action);
+                let display = shortcuts::display_for(&s.shortcuts, action);
+                let custom = shortcuts::is_custom(&s.shortcuts, action);
+                let label_text = if is_rec {
+                    t("Press keys…").to_string()
+                } else if display.is_empty() {
+                    t("Unassigned").to_string()
+                } else {
+                    display
+                };
+                let key_btn = div()
+                    .id(SharedString::from(format!("sc-bind-{id}")))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .min_w(px(96.))
+                    .h_8()
+                    .px_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(if is_rec { p.accent } else { p.border })
+                    .bg(if is_rec { p.accent } else { p.bg })
+                    .hover(move |st| st.bg(if is_rec { p.accent } else { p.hover }))
+                    .cursor_pointer()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if is_rec { white() } else if binding.is_empty() { p.text3 } else { p.text })
+                    .child(label_text)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if this.recording == Some(action) {
+                            this.recording = None;
+                        } else {
+                            this.recording = Some(action);
+                            window.focus(&this.focus, cx);
+                        }
+                        cx.notify();
+                    }));
+
+                let controls = div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(key_btn)
+                    .when(custom, |d| {
+                        d.child(
+                            div()
+                                .id(SharedString::from(format!("sc-reset-{id}")))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size_8()
+                                .rounded_md()
+                                .cursor_pointer()
+                                .hover(move |st| st.bg(p.hover))
+                                .tooltip(|window, cx| component::tooltip::Tooltip::new(t("Reset")).build(window, cx))
+                                .child(icon("rotate-ccw").size_4().text_color(p.text2))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.recording = None;
+                                    let mut cleared = None;
+                                    store::update_settings(|s| {
+                                        cleared = shortcuts::reset_binding(&mut s.shortcuts, action);
+                                    });
+                                    if let Some(other) = cleared {
+                                        let def = shortcuts::KeyBind::parse(action.default_binding()).map(|b| b.display()).unwrap_or_default();
+                                        toast(cx, tf!("Assigned {0} to {1} (cleared from {2})", def, t(action.label()), t(other.label())));
+                                    }
+                                    cx.refresh_windows();
+                                })),
+                        )
+                    })
+                    .when(!binding.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .id(SharedString::from(format!("sc-clear-{id}")))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size_8()
+                                .rounded_md()
+                                .cursor_pointer()
+                                .hover(move |st| st.bg(p.hover))
+                                .tooltip(|window, cx| component::tooltip::Tooltip::new(t("Clear")).build(window, cx))
+                                .child(icon("x").size_4().text_color(p.text2))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.recording = None;
+                                    store::update_settings(|s| shortcuts::clear_binding(&mut s.shortcuts, action));
+                                    cx.refresh_windows();
+                                })),
+                        )
+                    });
+
+                c = c.child(row(action.label(), "", controls, cx));
+            }
+            let matched = !searching || HITS.with(|h| h.get()) > before;
+            if matched {
+                out = out
+                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text2).pt_1().child(t(cat.title()).to_uppercase()))
+                    .child(c);
+            }
+        }
+        out
     }
 }
 
@@ -1574,6 +1749,7 @@ impl Render for SettingsPage {
                     .child(t(name).to_string())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.section = sec;
+                        this.recording = None;
                         cx.notify();
                     })),
             );
@@ -1581,6 +1757,7 @@ impl Render for SettingsPage {
         let render_section = |this: &Self, sec: Section, cx: &mut Context<Self>| match sec {
             Section::General => this.general(cx),
             Section::Player => this.player(cx),
+            Section::Shortcuts => this.shortcuts(cx),
             Section::Premium => this.premium(cx),
             Section::Tweaks => this.tweaks(cx),
             Section::SponsorBlock => this.sponsorblock(cx),
@@ -1609,15 +1786,22 @@ impl Render for SettingsPage {
                 all = all.child(div().text_sm().text_color(p.text2).child(t("No settings match your search")));
             }
             QUERY.with(|q| q.borrow_mut().clear());
-            return page_scroll("settings-scroll", &self.scroll).child(
-                div().flex().justify_center().gap_8().px_6().pt_6().pb_24().child(nav).child(
-                    div().flex().flex_col().gap_4().flex_1().max_w(px(860.)).min_w_0().child(section_title(tf!("Results for “{0}”", query), cx).text_2xl()).child(all),
-                ),
-            );
+            return div()
+                .size_full()
+                .track_focus(&self.focus)
+                .on_key_down(cx.listener(Self::on_shortcut_key))
+                .child(
+                    page_scroll("settings-scroll", &self.scroll).child(
+                        div().flex().justify_center().gap_8().px_6().pt_6().pb_24().child(nav).child(
+                            div().flex().flex_col().gap_4().flex_1().max_w(px(860.)).min_w_0().child(section_title(tf!("Results for “{0}”", query), cx).text_2xl()).child(all),
+                        ),
+                    ),
+                );
         }
         let content = match self.section {
             Section::General => self.general(cx),
             Section::Player => self.player(cx),
+            Section::Shortcuts => self.shortcuts(cx),
             Section::Premium => self.premium(cx),
             Section::Tweaks => self.tweaks(cx),
             Section::SponsorBlock => self.sponsorblock(cx),
@@ -1630,18 +1814,24 @@ impl Render for SettingsPage {
             Section::About => self.about(cx),
         };
         let title = SECTIONS.iter().find(|s| s.0 == self.section).map(|s| t(s.1)).unwrap_or("");
-        page_scroll("settings-scroll", &self.scroll).child(
-            div().flex().justify_center().gap_8().px_6().pt_6().pb_24().child(nav).child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .flex_1().max_w(px(860.))
-                    .min_w_0()
-                    .child(section_title(title, cx).text_2xl())
-                    .child(content),
-            ),
-        )
+        div()
+            .size_full()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_shortcut_key))
+            .child(
+                page_scroll("settings-scroll", &self.scroll).child(
+                    div().flex().justify_center().gap_8().px_6().pt_6().pb_24().child(nav).child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_4()
+                            .flex_1().max_w(px(860.))
+                            .min_w_0()
+                            .child(section_title(title, cx).text_2xl())
+                            .child(content),
+                    ),
+                ),
+            )
     }
 }
 

@@ -309,40 +309,61 @@ fn placeholder() -> impl IntoElement {
 impl PipView {
     /// The main window's playback keys, for when the PiP window has the focus.
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let m = &ev.keystroke.modifiers;
-        if m.control || m.platform || m.alt {
-            return;
-        }
+        use crate::shortcuts::{self, Action};
         let k = super::app::shortcut_key(&ev.keystroke.key);
         if k == "escape" {
             close(window, cx);
             return;
         }
-        let key = match ev.keystroke.key_char.as_deref() {
-            Some(c @ ("-" | "+" | "<" | ">")) => c,
-            _ => k,
-        };
-        let step = crate::store::settings_snapshot().seek_step;
+        let settings = crate::store::settings_snapshot();
+        let step = settings.seek_step;
+        const PIP_ACTIONS: &[Action] = &[
+            Action::PlayPause,
+            Action::SeekBackLong,
+            Action::SeekForwardLong,
+            Action::SeekBackShort,
+            Action::SeekForwardShort,
+            Action::VolumeUp,
+            Action::VolumeDown,
+            Action::Mute,
+            Action::SpeedDown,
+            Action::SpeedUp,
+            Action::RotateVideo,
+        ];
+        let matched = shortcuts::match_in(&settings.shortcuts, PIP_ACTIONS, ev);
+        let space = !ev.keystroke.modifiers.control && !ev.keystroke.modifiers.alt && !ev.keystroke.modifiers.platform && k == "space";
         let handled = self.player.update(cx, |pl, cx| {
             if pl.video.is_none() {
                 return false;
             }
-            match (key, m.shift) {
-                ("space", _) | ("k", false) => {
+            match matched {
+                Some(Action::PlayPause) => {
                     if !ev.is_held {
                         pl.toggle_pause_with_feedback(cx);
                     }
                 }
-                ("j", false) => pl.seek_by_with_feedback(-10.0, cx),
-                ("l", false) => pl.seek_by_with_feedback(10.0, cx),
-                ("left" | "right", _) => pl.seek_by_with_feedback(if key == "left" { -step } else { step }, cx),
-                ("up" | "down", _) => {
-                    pl.set_volume(pl.volume + if key == "up" { 5.0 } else { -5.0 });
+                Some(Action::SeekBackLong) => pl.seek_by_with_feedback(-10.0, cx),
+                Some(Action::SeekForwardLong) => pl.seek_by_with_feedback(10.0, cx),
+                Some(Action::SeekBackShort) => pl.seek_by_with_feedback(-step, cx),
+                Some(Action::SeekForwardShort) => pl.seek_by_with_feedback(step, cx),
+                Some(Action::VolumeUp) => {
+                    pl.set_volume(pl.volume + 5.0);
                     pl.show_keyboard_feedback(KeyboardFeedback::Volume(pl.volume), cx);
                 }
-                ("m", false) => pl.toggle_mute_with_feedback(cx),
-                ("," | "." | "=", true) | ("<" | ">" | "-" | "+", _) => {
-                    pl.step_speed_with_feedback(matches!(key, "." | "=" | ">" | "+"), cx);
+                Some(Action::VolumeDown) => {
+                    pl.set_volume(pl.volume - 5.0);
+                    pl.show_keyboard_feedback(KeyboardFeedback::Volume(pl.volume), cx);
+                }
+                Some(Action::Mute) => pl.toggle_mute_with_feedback(cx),
+                Some(Action::SpeedDown) => pl.step_speed_with_feedback(false, cx),
+                Some(Action::SpeedUp) => pl.step_speed_with_feedback(true, cx),
+                Some(Action::RotateVideo) => {
+                    pl.cycle_rotation();
+                }
+                None if space => {
+                    if !ev.is_held {
+                        pl.toggle_pause_with_feedback(cx);
+                    }
                 }
                 _ => return false,
             }

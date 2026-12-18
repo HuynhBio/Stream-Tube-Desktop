@@ -211,6 +211,9 @@ pub struct Settings {
     pub only_youtube_playlists_in_save: bool,
     /// delete the downloaded installer/package after updating
     pub delete_installer_after_update: bool,
+    /// custom keyboard shortcut overrides: action id -> canonical binding ("" = unassigned)
+    #[serde(default)]
+    pub shortcuts: HashMap<String, String>,
 }
 
 impl Default for Settings {
@@ -348,6 +351,7 @@ impl Default for Settings {
             video_wheel_volume: false,
             original_audio: true,
             hover_preview: true,
+            shortcuts: HashMap::new(),
         }
     }
 }

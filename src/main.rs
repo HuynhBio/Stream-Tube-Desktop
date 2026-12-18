@@ -20,6 +20,7 @@ mod mpris;
 mod perf;
 mod player;
 mod recommend;
+mod shortcuts;
 mod store;
 #[cfg(windows)]
 mod tray;

@@ -77,42 +77,7 @@ pub struct AppHandle(pub WeakEntity<AppView>);
 impl Global for AppHandle {}
 
 pub(crate) fn shortcut_key(key: &str) -> &str {
-    // Match the US key positions when the platform reports Russian characters.
-    match key {
-        "ф" | "Ф" => "a",
-        "и" | "И" => "b",
-        "с" | "С" => "c",
-        "в" | "В" => "d",
-        "у" | "У" => "e",
-        "а" | "А" => "f",
-        "п" | "П" => "g",
-        "р" | "Р" => "h",
-        "ш" | "Ш" => "i",
-        "о" | "О" => "j",
-        "л" | "Л" => "k",
-        "д" | "Д" => "l",
-        "ь" | "Ь" => "m",
-        "т" | "Т" => "n",
-        "щ" | "Щ" => "o",
-        "з" | "З" => "p",
-        "й" | "Й" => "q",
-        "к" | "К" => "r",
-        "ы" | "Ы" => "s",
-        "е" | "Е" => "t",
-        "г" | "Г" => "u",
-        "м" | "М" => "v",
-        "ц" | "Ц" => "w",
-        "ч" | "Ч" => "x",
-        "н" | "Н" => "y",
-        "я" | "Я" => "z",
-        "б" => ",",
-        "Б" => "<",
-        "ю" => ".",
-        "Ю" => ">",
-        "э" => "'",
-        "Э" => "\"",
-        _ => key,
-    }
+    crate::shortcuts::normalize_key_name(key)
 }
 
 #[cfg(test)]
@@ -3276,15 +3241,30 @@ impl AppView {
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::shortcuts::{self, Action};
         let search_focused = self.search.read(cx).focus_handle(cx).is_focused(window);
         let dialog_focused = self.dialog_input.read(cx).focus_handle(cx).is_focused(window);
+        let typing_other = window.focused(cx).map(|f| f != self.focus).unwrap_or(false);
+        let typing = search_focused || dialog_focused || typing_other;
         let k = shortcut_key(&ev.keystroke.key);
         let m = &ev.keystroke.modifiers;
-        if k == "f5" || (m.control && k == "r" && !search_focused && !dialog_focused) {
+        let has_mod = m.control || m.alt;
+        let settings = store::settings_snapshot();
+        let sc = &settings.shortcuts;
+
+        if k == "f5" || (!search_focused && !dialog_focused && (!typing_other || has_mod) && shortcuts::matches_event(sc, Action::Refresh, ev)) {
             self.refresh(window, cx);
             return;
         }
-        // tabs: Ctrl+T new, Ctrl+W close, Ctrl+Tab / Ctrl+Shift+Tab next / previous, Ctrl+1..9 pick
+        // tabs & UI scale
+        if (!typing || has_mod) && shortcuts::matches_event(sc, Action::NewTab, ev) {
+            self.new_tab(Route::Home, true, window, cx);
+            return;
+        }
+        if self.tabs.len() > 1 && (!typing || has_mod) && shortcuts::matches_event(sc, Action::CloseTab, ev) {
+            self.close_tab(self.active_tab, window, cx);
+            return;
+        }
         if m.control && !m.alt {
             // Ctrl + + / - / 0: interface scale, no Shift needed; works on any layout
             if !m.platform {
@@ -3303,14 +3283,6 @@ impl AppView {
                 }
             }
             match k {
-                "t" if !m.shift => {
-                    self.new_tab(Route::Home, true, window, cx);
-                    return;
-                }
-                "w" if !m.shift && self.tabs.len() > 1 => {
-                    self.close_tab(self.active_tab, window, cx);
-                    return;
-                }
                 "tab" => {
                     self.cycle_tab(if m.shift { -1 } else { 1 }, window, cx);
                     return;
@@ -3390,35 +3362,28 @@ impl AppView {
             }
             return;
         }
-        if m.alt && k == "left" {
-            self.back(window, cx);
-            return;
-        }
-        if m.alt && k == "right" {
-            self.forward(window, cx);
-            return;
-        }
-        if m.control && (k == "l" || k == "k") || k == "/" {
-            let fh = self.search.read(cx).focus_handle(cx);
-            window.focus(&fh, cx);
-            return;
-        }
-        // Ctrl+Left / Ctrl+Right: previous / next chapter (not while typing)
-        if m.control && !m.shift && (k == "left" || k == "right") && window.focused(cx).map(|f| f == self.focus).unwrap_or(true) {
-            let p = player(cx);
-            if p.read(cx).video.is_some() {
-                p.update(cx, |pl: &mut Player, cx| {
-                    if pl.seek_chapter(if k == "right" { 1 } else { -1 }) {
-                        cx.notify();
-                    }
-                });
+        if !typing_other || has_mod {
+            if shortcuts::matches_event(sc, Action::NavBack, ev) {
+                self.back(window, cx);
+                return;
             }
+            if shortcuts::matches_event(sc, Action::NavForward, ev) {
+                self.forward(window, cx);
+                return;
+            }
+            if shortcuts::matches_event(sc, Action::FocusSearch, ev)
+                || (!shortcuts::is_custom(sc, Action::FocusSearch) && m.control && !m.alt && !m.shift && (k == "l" || k == "k"))
+            {
+                let fh = self.search.read(cx).focus_handle(cx);
+                window.focus(&fh, cx);
+                return;
+            }
+        }
+        // typing in a text field (chat, filters, channel search...) isn't a shortcut
+        if typing_other {
             return;
         }
-        if m.control || m.platform || m.alt {
-            return;
-        }
-        if matches!(self.route, Route::Shorts(_)) {
+        if !m.control && !m.platform && !m.alt && matches!(self.route, Route::Shorts(_)) {
             if let Some(page) = self.page.clone().downcast::<shorts::ShortsPage>().ok() {
                 if k == "down" || k == "up" {
                     page.update(cx, |s, cx| s.step(if k == "down" { 1 } else { -1 }, cx));
@@ -3426,89 +3391,169 @@ impl AppView {
                 }
             }
         }
-        // typing in a text field (chat, filters, channel search...) isn't a shortcut
-        if window.focused(cx).map(|f| f != self.focus).unwrap_or(false) {
-            return;
-        }
         // scrolling from the keyboard: PageUp/PageDown everywhere; the arrows,
         // Home/End and Space too on pages without a big player (on the watch page
         // they seek, change the volume and pause)
-        let watching = matches!(self.route, Route::Watch { .. } | Route::Shorts(_));
-        let scroll_key = matches!(k, "pageup" | "pagedown")
-            || (!watching && matches!(k, "up" | "down" | "home" | "end"))
-            || (!watching && k == "space" && player(cx).read(cx).video.is_none());
-        if scroll_key && crate::ui::widgets::scroll_page_key(k, m.shift, window) {
-            return;
+        if !m.control && !m.platform && !m.alt {
+            let watching = matches!(self.route, Route::Watch { .. } | Route::Shorts(_));
+            let scroll_key = matches!(k, "pageup" | "pagedown")
+                || (!watching && matches!(k, "up" | "down" | "home" | "end"))
+                || (!watching && k == "space" && player(cx).read(cx).video.is_none());
+            if scroll_key && crate::ui::widgets::scroll_page_key(k, m.shift, window) {
+                return;
+            }
         }
         let p = player(cx);
         if p.read(cx).video.is_none() {
             return;
         }
-        let step = store::settings_snapshot().seek_step;
-        let playback_key = match ev.keystroke.key_char.as_deref() {
-            Some(key @ ("-" | "+" | "<" | ">")) => key,
-            _ => k,
-        };
+        let step = settings.seek_step;
         let held = ev.is_held;
+        const PLAYER_ACTIONS: &[Action] = &[
+            Action::PlayPause,
+            Action::SeekBackShort,
+            Action::SeekForwardShort,
+            Action::SeekBackLong,
+            Action::SeekForwardLong,
+            Action::VolumeUp,
+            Action::VolumeDown,
+            Action::Mute,
+            Action::Captions,
+            Action::SpeedDown,
+            Action::SpeedUp,
+            Action::FramePrev,
+            Action::FrameNext,
+            Action::ChapterPrev,
+            Action::ChapterNext,
+            Action::AudioOnly,
+            Action::AbMarkA,
+            Action::AbMarkB,
+            Action::AbClear,
+            Action::AspectRatio,
+            Action::RotateVideo,
+            Action::Stats,
+            Action::Fullscreen,
+            Action::FillWindow,
+            Action::Theater,
+            Action::Miniplayer,
+            Action::NextVideo,
+            Action::PrevVideo,
+        ];
+        if let Some(action) = shortcuts::match_in(sc, PLAYER_ACTIONS, ev) {
+            match action {
+                Action::Fullscreen => {
+                    toggle_fullscreen(window, cx);
+                    return;
+                }
+                Action::FillWindow => {
+                    toggle_windowed_fullscreen(window, cx);
+                    return;
+                }
+                Action::Theater => {
+                    toggle_theater_mode(cx);
+                    return;
+                }
+                Action::Miniplayer => {
+                    if matches!(self.route, Route::Watch { .. }) && settings.pip_always_on_top {
+                        exit_fullscreen(window, cx);
+                        crate::ui::pip::open(cx);
+                    } else if matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
+                        exit_fullscreen(window, cx);
+                        self.leave_to_mini_player(window, cx);
+                    } else if let Some(v) = p.read(cx).video.clone() {
+                        let route = if v.is_short && !settings.shorts_in_player {
+                            Route::Shorts(Some(v.id))
+                        } else {
+                            Route::Watch { id: v.id, playlist: None, start: None }
+                        };
+                        self.go(route, window, cx);
+                    }
+                    return;
+                }
+                Action::NextVideo => {
+                    play_next(window, cx);
+                    return;
+                }
+                Action::PrevVideo => {
+                    play_previous(window, cx);
+                    return;
+                }
+                _ => {}
+            }
+            if action == Action::PlayPause && k == "space" {
+                self.space_down = true;
+            }
+            p.update(cx, |pl: &mut Player, cx| {
+                match action {
+                    Action::PlayPause => {
+                        if k == "space" {
+                            if held {
+                                pl.start_boost(cx);
+                            }
+                        } else {
+                            pl.toggle_pause_with_feedback(cx);
+                        }
+                    }
+                    Action::Stats => pl.show_stats = !pl.show_stats,
+                    Action::SeekBackLong => pl.seek_by_with_feedback(-10.0, cx),
+                    Action::SeekForwardLong => pl.seek_by_with_feedback(10.0, cx),
+                    Action::SeekBackShort => pl.seek_by_with_feedback(-step, cx),
+                    Action::SeekForwardShort => pl.seek_by_with_feedback(step, cx),
+                    Action::VolumeUp => {
+                        pl.set_volume(pl.volume + 5.0);
+                        pl.show_keyboard_feedback(KeyboardFeedback::Volume(pl.volume), cx);
+                    }
+                    Action::VolumeDown => {
+                        pl.set_volume(pl.volume - 5.0);
+                        pl.show_keyboard_feedback(KeyboardFeedback::Volume(pl.volume), cx);
+                    }
+                    Action::Mute => pl.toggle_mute_with_feedback(cx),
+                    Action::Captions => pl.toggle_captions(cx),
+                    Action::FramePrev if pl.paused => pl.frame_step(false),
+                    Action::FrameNext if pl.paused => pl.frame_step(true),
+                    Action::SpeedDown => pl.step_speed_with_feedback(false, cx),
+                    Action::SpeedUp => pl.step_speed_with_feedback(true, cx),
+                    Action::ChapterPrev => {
+                        pl.seek_chapter(-1);
+                    }
+                    Action::ChapterNext => {
+                        pl.seek_chapter(1);
+                    }
+                    Action::AudioOnly => {
+                        let a = !pl.audio_only;
+                        pl.set_audio_only(a, cx);
+                    }
+                    Action::AbMarkA => pl.ab_mark_a(cx),
+                    Action::AbMarkB => pl.ab_mark_b(cx),
+                    Action::AbClear => pl.ab_clear(cx),
+                    Action::AspectRatio => {
+                        let next = crate::player::aspect::next_mode(&store::settings_snapshot().aspect_mode);
+                        crate::player::view::set_aspect_mode(next, cx);
+                        crate::ui::toast(cx, tf!("Aspect ratio: {0}", t(crate::player::aspect::label(next))));
+                    }
+                    Action::RotateVideo => {
+                        let deg = pl.cycle_rotation();
+                        crate::ui::toast(cx, format!("{} ({deg}°)", t("Video rotation")));
+                    }
+                    _ => {}
+                }
+                cx.notify();
+            });
+            return;
+        }
+        if m.control || m.platform || m.alt {
+            return;
+        }
         if k == "space" {
             self.space_down = true;
         }
-        let handled = p.update(cx, |pl: &mut Player, cx| {
-            let handled = match (playback_key, m.shift) {
+        p.update(cx, |pl: &mut Player, cx| {
+            let handled = match (k, m.shift) {
                 ("space", _) => {
                     // acted on at release (tap) or while held (2x)
                     if held {
                         pl.start_boost(cx);
-                        cx.notify();
                     }
-                    true
-                }
-                ("k", false) => {
-                    pl.toggle_pause_with_feedback(cx);
-                    true
-                }
-                ("i", true) => {
-                    pl.show_stats = !pl.show_stats;
-                    cx.notify();
-                    true
-                }
-                ("j", false) => {
-                    pl.seek_by_with_feedback(-10.0, cx);
-                    true
-                }
-                ("l", false) => {
-                    pl.seek_by_with_feedback(10.0, cx);
-                    true
-                }
-                ("left" | "right", _) => {
-                    pl.seek_by_with_feedback(if k == "left" { -step } else { step }, cx);
-                    true
-                }
-                ("up" | "down", _) => {
-                    let delta = if k == "up" { 5.0 } else { -5.0 };
-                    pl.set_volume(pl.volume + delta);
-                    pl.show_keyboard_feedback(KeyboardFeedback::Volume(pl.volume), cx);
-                    true
-                }
-                ("m", false) => {
-                    pl.toggle_mute_with_feedback(cx);
-                    true
-                }
-                ("c", false) => {
-                    pl.toggle_captions(cx);
-                    true
-                }
-                (",", false) if pl.paused => {
-                    pl.frame_step(false);
-                    true
-                }
-                (".", false) if pl.paused => {
-                    pl.frame_step(true);
-                    true
-                }
-                ("," | "." | "=", true) | ("<" | ">" | "-" | "+", _) => {
-                    // shown over the video, like youtube.com, not as a toast
-                    pl.step_speed_with_feedback(matches!(playback_key, "." | "=" | ">" | "+"), cx);
                     true
                 }
                 ("home", _) => {
@@ -3526,64 +3571,12 @@ impl AppView {
                     pl.seek_interactive(dur * n / 10.0);
                     true
                 }
-                ("a", false) => {
-                    let a = !pl.audio_only;
-                    pl.set_audio_only(a, cx);
-                    true
-                }
-                // A-B repeat: Shift+A / Shift+B mark the points, Shift+X clears
-                ("a", true) => {
-                    pl.ab_mark_a(cx);
-                    true
-                }
-                ("b", true) => {
-                    pl.ab_mark_b(cx);
-                    true
-                }
-                ("x", true) => {
-                    pl.ab_clear(cx);
-                    true
-                }
-                // aspect ratio: Original, Auto, Zoom to fill, Stretch, 21:9...
-                ("z", false) => {
-                    let next = crate::player::aspect::next_mode(&store::settings_snapshot().aspect_mode);
-                    crate::player::view::set_aspect_mode(next, cx);
-                    crate::ui::toast(cx, tf!("Aspect ratio: {0}", t(crate::player::aspect::label(next))));
-                    true
-                }
                 _ => false,
             };
-            cx.notify();
-            handled
-        });
-        if handled {
-            return;
-        }
-        match (k, m.shift) {
-            ("f", false) => toggle_fullscreen(window, cx),
-            ("'", _) => toggle_windowed_fullscreen(window, cx),
-            ("t", false) => toggle_theater_mode(cx),
-            ("i", false) => {
-                if matches!(self.route, Route::Watch { .. }) && store::settings_snapshot().pip_always_on_top {
-                    // like the player's Miniplayer button: the floating window when chosen
-                    exit_fullscreen(window, cx);
-                    crate::ui::pip::open(cx);
-                } else if matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
-                    exit_fullscreen(window, cx);
-                    self.leave_to_mini_player(window, cx);
-                } else if let Some(v) = p.read(cx).video.clone() {
-                    let route = if v.is_short && !store::settings_snapshot().shorts_in_player {
-                        Route::Shorts(Some(v.id))
-                    } else {
-                        Route::Watch { id: v.id, playlist: None, start: None }
-                    };
-                    self.go(route, window, cx);
-                }
+            if handled {
+                cx.notify();
             }
-            ("n", true) => play_next(window, cx),
-            ("p", true) => play_previous(window, cx),
-            _ => {}
-        }
+        });
     }
 
     // ───── chrome ─────

@@ -1736,9 +1736,18 @@ pub(crate) fn expand_button(player: Entity<Player>) -> impl IntoElement {
         })
 }
 
-/// youtube.com's tooltip on a player button: what it does and its key.
-fn control_tip(label: &'static str, key: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    move |window, cx| component::tooltip::Tooltip::new(format!("{} ({key})", translate(label))).build(window, cx)
+/// youtube.com's tooltip on a player button: what it does and its active shortcut key.
+fn control_tip(label: &'static str, action: crate::shortcuts::Action) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |window, cx| {
+        let s = store::settings_snapshot();
+        let key = crate::shortcuts::display_for(&s.shortcuts, action);
+        let text = if key.is_empty() {
+            translate(label).to_string()
+        } else {
+            format!("{} ({key})", translate(label))
+        };
+        component::tooltip::Tooltip::new(text).build(window, cx)
+    }
 }
 
 /// A speed for display: "2x", "1.25x", "0.5x".
@@ -2320,13 +2329,13 @@ impl PlayerView {
             .min_w_0()
             .items_center()
             .gap_1()
-            .child(ctl_btn("c-play", if paused { "play-fill" } else { "pause-fill" }).tooltip(control_tip(if paused { "Play" } else { "Pause" }, "k")).on_click({
+            .child(ctl_btn("c-play", if paused { "play-fill" } else { "pause-fill" }).tooltip(control_tip(if paused { "Play" } else { "Pause" }, crate::shortcuts::Action::PlayPause)).on_click({
                 let pp = pp.clone();
                 move |_, _, cx| pp.update(cx, |p, cx| p.toggle_pause_with_feedback(cx))
             }))
             .when(has_next, |d| {
                 let playback = self.player.clone();
-                d.child(ctl_btn("c-next", "skip-forward").tooltip(control_tip("Next", "SHIFT+n")).on_click(move |_, window, cx| {
+                d.child(ctl_btn("c-next", "skip-forward").tooltip(control_tip("Next", crate::shortcuts::Action::NextVideo)).on_click(move |_, window, cx| {
                     if crate::player::controller::player(cx) == playback {
                         crate::ui::app::play_next(window, cx);
                     } else {
@@ -2362,7 +2371,7 @@ impl PlayerView {
                             this.poke(cx);
                         }
                     }))
-                    .child(ctl_btn("c-mute", vol_icon).tooltip(control_tip(if muted { "Unmute" } else { "Mute" }, "m")).on_click({
+                    .child(ctl_btn("c-mute", vol_icon).tooltip(control_tip(if muted { "Unmute" } else { "Mute" }, crate::shortcuts::Action::Mute)).on_click({
                         let pp = pp.clone();
                         move |_, _, cx| pp.update(cx, |p, cx| { p.toggle_mute(); cx.notify() })
                     }))
@@ -2520,7 +2529,7 @@ impl PlayerView {
             })
             .when(has_captions, |d| {
                 d.child(
-                    ctl_btn("c-cc", if caption_on { "captions" } else { "captions-off" }).tooltip(control_tip("Subtitles/CC", "c")).on_click(cx.listener(|this, _, _, cx| {
+                    ctl_btn("c-cc", if caption_on { "captions" } else { "captions-off" }).tooltip(control_tip("Subtitles/CC", crate::shortcuts::Action::Captions)).on_click(cx.listener(|this, _, _, cx| {
                         let caption = this.player.read(cx).caption;
                         if caption.is_some() {
                             this.player.update(cx, |p, cx| p.set_caption(None, cx));
@@ -2532,10 +2541,12 @@ impl PlayerView {
                 )
             })
             .when(!audio_only, |d| {
-                let tip = if rotation == 0 {
-                    translate("Video rotation").to_string()
-                } else {
-                    format!("{} ({rotation}°)", translate("Video rotation"))
+                let rot_key = crate::shortcuts::display_for(&st.shortcuts, crate::shortcuts::Action::RotateVideo);
+                let tip = match (rotation, rot_key.is_empty()) {
+                    (0, true) => translate("Video rotation").to_string(),
+                    (0, false) => format!("{} ({rot_key})", translate("Video rotation")),
+                    (deg, true) => format!("{} ({deg}°)", translate("Video rotation")),
+                    (deg, false) => format!("{} ({deg}°, {rot_key})", translate("Video rotation")),
                 };
                 d.child(
                     ctl_btn("c-rotate", "rotate-cw")
@@ -2580,7 +2591,7 @@ impl PlayerView {
                 cx.notify();
             })))
             .when(!self.pip && !narrow, |d| {
-                d.child(ctl_btn("c-pip", "picture-in-picture").tooltip(control_tip("Miniplayer", "i")).on_click(|_, window, cx| {
+                d.child(ctl_btn("c-pip", "picture-in-picture").tooltip(control_tip("Miniplayer", crate::shortcuts::Action::Miniplayer)).on_click(|_, window, cx| {
                     if store::settings_snapshot().pip_always_on_top {
                         crate::ui::app::exit_fullscreen(window, cx);
                         crate::ui::pip::open(cx);
@@ -2590,16 +2601,16 @@ impl PlayerView {
                 }))
             })
             .when(!ui.fullscreen && !self.pip && !narrow, |d| {
-                d.child(ctl_btn("c-theater", "rectangle-horizontal").tooltip(control_tip(if st.theater_mode { "Default view" } else { "Theater mode" }, "t")).on_click(|_, _, cx| {
+                d.child(ctl_btn("c-theater", "rectangle-horizontal").tooltip(control_tip(if st.theater_mode { "Default view" } else { "Theater mode" }, crate::shortcuts::Action::Theater)).on_click(|_, _, cx| {
                     crate::ui::app::toggle_theater_mode(cx);
                 }))
                 // The menu item is easy to miss; bring the button back next to Theater (#462).
-                .child(ctl_btn("c-fill", if ui.windowed { "shrink" } else { "expand" }).tooltip(control_tip(if ui.windowed { "Exit full window" } else { "Fill the window" }, "'")).on_click(|_, window, cx| {
+                .child(ctl_btn("c-fill", if ui.windowed { "shrink" } else { "expand" }).tooltip(control_tip(if ui.windowed { "Exit full window" } else { "Fill the window" }, crate::shortcuts::Action::FillWindow)).on_click(|_, window, cx| {
                     crate::ui::app::toggle_windowed_fullscreen(window, cx);
                 }))
             })
             .when(!self.pip, |d| {
-                d.child(ctl_btn("c-fs", if ui.fullscreen { "minimize" } else { "maximize" }).tooltip(control_tip(if ui.fullscreen { "Exit full screen" } else { "Full screen" }, "f")).on_click(|_, window, cx| {
+                d.child(ctl_btn("c-fs", if ui.fullscreen { "minimize" } else { "maximize" }).tooltip(control_tip(if ui.fullscreen { "Exit full screen" } else { "Full screen" }, crate::shortcuts::Action::Fullscreen)).on_click(|_, window, cx| {
                     crate::ui::app::toggle_fullscreen(window, cx);
                 }))
             });
