@@ -17,6 +17,10 @@
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license">
 </p>
 
+<p align="center">
+  <b>English</b> · <a href="README.vi.md">Tiếng Việt</a>
+</p>
+
 <h3 align="center">📱 Stream Tube for Android is out!</h3>
 
 <p align="center">
@@ -79,11 +83,12 @@ goes through libmpv, so it starts fast and scrolls smoothly even with big feeds.
 - Most replayed graph with "jump ahead", ambient glow around the player (on or off from the player's gear menu), force original audio instead of auto-dubbing
 - Aspect ratio controls for ultrawide screens, like the Ultrawidify extension: *Auto* finds a film's black bars and crops them away so it fills a 21:9 or 32:9 monitor, or pick 21:9, 18:9 or 32:9, *Zoom to fill* or *Stretch*. Choose it from the player's gear menu or *Settings → Player*, or press *Z* to cycle
 - A screenshot button in the player bar
+- Quick video rotation button right on the player control bar: click to cycle through 90°, 180°, 270°, and 0° (powered by mpv video filters so rotation works reliably on both Windows and Linux)
 - Step one frame at a time with `,` or `.` while paused, or with Previous frame and Next frame in the player's right-click menu
 - Comments sorted by Top, Timed or Newest. *Timed* works like youtube.com: comments that mention a moment of the video appear as playback reaches it
 - Comments show animated GIFs, stickers and channel emojis, and replies are drawn as threads, with answers to a reply nested under it. Long comments and channel descriptions are shortened with *Read more* / *Show more*
 - Post comments and replies, and like comments, under videos and in Shorts. This uses a connected browser session: the *Connect to post comments* button in the comments sets one up
-- Keyboard shortcuts for playback, seek, volume, captions, fullscreen, theater, picture-in-picture and the queue. Z changes the aspect ratio and Ctrl+←/→ changes chapters. Playback letter keys also work with the Russian layout.
+- Customizable keyboard shortcuts in *Settings → Keyboard shortcuts* for playback, seek, volume, captions, fullscreen, theater, picture-in-picture, rotation, A-B repeat, search focus and the queue, with live tooltips on player buttons. Z changes the aspect ratio and Ctrl+←/→ changes chapters. Playback letter keys also work with the Russian layout.
 - Shortcuts show what they did inside the video, like on youtube.com: a play or pause icon, the seconds skipped, the volume or the new playback speed
 - "Open in external player" with no setup: it uses VLC or mpv if one is installed, otherwise your default video player, and continues from where you were
 - Right-click the video for loop, copy link (optionally at the current time), screenshot and **Stats for nerds**: resolution, codecs, dropped frames, hardware decoding, bitrate, buffer health and connection speed, updated live (also *Shift+I*)
@@ -100,11 +105,13 @@ goes through libmpv, so it starts fast and scrolls smoothly even with big feeds.
 - Use your own SponsorBlock private ID and see your contribution stats (segments, skips by others, time saved)
 - DeArrow titles and thumbnails, so you see what a video is actually about
 - Return YouTube Dislike counts
+- Automatic AI video detection and tagging: labels videos as **AI** (AI-generated), **Uses AI** (AI tools/voice or YouTube's official AI disclosure), or **AI?** (Suspected AI) on thumbnails and search results, with background disclosure checks so badges appear without opening the video first (toggle in *Settings → Content filters*)
 - Hide Shorts, live streams, premieres, members-only videos, watched videos, comments, related videos, description, chapters, channel avatars, view counts and Explore
 - Block channels or keywords from every feed, and bring over the channels you blocked in FreeTube (*Settings → Content filters*)
 
 **Your data stays yours**
 - Subscriptions can live locally. The feed is built by fetching each channel directly, no account needed
+- Subscribed channels automatically show **live stream** indicators (red avatar ring, broadcast icon in the sidebar, clickable *LIVE* badge in *Manage Channels*, and a *Watch live stream* right-click action) and **new video** indicators (blue dot in the sidebar and new-video count in *Manage Channels* that clear automatically once you open the channel or watch the video), sorted with Live and New channels on top plus quick *Live* / *New videos* filters
 - Sign in with your Google account to get your own Home feed, subscriptions, playlists, likes and subscribe button. Stream Tube opens youtube.com/activate in your default browser with the sign-in code already filled in, so you only pick your account and allow access. Stream Tube imports your YouTube watch history and recent searches automatically after sign-in
 - **Local Favorites need no sign-in.** Open a video’s menu, choose **Save to playlist…**, then select **Favorites**. Open **Library → Favorites** to see the videos saved on this device.
 - **YouTube playlists are separate.** Sign in to open your account’s Watch later, Liked videos and any account Favorites playlist from the sidebar. Saving a local favorite does not add it to YouTube.
@@ -115,6 +122,7 @@ goes through libmpv, so it starts fast and scrolls smoothly even with big feeds.
 - Import from YouTube Takeout, NewPipe, FreeTube or OPML. Export to NewPipe JSON, YouTube CSV, OPML or a full backup
 
 **Downloads**
+- Quick Download button directly on the player control bar with an in-player picker: choose video quality, audio quality, toggle **Audio only**, pick **one or multiple audio tracks** (for multi-language videos), and pick **one or multiple subtitle tracks** (`.srt`) to download at once
 - Download video or audio in any quality through yt-dlp, with SponsorBlock chapters, from a download manager with progress
 - Pick *MP4 (H.264 + AAC, 1080p)* in the Download menu, or as the default in *Settings → Downloads*, for files that TVs and older players can open
 - Save a transcript as plain text (.txt) or timestamped subtitles (.srt) from the Download menu. A single caption track downloads immediately. If several tracks are available, choose the language; automatically generated tracks are labeled in the picker.
@@ -330,8 +338,10 @@ src/
   player/    libmpv binding, playback controller, player UI, local stream proxy
   ui/        app shell, pages (home, watch, shorts, settings, ...), cards, PiP window
   i18n/      interface translations, one JSON file per language in locales/
-  feed.rs    local subscription feed
+  ai_detect.rs  automatic AI-generated / AI-assisted video detection and background probing
+  feed.rs    local subscription feed, live stream probing and new-video channel indicators
   import.rs  Takeout / NewPipe / FreeTube / OPML import
+  shortcuts.rs  customizable keyboard shortcuts
   store.rs   SQLite storage
 ```
 

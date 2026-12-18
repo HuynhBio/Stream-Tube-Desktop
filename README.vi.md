@@ -1,0 +1,244 @@
+<p align="center">
+  <img src="assets/logo.png" alt="Stream Tube" width="120">
+</p>
+
+<h1 align="center">Stream Tube</h1>
+
+<p align="center">
+  Ứng dụng YouTube gốc (native) cho Windows, Linux và Android.<br>
+  Không cần trình duyệt, không quảng cáo, không theo dõi. Tích hợp sẵn SponsorBlock, DeArrow và Return YouTube Dislike.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Android-0078D6" alt="Windows, Linux và Android">
+  <img src="https://img.shields.io/github/v/release/Avaneesh-Inamdar/Stream-Tube-Desktop?include_prereleases&sort=semver&label=release" alt="Phiên bản mới nhất">
+  <a href="https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases"><img src="https://img.shields.io/github/downloads/Avaneesh-Inamdar/Stream-Tube-Desktop/total?label=downloads&color=FF0033&cacheSeconds=3600" alt="Tổng lượt tải"></a>
+  <img src="https://img.shields.io/badge/built%20with-Rust%20%26%20Kotlin-B7410E" alt="Rust và Kotlin">
+  <img src="https://img.shields.io/badge/license-MIT-green" alt="Giấy phép MIT">
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> · <b>Tiếng Việt</b>
+</p>
+
+<h3 align="center">📱 Stream Tube cho Android đã ra mắt!</h3>
+
+<p align="center">
+  Trải nghiệm YouTube không quảng cáo, riêng tư tương tự ngay trên điện thoại, đồng bộ Trang chủ, Kênh đăng ký và Lịch sử từ tài khoản Google của bạn.<br>
+  <a href="https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases/tag/android-v1.2.0"><b>Tải StreamTube-Android-1.2.0.apk</b></a> · <a href="#stream-tube-cho-android">Xem tính năng</a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/home.png" alt="Trang chủ" width="900">
+</p>
+
+## Lý do tạo ra dự án
+
+Mục tiêu của Stream Tube là mang YouTube lên máy tính mà không phải mở tab trình duyệt, không quảng cáo, không rác tự động phát và không đoạn quảng cáo tài trợ. Các lựa chọn hiện có thường là ứng dụng Electron nặng nề hoặc giao diện web dễ lỗi.
+Stream Tube là một ứng dụng gốc (native) duy nhất: giao diện được dựng bằng GPU thông qua [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), còn video phát qua libmpv, giúp khởi động nhanh và cuộn mượt ngay cả với danh sách video lớn.
+
+## Tính năng nổi bật
+
+**Không quảng cáo ở bất kỳ đâu**
+- Không quảng cáo đầu, giữa hay lớp phủ video: ứng dụng phát trực tiếp luồng video nên quảng cáo của YouTube không bao giờ được tải
+- Không video được tài trợ, banner hay thẻ quảng cáo trong Trang chủ, Tìm kiếm hoặc Shorts
+- Tự động bỏ qua các đoạn quảng cáo tài trợ trong video nhờ SponsorBlock
+- Không cần cài hay cập nhật tiện ích chặn quảng cáo
+
+**Trải nghiệm xem video**
+- Đầy đủ Trang chủ, Shorts, Kênh đăng ký, danh mục Khám phá, Trang kênh (bao gồm khóa học và chương trình), và Danh sách phát
+- Tìm kiếm với bộ lọc, gợi ý, tìm kiếm gần đây và tự động tải thêm kết quả khi cuộn
+- Trang chủ cá nhân hóa không cần tài khoản: mục "Dành cho bạn" gợi ý video liên quan đến lịch sử xem/tìm kiếm cục bộ kết hợp video mới từ các kênh đã đăng ký. Khi đăng nhập, Trang chủ hiển thị bảng tin YouTube cá nhân của bạn
+- Thẻ *Mới tải lên gần đây* trên Trang chủ, hiển thị video mới nhất trong 2 tuần qua
+- Rê chuột vào tiêu đề video trong lưới hoặc danh sách để xem đầy đủ tiêu đề
+- `Ctrl+Click` hoặc click chuột giữa vào video/mục thanh bên để mở trong tab nền; hỗ trợ `Ctrl+Tab`, `Ctrl+1…9`, `Ctrl+T` mở tab mới và `Ctrl+W` đóng tab
+- Nút Quay lại / Tiến tới trên thanh tiêu đề và nút chuột tiến/lùi đều hoạt động
+- Hỗ trợ phát và tải video YouTube Kids như bình thường
+- Khôi phục chú thích (annotations) cổ điển của YouTube từ kho lưu trữ (có thể tắt trong *Cài đặt → Tính năng cao cấp* hoặc menu bánh răng trình phát)
+- Hiển thị đúng thứ tự chữ viết từ phải sang trái (tiếng Ả Rập, Do Thái…)
+- Trình phát **libmpv** hỗ trợ giải mã phần cứng, chọn codec ưu tiên (AV1, VP9, H.264), độ phân giải từ 360p đến 4K, tốc độ bit nâng cao, điều chỉnh tốc độ (nhớ theo từng kênh hoặc toàn cục), tùy biến phụ đề (phông chữ, màu sắc, độ mờ, nền, viền có xem trước trực tiếp), chương video và ảnh xem trước trên thanh tua
+- Bảng danh sách chương (Chapters) ngay cạnh trình phát kèm ảnh thu nhỏ
+- Mốc thời gian trong mô tả và bình luận cho phép tua nhanh và cuộn về trình phát
+- Tự động nhớ vị trí xem dở, nhớ chất lượng gần nhất, tự phát tiếp hoặc lặp lại, phát toàn bộ danh sách phát theo hàng đợi
+- Tùy chọn *Tiêu đề gốc của video* trong Cài đặt
+- Hỗ trợ **Hình trong hình (PiP)** dạng trình phát thu gọn trong ứng dụng hoặc cửa sổ nổi trên các ứng dụng khác, chế độ Rạp chiếu phim và Toàn màn hình
+- Tiếp tục phát khi thu nhỏ hoặc tự tạm dừng/phát lại; hỗ trợ điều khiển media của Windows và thu nhỏ xuống khay hệ thống (Windows)
+- Chế độ **Âm nhạc** kiểu YouTube Music với thanh phát phía dưới mọi trang và góc nhìn *Đang phát*
+- **Phát qua mạng LAN (Cast over LAN)**: chia sẻ liên kết tạm trên điện thoại cùng mạng để gửi link YouTube phát trên máy tính
+- **Phát độc lập trên từng tab**: phát tối đa 3 tab cùng lúc với hàng đợi riêng
+- **Phát trực tiếp (Live stream)** kèm khung trò chuyện trực tiếp (Tin nhắn hàng đầu hoặc Tất cả) và gửi bình luận khi đã đăng nhập
+- Trình phát **Shorts** dạng dọc tự chuyển video tiếp theo, hỗ trợ bình luận, phản hồi và nút tải xuống ngay trên trình phát
+- Nhấn giữ phím `Space` hoặc nhấn giữ vào video để phát tốc độ 2x; dùng `+`/`-` hoặc `>`/`<` để tăng/giảm tốc độ mỗi 0.25x
+- Xem trước khi rê chuột lên ảnh thu nhỏ (có thanh tua)
+- Biểu đồ đoạn được phát lại nhiều nhất (Most replayed) kèm nút nhảy tới đoạn chính, hiệu ứng ánh sáng nền (ambient glow), ép chọn âm thanh gốc thay vì lồng tiếng tự động
+- Tùy chỉnh tỷ lệ khung hình cho màn hình siêu rộng (21:9, 18:9, 32:9, *Tự động* cắt viền đen, *Thu phóng* hoặc *Kéo giãn*, phím `Z`)
+- Nút **chụp ảnh màn hình** ngay trên thanh điều khiển trình phát
+- **Nút xoay video nhanh ngay trên thanh điều khiển**: bấm để xoay lần lượt `90° → 180° → 270° → 0°` (sử dụng bộ lọc video của mpv nên hoạt động ổn định trên cả Windows và Linux)
+- Tua từng khung hình bằng `,` / `.` khi đang tạm dừng
+- Bình luận sắp xếp theo Hàng đầu, Theo thời gian hoặc Mới nhất; hỗ trợ ảnh động GIF, nhãn dán, emoji kênh, trả lời theo nhánh, thích và đăng bình luận
+- **Tùy chỉnh phím tắt (*Cài đặt → Phím tắt*)**: cho phép đổi phím tắt cho phát/tạm dừng, tua, âm lượng, phụ đề, toàn màn hình, chế độ rạp, PiP, xoay video, lặp A-B, chọn ô tìm kiếm và hàng đợi, tự phát hiện trùng phím, đặt lại mặc định và tự cập nhật gợi ý phím tắt trên các nút điều khiển
+- Phản hồi trực quan ngay trên khung video khi bấm phím tắt
+- "Mở bằng trình phát ngoài" (VLC, mpv hoặc trình phát mặc định) và tiếp tục từ đúng vị trí đang xem
+- Menu chuột phải trên video: lặp lại, sao chép liên kết (kèm mốc thời gian), chụp ảnh màn hình và **Thống kê chi tiết (Stats for nerds)** (`Shift+I`)
+
+**Tiết kiệm dữ liệu**
+- Chế độ **Chỉ âm thanh** chỉ tải luồng tiếng cho podcast, nhạc và talkshow
+- Cho phép đặt chất lượng mặc định thấp hơn, tắt xem trước khi rê chuột hoặc ảnh xem trước thanh tua
+
+**Tính năng cao cấp hoàn toàn miễn phí**
+- Không quảng cáo, phát nền, Hình trong hình, tải xuống, nhảy nhanh đoạn chính và tốc độ bit nâng cao đều hoạt động không cần YouTube Premium hay đăng nhập
+
+**Giảm nhiễu và lọc nội dung thông minh**
+- **SponsorBlock** tùy chỉnh hành vi theo từng loại đoạn (tự động bỏ qua, hỏi trước, chỉ đánh dấu hoặc bỏ qua) và thống kê đóng góp cá nhân
+- **DeArrow**: hiển thị tiêu đề và ảnh thu nhỏ do cộng đồng đóng góp
+- **Return YouTube Dislike**: hiển thị số lượt không thích
+- **Tự động phát hiện & gắn nhãn video AI**: tự động nhận diện và đánh dấu các video thuộc nhóm **AI** (video do AI tạo, màu tím), **Có dùng AI** (sử dụng công cụ/giọng AI hoặc có nhãn công bố AI chính thức từ YouTube, màu xanh dương), và **Nghi là AI** (màu hổ phách) trên ảnh thu nhỏ, kết quả tìm kiếm và trang xem video. Ứng dụng kiểm tra nền công bố AI chính thức và mô tả đầy đủ để nhãn hiện ngay trên thumbnail mà không cần mở video (bật/tắt trong *Cài đặt → Bộ lọc nội dung*)
+- Ẩn Shorts, phát trực tiếp, công chiếu, video hội viên, video đã xem, bình luận, video liên quan, mô tả, chương, ảnh đại diện kênh, lượt xem và mục Khám phá
+- Chặn kênh hoặc từ khóa trên toàn bộ bảng tin, hỗ trợ nhập danh sách chặn từ FreeTube
+
+**Dữ liệu thuộc về bạn**
+- **Kênh đăng ký cục bộ**: tự lấy bảng tin trực tiếp từng kênh mà không cần tài khoản
+- **Đánh dấu kênh đang live & kênh có video mới**:
+  - Tự động đánh dấu **kênh đang phát trực tiếp** bằng viền đỏ quanh avatar, biểu tượng sóng phát trực tiếp màu đỏ trên thanh bên trái, nhãn đỏ **TRỰC TIẾP** có thể bấm mở thẳng buổi live trong trang *Quản lý kênh*, mục chuột phải *Xem phát trực tiếp*, cùng chấm đỏ trên thanh thu gọn và thẻ lọc *Trực tiếp*
+  - Tự động đánh dấu **kênh có video mới** chưa xem bằng chấm xanh dương trên thanh bên trái và nhãn *Video mới / N video mới* trong trang *Quản lý kênh* (tự động xóa dấu khi bạn mở kênh hoặc xem video)
+  - Tự động ưu tiên sắp xếp **Đang live → Có video mới → Thứ tự chữ cái** kèm bộ lọc nhanh *Tất cả / Trực tiếp / Video mới*, hỗ trợ nhận diện live không phụ thuộc ngôn ngữ và kiểm tra trực tiếp tab Live của từng kênh
+- Đăng nhập tài khoản Google (qua `youtube.com/activate`) để đồng bộ Trang chủ, Kênh đăng ký, Danh sách phát, Video đã thích, Lịch sử xem và Tìm kiếm gần đây
+- **Yêu thích cục bộ** không cần đăng nhập, tách biệt rõ ràng với danh sách phát trên tài khoản YouTube
+- Dữ liệu lịch sử, xem sau, yêu thích và danh sách phát lưu trong SQLite cục bộ; hỗ trợ nhập/xuất từ YouTube Takeout, NewPipe, FreeTube, OPML hoặc bản sao lưu đầy đủ
+
+**Tải xuống linh hoạt**
+- **Nút tải xuống nhanh ngay dưới thanh điều khiển trình phát**: mở bảng chọn trực tiếp chất lượng video, chất lượng âm thanh, tùy chọn **Chỉ tải âm thanh**, chọn **một hoặc nhiều bản âm thanh cùng lúc** (cho video đa ngôn ngữ / thuyết minh) và chọn **một hoặc nhiều bản phụ đề (`.srt`)** tải kèm
+- Tải video/âm thanh ở mọi chất lượng qua `yt-dlp`, kèm chương SponsorBlock và trình quản lý tiến trình tải
+- Có sẵn tùy chọn *MP4 (H.264 + AAC, 1080p)* tương thích cao với TV và đầu phát cũ
+- Tải bản ghi lời thoại (`.txt`) hoặc phụ đề có mốc thời gian (`.srt`)
+- Tự động dự phòng bộ tải tích hợp (360p/720p hoặc âm thanh) khi chưa có `yt-dlp`
+- Hỗ trợ tải sẵn `yt-dlp` và `FFmpeg` ngay trong ứng dụng trên Windows và Linux (*Cài đặt → Tải xuống*)
+
+**Mở từ trình duyệt & Mạng**
+- [Userscript Stream Tube](userscript/stream-tube.user.js) thêm nút *Open in Stream Tube* (hoặc `Alt+S`) trên youtube.com
+- Hỗ trợ giao thức `streamtube://open?url=<link YouTube>`
+- Hỗ trợ proxy HTTP/SOCKS, chế độ chỉ IPv4, chọn client phát (TV, visionOS, Android VR hoặc yt-dlp), chọn Wayland hoặc X11 trên Linux
+
+**Giao diện tùy biến & Đa ngôn ngữ**
+- Chủ đề Tối, Sáng hoặc theo hệ thống; 7 màu nhấn đồng bộ cả biểu tượng ứng dụng
+- Tùy chỉnh tỷ lệ giao diện, mật độ, bo góc thumbnail, số cột lưới, trang khởi đầu, ngôn ngữ và khu vực
+- Hỗ trợ **15 ngôn ngữ giao diện** bao gồm Tiếng Việt, Tiếng Anh, Ả Rập, Azerbaijan, Đức, Tây Ban Nha (Mỹ Latinh), Pháp, Nhật, Kazakh, Ba Lan, Bồ Đào Nha, Nga, Thổ Nhĩ Kỳ, Ukraina, Trung (Giản thể & Phồn thể)
+- Tự động kiểm tra cập nhật mới khi khởi động và kiểm tra mã băm SHA-256 trước khi cài đặt
+
+## Ảnh chụp màn hình
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/live.png" alt="Phát trực tiếp kèm trò chuyện"></td>
+    <td><img src="docs/screenshots/search.png" alt="Kết quả tìm kiếm"></td>
+  </tr>
+  <tr>
+    <td align="center">Phát trực tiếp kèm trò chuyện</td>
+    <td align="center">Tìm kiếm</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/settings.png" alt="Cài đặt chung"></td>
+    <td><img src="docs/screenshots/sponsorblock.png" alt="Cài đặt SponsorBlock"></td>
+  </tr>
+  <tr>
+    <td align="center">Cài đặt</td>
+    <td align="center">SponsorBlock và DeArrow</td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><img src="docs/screenshots/stats.png" alt="Thống kê chi tiết" width="60%"><br>Thống kê chi tiết (Stats for nerds)</td>
+  </tr>
+</table>
+
+## Cài đặt
+
+Tải bản phát hành mới nhất tại trang [Releases](https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases).
+Nếu gặp lỗi, vui lòng [mở một issue](https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/issues).
+
+- **Android 8.0 trở lên**: tải `StreamTube-Android-<version>.apk` từ [bản phát hành Android mới nhất](https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases/tag/android-v1.2.0) và cài đặt trực tiếp trên điện thoại.
+- **Windows 10/11 (64-bit)**: chạy `StreamTube-<version>-setup.exe` (cài cho người dùng hiện tại, không cần quyền quản trị) hoặc giải nén bản portable `StreamTube-<version>-windows-x64.zip` và chạy `streamtube.exe` (tạo file rỗng `portable.txt` cùng thư mục để lưu toàn bộ dữ liệu trong thư mục `Data` kế bên).
+- **Debian, Ubuntu, Mint**:
+  ```sh
+  sudo apt install ./streamtube_1.0.7_amd64.deb
+  ```
+- **Fedora, openSUSE**:
+  ```sh
+  sudo dnf install ./streamtube-1.0.7.x86_64.rpm
+  ```
+- **Mọi bản phân phối Linux (x86_64) — AppImage** (tích hợp sẵn libmpv):
+  ```sh
+  chmod +x StreamTube-1.0.7-x86_64.AppImage
+  ./StreamTube-1.0.7-x86_64.AppImage
+  ```
+- **Linux khác (x86_64, gói `.tar.gz`)**: giải nén và chạy `./install.sh`, cài thêm `libmpv`:
+  ```sh
+  sudo apt install libmpv2      # Debian 12+, Ubuntu 24.04+ (Ubuntu 22.04: libmpv1)
+  sudo dnf install mpv-libs     # Fedora
+  sudo pacman -S mpv            # Arch
+  ```
+- **macOS (Apple Silicon, không chính thức)**: nhánh cộng đồng `community/macos-apple-silicon`, cần `brew install mpv` (chưa được kiểm thử chính thức).
+
+Để tải video độ phân giải trên 360p, cần `yt-dlp` và `FFmpeg` (có thể tải trực tiếp trong *Cài đặt → Tải xuống*).
+
+## Stream Tube cho Android
+
+Thư mục `Android/StreamTube-Android/` chứa ứng dụng Android gốc (phiên bản `1.2.0`, Android 8.0+ / API 26+), xây dựng bằng **Kotlin**, **Jetpack Compose (Material 3 + Material You)**, **Media3 (ExoPlayer)**, **Room** và **NewPipeExtractor**.
+
+<p align="center">
+  <img src="docs/screenshots/android.png" alt="Stream Tube Android — Trình phát" width="260" />
+  <img src="docs/screenshots/android-comments.png" alt="Stream Tube Android — Bình luận" width="260" />
+  <img src="docs/screenshots/android-channel.png" alt="Stream Tube Android — Kênh & Mini-Player" width="260" />
+</p>
+
+- Trang chủ cá nhân hóa, trò chuyện trực tiếp, đồng bộ tài khoản Google
+- Phát video không quảng cáo tới 4K, chọn codec (AV1, VP9, H.264), chế độ chỉ âm thanh, mini-player, PiP, điều khiển màn hình khóa
+- Cử chỉ chạm đúp tua, nhấn giữ 2x, vuốt chỉnh độ sáng/âm lượng, trình phát Shorts riêng
+- Tích hợp SponsorBlock, Return YouTube Dislike, DeArrow, tải offline bằng WorkManager và tự cập nhật APK có kiểm tra SHA-256
+
+## Biên dịch từ mã nguồn
+
+Yêu cầu:
+- **Rust 1.92 trở lên** ([rustup.rs](https://rustup.rs))
+- **libmpv**: trên Windows, tải gói `mpv-dev-x86_64` từ [shinchiro's mpv builds](https://github.com/shinchiro/mpv-winbuild-cmake/releases) và đặt `libmpv-2.dll` vào `third_party/mpv/`
+- **yt-dlp** (khuyến nghị) trong `PATH` hoặc chỉ định trong *Cài đặt → Backend & mạng*
+
+Chạy lệnh biên dịch:
+
+```powershell
+git clone https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop.git
+cd Stream-Tube-Desktop
+cargo build --release
+```
+
+File thực thi nằm tại `target\release\streamtube.exe` (chép kèm `libmpv-2.dll` khi mang sang thư mục khác). Trên Linux, cài các gói trong [`.github/workflows/linux.yml`](.github/workflows/linux.yml) rồi chạy `cargo build --release`.
+
+## Nơi lưu trữ dữ liệu
+
+Lịch sử và kênh đăng ký được lưu tại `%APPDATA%\StreamTube\streamtube.db` (Windows) hoặc `~/.local/share/StreamTube/streamtube.db` (Linux), cài đặt nằm trong `settings.json` cùng thư mục. Có thể đổi thư mục dữ liệu bằng biến môi trường `STREAMTUBE_DATA_DIR`, hoặc đặt file `portable.txt` cạnh `streamtube.exe` trên Windows.
+
+## Cấu trúc dự án
+
+```
+src/
+  api/          Innertube client, trích xuất luồng phát, đăng nhập, SponsorBlock/DeArrow/RYD
+  player/       libmpv binding, bộ điều khiển phát, giao diện trình phát, proxy cục bộ
+  ui/           khung ứng dụng, các trang (trang chủ, xem video, shorts, cài đặt, ...), thẻ, cửa sổ PiP
+  i18n/         bản dịch giao diện, mỗi ngôn ngữ một file JSON trong locales/
+  ai_detect.rs  tự động nhận diện & gắn nhãn video AI / nghi là AI và kiểm tra nền
+  feed.rs       bảng tin đăng ký cục bộ, kiểm tra kênh đang live và đánh dấu kênh có video mới
+  import.rs     nhập dữ liệu từ Takeout / NewPipe / FreeTube / OPML
+  shortcuts.rs  tùy chỉnh phím tắt ứng dụng
+  store.rs      lưu trữ SQLite
+```
+
+## Đóng góp & Ghi công
+
+Hoan nghênh mọi Pull Request! Xem [CONTRIBUTING.md](CONTRIBUTING.md) để biết hướng dẫn chi tiết.
+
+Stream Tube sử dụng các thư viện và dịch vụ mã nguồn mở: [mpv](https://mpv.io), [yt-dlp](https://github.com/yt-dlp/yt-dlp), [SponsorBlock](https://sponsor.ajay.app), [DeArrow](https://dearrow.ajay.app), [Return YouTube Dislike](https://returnyoutubedislike.com), [GPUI](https://www.gpui.rs), [FFmpeg](https://ffmpeg.org) và kho lưu trữ chú thích của [Archive Team](https://wiki.archiveteam.org/index.php/YouTube/Annotations).
+
+Đây là dự án độc lập, không liên kết hoặc được bảo trợ bởi YouTube hay Google.
+
+## Giấy phép
+
+[MIT](LICENSE)
+
