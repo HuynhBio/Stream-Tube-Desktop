@@ -8,6 +8,7 @@ use crate::player::controller::{KeyboardFeedback, Player, new_tab_player, player
 use crate::player::view::PlayerView;
 use crate::store;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::tooltip::Tooltip;
 
 // ───────────────────────── routes ─────────────────────────
 
@@ -718,6 +719,9 @@ fn after_account_change(cx: &mut App) {
     cx.spawn(async move |cx| {
         let _ = blocking(crate::api::auth::sync_search_history).await;
         let res = blocking(crate::api::auth::sync_subscriptions).await;
+        if res.is_ok() {
+            let _ = blocking(|| crate::feed::refresh_channel_statuses(true)).await;
+        }
         let _ = cx.update(|cx| {
             if res.is_ok() {
                 store::kv_set("subs_synced_at", &crate::api::json::now().to_string());
@@ -1228,10 +1232,11 @@ mod watch_page_live {
 
 #[derive(Clone)]
 struct SidebarData {
-    key: u64,
+    key: (u64, u64),
     /// the protected lists only (Watch later, Favorites)
     playlists: Vec<store::LocalPlaylist>,
     subs: Vec<store::Subscription>,
+    statuses: std::collections::HashMap<String, crate::feed::ChannelStatus>,
 }
 
 // GPUI copies a cached view's hitboxes into frames that reuse it, but not its
@@ -1728,12 +1733,30 @@ impl AppView {
                     let res = blocking(crate::api::auth::sync_subscriptions).await;
                     if res.is_ok() {
                         store::kv_set("subs_synced_at", &crate::api::json::now().to_string());
+                        let _ = blocking(|| crate::feed::refresh_channel_statuses(true)).await;
                     }
                     let _ = this.update(cx, |_, cx| cx.notify());
                 })
                 .detach();
             }
         }
+        // Keep subscribed channel live & new-video indicators fresh on startup and periodically.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+            loop {
+                if !crate::incognito::active() && (crate::api::auth::signed_in() || !store::subscriptions().is_empty()) {
+                    let updated = blocking(|| crate::feed::refresh_channel_statuses(false)).await;
+                    if updated {
+                        let _ = this.update(cx, |_, cx| cx.notify());
+                    }
+                }
+                cx.background_executor().timer(std::time::Duration::from_secs(5 * 60)).await;
+                if this.upgrade().is_none() {
+                    break;
+                }
+            }
+        })
+        .detach();
         let pinned_routes: Vec<Route> = store::kv_get("pinned_tabs")
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
@@ -1895,6 +1918,7 @@ impl AppView {
                         let _ = cx.update(|cx| super::history::refresh_current(cx, false));
                         let _ = blocking(auth::sync_search_history).await;
                         let res = blocking(auth::sync_subscriptions).await;
+                        let _ = blocking(|| crate::feed::refresh_channel_statuses(true)).await;
                         let _ = this.update(cx, |t, cx| {
                             if let Ok((added, removed)) = res {
                                 if added > 0 {
@@ -3879,14 +3903,18 @@ impl AppView {
     /// The sidebar's lists, read from the database only after something was written
     /// (the sidebar is drawn on every shell render).
     fn sidebar_data(&mut self) -> SidebarData {
-        let key = store::generation();
+        let key = (store::generation(), crate::feed::status_generation());
         match &self.sidebar_cache {
             Some(c) if c.key == key => c.clone(),
             _ => {
+                let mut subs = store::subscriptions();
+                let statuses = crate::feed::channel_statuses();
+                crate::feed::sort_subscriptions_by_status(&mut subs, &statuses);
                 let d = SidebarData {
                     key,
                     playlists: store::playlists().into_iter().filter(|p| p.protected).collect(),
-                    subs: store::subscriptions(),
+                    subs,
+                    statuses,
                 };
                 self.sidebar_cache = Some(d.clone());
                 d
@@ -3916,15 +3944,31 @@ impl AppView {
     }
 
     fn bind_sidebar_nav(el: Stateful<Div>, route: Route, unsub: Option<(String, String)>, cx: &mut Context<Self>) -> Stateful<Div> {
+        Self::bind_sidebar_nav_ext(el, route, unsub, None, cx)
+    }
+
+    fn bind_sidebar_nav_ext(
+        el: Stateful<Div>,
+        route: Route,
+        unsub: Option<(String, String)>,
+        live_video_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let menu_route = route.clone();
         el.on_click(Self::open_route_click(route.clone(), cx))
             .on_aux_click(Self::middle_click_new_tab(route, cx))
             .on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
                 let r = menu_route.clone();
-                let mut items = vec![MenuItem::new("app-window", t("Open in new tab"), move |window, cx| {
+                let mut items = Vec::new();
+                if let Some(vid) = live_video_id.clone() {
+                    items.push(MenuItem::new("radio", t("Watch live stream"), move |window, cx| {
+                        navigate(Route::Watch { id: vid.clone(), playlist: None, start: None }, window, cx);
+                    }));
+                }
+                items.push(MenuItem::new("app-window", t("Open in new tab"), move |window, cx| {
                     open_in_new_tab(r.clone(), false, window, cx);
-                })];
+                }));
                 if let Some((cid, name)) = unsub.clone() {
                     items.push(MenuItem::new("user-minus", t("Unsubscribe"), move |_, cx| {
                         store::unsubscribe(&cid);
@@ -3948,9 +3992,19 @@ impl AppView {
         let p = pal(cx);
         let route = self.route.clone();
         let s = store::settings_snapshot();
+        let incognito = crate::incognito::active();
         if !full {
+            let (any_live, any_new) = if incognito {
+                (false, false)
+            } else {
+                let data = self.sidebar_data();
+                (
+                    data.statuses.values().any(|st| st.is_live),
+                    data.statuses.values().any(|st| st.has_new()),
+                )
+            };
             // compact rail
-            let rail = |id: &'static str, ic: &'static str, label: &'static str, r: Route, active: bool, cx: &mut Context<Self>| {
+            let rail = |id: &'static str, ic: &'static str, label: &'static str, r: Route, active: bool, dot: Option<Hsla>, cx: &mut Context<Self>| {
                 Self::bind_sidebar_nav(
                     div()
                         .id(id)
@@ -3965,12 +4019,34 @@ impl AppView {
                         .cursor_pointer()
                         .when(active, |d| d.bg(p.chip))
                         .hover(move |s| s.bg(p.hover))
-                        .child(icon(ic).size_5().text_color(if active { p.accent } else { p.text }))
+                        .child(
+                            div()
+                                .relative()
+                                .child(icon(ic).size_5().text_color(if active { p.accent } else { p.text }))
+                                .when_some(dot, |d, color| {
+                                    d.child(
+                                        div()
+                                            .absolute()
+                                            .top(px(-2.))
+                                            .right(px(-3.))
+                                            .size(px(7.))
+                                            .rounded_full()
+                                            .bg(color),
+                                    )
+                                }),
+                        )
                         .child(div().w_full().truncate().text_center().text_size(px(10.)).text_color(p.text).child(label)),
                     r,
                     None,
                     cx,
                 )
+            };
+            let subs_dot = if any_live {
+                Some(rgb(0xff0033).into())
+            } else if any_new {
+                Some(p.link)
+            } else {
+                None
             };
             return div()
                 .flex()
@@ -3980,11 +4056,11 @@ impl AppView {
                 .w(px(COLLAPSED_SIDEBAR_WIDTH))
                 .px_1()
                 .pt_1()
-                .child(rail("r-home", "house", "Home", Route::Home, route == Route::Home, cx))
-                .when(!s.hide_shorts, |d| d.child(rail("r-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
-                .child(rail("r-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx))
-                .child(rail("r-you", "circle-user", "You", Route::Library, route == Route::Library, cx))
-                .child(rail("r-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, cx))
+                .child(rail("r-home", "house", "Home", Route::Home, route == Route::Home, None, cx))
+                .when(!s.hide_shorts, |d| d.child(rail("r-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), None, cx)))
+                .child(rail("r-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, subs_dot, cx))
+                .child(rail("r-you", "circle-user", "You", Route::Library, route == Route::Library, None, cx))
+                .child(rail("r-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, None, cx))
                 .into_any_element();
         }
         // one row: icon (or avatar) + label, YouTube-like density
@@ -4050,9 +4126,8 @@ impl AppView {
             ))
             .child(entry("s-hist", "history", "History", Route::History, route == Route::History, cx))
             .child(entry("s-pl", "list-video", "Playlists", Route::Library, route == Route::Library, cx));
-        let incognito = crate::incognito::active();
-        let SidebarData { playlists, subs, .. } = if incognito {
-            SidebarData { key: 0, playlists: Vec::new(), subs: Vec::new() }
+        let SidebarData { playlists, subs, statuses, .. } = if incognito {
+            SidebarData { key: (0, 0), playlists: Vec::new(), subs: Vec::new(), statuses: Default::default() }
         } else {
             self.sidebar_data()
         };
@@ -4110,10 +4185,66 @@ impl AppView {
             for sub in subs.iter().take(n) {
                 let cid = sub.channel_id.clone();
                 let active = route == Route::Channel(cid.clone());
-                col = col.child(Self::bind_sidebar_nav(
-                    row(SharedString::from(format!("s-sub-{}", sub.channel_id)), avatar(sub.avatar.as_deref(), px(24.), &sub.name, cx), sub.name.clone(), active),
+                let st = statuses.get(&sub.channel_id);
+                let is_live = st.is_some_and(|s| s.is_live);
+                let new_count = st.map_or(0, |s| s.new_videos);
+                let live_vid = st.and_then(|s| s.live_video_id.clone());
+                let av = if is_live {
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(26.))
+                        .rounded_full()
+                        .border_2()
+                        .border_color(rgb(0xff0033))
+                        .child(avatar(sub.avatar.as_deref(), px(20.), &sub.name, cx))
+                        .into_any_element()
+                } else {
+                    avatar(sub.avatar.as_deref(), px(24.), &sub.name, cx)
+                };
+                let tip: Option<String> = if is_live {
+                    Some(match st.and_then(|s| s.live_title.as_deref()) {
+                        Some(title) => tf!("Live now · {0}", title),
+                        None => t("Live now").to_string(),
+                    })
+                } else if new_count == 1 {
+                    Some(t("New video").to_string())
+                } else if new_count > 1 {
+                    Some(tf!("{0} new videos", new_count))
+                } else {
+                    None
+                };
+                let sub_el = div()
+                    .id(SharedString::from(format!("s-sub-{}", sub.channel_id)))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_4()
+                    .px_3()
+                    .h(px(38.))
+                    .rounded_lg()
+                    .cursor_pointer()
+                    .text_sm()
+                    .text_color(p.text)
+                    .when(active, |d| d.bg(p.chip).font_weight(FontWeight::MEDIUM))
+                    .hover(move |s| s.bg(p.hover))
+                    .child(div().flex().flex_none().items_center().justify_center().size(px(26.)).child(av))
+                    .child(div().flex_1().min_w_0().truncate().child(sub.name.clone()))
+                    .when(is_live, |d| {
+                        d.child(icon("radio").size_4().text_color(rgb(0xff0033)))
+                    })
+                    .when(!is_live && new_count > 0, |d| {
+                        d.child(div().flex_none().size(px(6.)).rounded_full().bg(p.link))
+                    })
+                    .when_some(tip, |d, tip| {
+                        d.tooltip(move |window, cx| Tooltip::new(tip.clone()).max_w(px(320.)).build(window, cx))
+                    });
+                col = col.child(Self::bind_sidebar_nav_ext(
+                    sub_el,
                     Route::Channel(cid.clone()),
                     Some((cid, sub.name.clone())),
+                    live_vid,
                     cx,
                 ));
             }

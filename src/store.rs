@@ -895,6 +895,32 @@ pub fn feed_cache_put(channel_id: &str, videos: &[VideoItem]) {
     }
 }
 
+const CHANNEL_SEEN_KEY: &str = "channel_seen_at";
+
+/// Last time each subscribed channel was opened by the user (unix seconds).
+/// Used to clear the "new videos" indicator once the user visits the channel.
+pub fn channel_seen_map() -> HashMap<String, i64> {
+    kv_get(CHANNEL_SEEN_KEY)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn mark_channel_seen(channel_id: &str) {
+    if crate::incognito::active() || channel_id.is_empty() {
+        return;
+    }
+    let mut map = channel_seen_map();
+    map.insert(channel_id.to_string(), crate::api::json::now());
+    if map.len() > 2000 {
+        let cutoff = crate::api::json::now() - 90 * 86400;
+        map.retain(|_, ts| *ts >= cutoff);
+    }
+    if let Ok(s) = serde_json::to_string(&map) {
+        kv_set(CHANNEL_SEEN_KEY, &s);
+    }
+    bump_generation();
+}
+
 // ───────────────────────── history ─────────────────────────
 
 #[derive(Clone, Debug)]
@@ -924,6 +950,8 @@ pub fn history_add(v: &VideoItem) {
     })();
     if let Err(error) = result {
         eprintln!("streamtube: could not save watch history: {error}");
+    } else {
+        crate::feed::bump_status_generation();
     }
 }
 

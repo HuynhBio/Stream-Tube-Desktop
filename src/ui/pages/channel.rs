@@ -47,6 +47,9 @@ impl ChannelPage {
                 }
             }
         });
+        if !crate::incognito::active() && store::is_subscribed(&id) {
+            store::mark_channel_seen(&id);
+        }
         let mut s = Self {
             id,
             data: Load::Loading,
@@ -81,13 +84,15 @@ impl ChannelPage {
                             .filter(|t| !(store::settings_snapshot().hide_shorts && t.kind == "shorts"))
                             .collect();
                         this.tab = tabs.iter().position(|t| t.kind == "videos").unwrap_or(0);
-                        this.tab_items = Load::Ready(cp.page.items);
                         this.continuation = cp.page.continuation;
                         this.sort_chips = cp.sort_chips;
                         crate::ui::app::remember_title(&cp.info.id, &cp.info.name);
                         if !crate::incognito::active() && store::is_subscribed(&cp.info.id) {
                             store::subscribe(&cp.info.id, &cp.info.name, cp.info.avatar.as_deref());
+                            store::mark_channel_seen(&cp.info.id);
+                            crate::feed::update_channel_from_items(&cp.info.id, &cp.page.items);
                         }
+                        this.tab_items = Load::Ready(cp.page.items);
                         this.data = Load::Ready(ChannelPage0 { info: cp.info, banner: cp.banner, tabs });
                     }
                     Err(e) => this.data = Load::Error(e.to_string()),
