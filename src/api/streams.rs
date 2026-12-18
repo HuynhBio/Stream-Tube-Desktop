@@ -113,7 +113,11 @@ fn resolve_once(video_id: &str) -> Result<StreamInfo> {
             .unwrap_or(Ok(info)),
         other => other,
     };
-    with_sign_in_fallback(video_id, res)
+    let mut res = with_sign_in_fallback(video_id, res);
+    if let Ok(info) = &mut res {
+        ensure_hls_variants(video_id, info);
+    }
+    res
 }
 
 fn resolve_anonymous(video_id: &str) -> Result<StreamInfo> {
@@ -427,23 +431,40 @@ fn hls_client(video_id: &str, c: HlsClient) -> Result<StreamInfo> {
     Ok(info)
 }
 
-/// The variants of an HLS master playlist, as formats for the quality menu,
-/// plus its audio renditions (one per language, `audio_language` = display name).
-fn hls_variants(video_id: &str, master_url: &str, vod: bool) -> Result<(Vec<StreamFormat>, Vec<StreamFormat>, Option<String>)> {
-    let text = http::get_text(master_url)?;
-    if vod && text.contains("#EXT-X-STREAM-INF:") {
-        crate::player::proxy::remember_vod_playlist(master_url, text.as_str().into());
+/// Populates `info.video` (and `info.audio` / `info.original_language`) from `info.hls_url`
+/// whenever playback uses HLS (e.g. live streams from TV, Android, Android VR, or yt-dlp)
+/// and no video variants were parsed yet, so the Quality menu lists every available resolution.
+fn ensure_hls_variants(video_id: &str, info: &mut StreamInfo) {
+    let uses_hls = info.is_live || info.hls_only || (info.video.is_empty() && info.muxed.is_empty());
+    if !uses_hls || !info.video.is_empty() {
+        return;
     }
-    crate::player::shorts_preload::remember_master(video_id, master_url, &text);
+    let Some(hls) = info.hls_url.clone() else { return };
+    if let Ok((video, audio, orig_lang)) = hls_variants(video_id, &hls, !info.is_live) {
+        if !video.is_empty() {
+            info.video = video;
+        }
+        if info.audio.is_empty() && !audio.is_empty() {
+            info.audio = audio;
+        }
+        if info.original_language.is_none() {
+            info.original_language = orig_lang;
+        }
+    }
+}
+
+/// Parses an HLS master playlist's video variants and audio renditions.
+fn parse_hls_master(text: &str) -> (Vec<StreamFormat>, Vec<StreamFormat>, Option<String>) {
     let attr = |l: &str, k: &str| -> Option<String> {
         let rest = l.split(&format!("{k}=")).nth(1)?;
-        Some(if let Some(q) = rest.strip_prefix('"') { q.split('"').next()?.to_string() } else { rest.split(',').next()?.to_string() })
+        Some(if let Some(q) = rest.strip_prefix('"') { q.split('"').next()?.to_string() } else { rest.split(',').next()?.trim().to_string() })
     };
     let mut out: Vec<StreamFormat> = Vec::new();
     let mut audio: Vec<StreamFormat> = Vec::new();
     let mut hls_orig_lang: Option<String> = None;
     let mut lines = text.lines();
-    while let Some(l) = lines.next() {
+    while let Some(raw) = lines.next() {
+        let l = raw.trim();
         if l.starts_with("#EXT-X-MEDIA") && l.contains("TYPE=AUDIO") {
             let lang_code = attr(l, "LANGUAGE").and_then(|c| clean_lang(&c)).unwrap_or_default();
             let media_name = hls_media_name(l);
@@ -472,11 +493,14 @@ fn hls_variants(video_id: &str, master_url: &str, vod: bool) -> Result<(Vec<Stre
         if !l.starts_with("#EXT-X-STREAM-INF") {
             continue;
         }
-        let Some(url) = lines.next() else { break };
+        let Some(url) = lines.by_ref().map(str::trim).find(|u| !u.is_empty() && !u.starts_with('#')) else { break };
         let (w, h) = attr(l, "RESOLUTION")
-            .and_then(|r| r.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))))
+            .and_then(|r| {
+                let (w, h) = r.split_once('x').or_else(|| r.split_once('X'))?;
+                Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
+            })
             .unwrap_or((0, 0));
-        let fps = attr(l, "FRAME-RATE").and_then(|f| f.parse::<f64>().ok()).unwrap_or(0.0) as u32;
+        let fps = attr(l, "FRAME-RATE").and_then(|f| f.parse::<f64>().ok()).unwrap_or(0.0).round() as u32;
         let bitrate = attr(l, "BANDWIDTH").and_then(|b| b.parse().ok()).unwrap_or(0);
         let class = quality_class(w, h);
         let codecs = attr(l, "CODECS").unwrap_or_default();
@@ -485,14 +509,14 @@ fn hls_variants(video_id: &str, master_url: &str, vod: bool) -> Result<(Vec<Stre
             let key = |c: &str, b: u64| (!is_hdr_codecs(c), b);
             if key(&codecs, bitrate) > key(&e.codecs, e.bitrate) {
                 e.bitrate = bitrate;
-                e.url = url.trim().to_string();
+                e.url = url.to_string();
                 e.codecs = codecs;
             }
             continue;
         }
         out.push(StreamFormat {
             itag: 0,
-            url: url.trim().to_string(),
+            url: url.to_string(),
             mime: "application/vnd.apple.mpegurl".into(),
             codecs,
             bitrate,
@@ -516,6 +540,29 @@ fn hls_variants(video_id: &str, master_url: &str, vod: bool) -> Result<(Vec<Stre
             })
             .map(|a| a.quality_label.clone())
     });
+    if audio.len() < 2 {
+        audio.clear();
+    }
+    (out, audio, orig_lang)
+}
+
+/// The variants of an HLS master playlist, as formats for the quality menu,
+/// plus its audio renditions (one per language, `audio_language` = display name).
+fn hls_variants(video_id: &str, master_url: &str, vod: bool) -> Result<(Vec<StreamFormat>, Vec<StreamFormat>, Option<String>)> {
+    let text = http::get_text(master_url).or_else(|first| {
+        if vod {
+            Err(first)
+        } else {
+            // Live manifests occasionally fail on the first fetch; retry once so the quality menu still fills.
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            http::get_text(master_url)
+        }
+    })?;
+    if vod && text.contains("#EXT-X-STREAM-INF:") {
+        crate::player::proxy::remember_vod_playlist(master_url, text.as_str().into());
+    }
+    crate::player::shorts_preload::remember_master(video_id, master_url, &text);
+    let (out, audio, orig_lang) = parse_hls_master(&text);
     if vod {
         // YouTube sometimes serves a manifest whose audio playlists answer 404; mpv
         // then plays the picture silently
@@ -531,9 +578,6 @@ fn hls_variants(video_id: &str, master_url: &str, vod: bool) -> Result<(Vec<Stre
                 return Err(anyhow!("HLS audio playlist unavailable"));
             }
         }
-    }
-    if audio.len() < 2 {
-        audio.clear();
     }
     Ok((out, audio, orig_lang))
 }
@@ -1312,6 +1356,9 @@ fn ytdlp_inventory(video_id: &str, out: &std::process::Output) -> Result<StreamI
         source: "yt-dlp",
         ..Default::default()
     };
+    let mut hls_master: Option<String> = None;
+    let mut hls_fallback_url: Option<String> = None;
+    let mut hls_fallback_video: Vec<StreamFormat> = Vec::new();
     for f in v.get("formats").and_then(Value::as_array).into_iter().flatten() {
         let Some(url) = s(f, "/url") else { continue };
         let proto = s(f, "/protocol").unwrap_or_default();
@@ -1321,8 +1368,28 @@ fn ytdlp_inventory(video_id: &str, out: &std::process::Output) -> Result<StreamI
             continue;
         }
         if proto.contains("m3u8") {
-            if info.hls_url.is_none() {
-                info.hls_url = s(f, "/manifest_url").or(Some(url.clone()));
+            if hls_master.is_none() {
+                hls_master = s(f, "/manifest_url");
+            }
+            if hls_fallback_url.is_none() {
+                hls_fallback_url = Some(url.clone());
+            }
+            let height = f.get("height").and_then(Value::as_u64).unwrap_or(0) as u32;
+            if vcodec != "none" && height > 0 {
+                let width = f.get("width").and_then(Value::as_u64).unwrap_or(0) as u32;
+                let fps = f.get("fps").and_then(Value::as_f64).unwrap_or(0.0).round() as u32;
+                hls_fallback_video.push(StreamFormat {
+                    itag: s(f, "/format_id").and_then(|x| x.split('-').next().and_then(|n| n.parse().ok())).unwrap_or(0),
+                    url,
+                    mime: "application/vnd.apple.mpegurl".into(),
+                    codecs: vcodec,
+                    bitrate: (f.get("tbr").and_then(Value::as_f64).unwrap_or(0.0) * 1000.0) as u64,
+                    width,
+                    height,
+                    fps,
+                    quality_label: format!("{height}p{}", if fps > 30 { fps.to_string() } else { String::new() }),
+                    ..Default::default()
+                });
             }
             continue;
         }
@@ -1354,6 +1421,13 @@ fn ytdlp_inventory(video_id: &str, out: &std::process::Output) -> Result<StreamI
         } else {
             info.video.push(sf);
         }
+    }
+    if info.hls_url.is_none() {
+        info.hls_url = hls_master.or(hls_fallback_url);
+    }
+    ensure_hls_variants(video_id, &mut info);
+    if info.video.is_empty() && !hls_fallback_video.is_empty() {
+        info.video = hls_fallback_video;
     }
     if info.video.is_empty() && info.muxed.is_empty() && info.audio.is_empty() && info.hls_url.is_none() {
         if let Some(reason) = stderr.lines().rev().find(|line| needs_sign_in(line)) {
@@ -1859,5 +1933,33 @@ mod playability_tests {
     fn ok_playability_has_no_error() {
         let ok = json!({ "playabilityStatus": { "status": "OK" } });
         assert!(playability_error(&ok, Some("visionOS")).is_none());
+    }
+}
+
+
+#[cfg(test)]
+mod hls_live_quality_tests {
+    use super::parse_hls_master;
+
+    #[test]
+    fn parses_live_hls_master_variants_for_quality_menu() {
+        let master = "\
+#EXTM3U\r\n\
+#EXT-X-INDEPENDENT-SEGMENTS\r\n\
+#EXT-X-STREAM-INF:BANDWIDTH=353839,CODECS=\"avc1.4d4015,mp4a.40.2\",RESOLUTION=426x240,FRAME-RATE=30\r\n\
+https://manifest.googlevideo.com/api/manifest/hls_playlist/240\r\n\
+#EXT-X-STREAM-INF:BANDWIDTH=1246539,CODECS=\"avc1.4d401f,mp4a.40.2\",RESOLUTION=854x480,FRAME-RATE=30\r\n\
+\r\n\
+https://manifest.googlevideo.com/api/manifest/hls_playlist/480\r\n\
+#EXT-X-STREAM-INF:BANDWIDTH=2558734,CODECS=\"avc1.4d401f,mp4a.40.2\",RESOLUTION=1280x720,FRAME-RATE=59.94\r\n\
+https://manifest.googlevideo.com/api/manifest/hls_playlist/720p60\r\n\
+#EXT-X-STREAM-INF:BANDWIDTH=4949576,CODECS=\"avc1.640028,mp4a.40.2\",RESOLUTION=1920x1080,FRAME-RATE=60\r\n\
+https://manifest.googlevideo.com/api/manifest/hls_playlist/1080p60\r\n";
+
+        let (variants, audio, _) = parse_hls_master(master);
+        assert!(audio.is_empty());
+        let heights: Vec<(u32, u32)> = variants.iter().map(|v| (v.height, v.fps)).collect();
+        assert_eq!(heights, vec![(240, 30), (480, 30), (720, 60), (1080, 60)]);
+        assert_eq!(variants[1].url, "https://manifest.googlevideo.com/api/manifest/hls_playlist/480");
     }
 }

@@ -1796,19 +1796,27 @@ impl Player {
         None
     }
 
+    fn reload_start(&self) -> Option<f64> {
+        if self.is_live() {
+            (self.duration > 0.0 && self.duration - self.time > 20.0).then_some(self.time)
+        } else {
+            Some(self.time)
+        }
+    }
+
     pub fn set_quality(&mut self, q: u32, cx: &mut Context<Self>) {
         if q > 0 && store::settings_snapshot().remember_quality {
             store::update_settings(|s| s.default_quality = q);
         }
         self.quality = q;
-        let t = self.time;
-        self.load_current(Some(t), true, cx);
+        let t = self.reload_start();
+        self.load_current(t, true, cx);
     }
 
     pub fn set_audio_track(&mut self, lang: Option<String>, cx: &mut Context<Self>) {
         self.audio_track = lang;
-        let t = self.time;
-        self.load_current(Some(t), true, cx);
+        let t = self.reload_start();
+        self.load_current(t, true, cx);
     }
 
     pub fn set_audio_only(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -1817,8 +1825,8 @@ impl Player {
         if let Some(old) = self.frame.take() {
             cx.drop_image(old, None);
         }
-        let t = self.time;
-        self.load_current(Some(t), true, cx);
+        let t = self.reload_start();
+        self.load_current(t, true, cx);
     }
 
     pub fn available_qualities(&self) -> Vec<u32> {
