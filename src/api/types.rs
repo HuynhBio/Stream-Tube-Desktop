@@ -218,6 +218,8 @@ pub struct StreamFormat {
     pub fps: u32,
     pub quality_label: String,
     pub audio_language: Option<String>,
+    /// Normalized ISO language code for audio tracks (e.g. "en", "vi", "es-419").
+    pub audio_lang_code: Option<String>,
     pub audio_default: bool,
     pub content_length: Option<u64>,
     pub is_audio: bool,

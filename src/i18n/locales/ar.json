@@ -1013,5 +1013,7 @@
   "Best": "Best",
   "High (160 kbps)": "High (160 kbps)",
   "Medium (128 kbps)": "Medium (128 kbps)",
-  "Low (64 kbps)": "Low (64 kbps)"
+  "Low (64 kbps)": "Low (64 kbps)",
+  "Select all": "Select all",
+  "{0} selected": "{0} selected"
 }

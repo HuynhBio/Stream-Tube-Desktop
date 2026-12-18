@@ -460,8 +460,9 @@ fn hls_variants(video_id: &str, master_url: &str, vod: bool) -> Result<(Vec<Stre
                         is_audio: true,
                         audio_default: is_orig,
                         // the rendition's language code
-                        quality_label: lang_code,
+                        quality_label: lang_code.clone(),
                         audio_language: Some(name),
+                        audio_lang_code: (!lang_code.is_empty()).then_some(lang_code),
                         ..Default::default()
                     });
                 }
@@ -832,6 +833,11 @@ fn parse_format(f: &Value) -> Option<StreamFormat> {
             .pointer("/audioTrack/displayName")
             .and_then(Value::as_str)
             .map(str::to_string),
+        audio_lang_code: f
+            .pointer("/audioTrack/id")
+            .and_then(Value::as_str)
+            .and_then(|id| id.split('.').next())
+            .and_then(clean_lang),
         audio_default: f.pointer("/audioTrack/audioIsDefault").and_then(Value::as_bool).unwrap_or(true),
         content_length: f.get("contentLength").and_then(Value::as_str).and_then(|c| c.parse().ok()),
         is_muxed: false,
@@ -1335,6 +1341,7 @@ fn ytdlp_inventory(video_id: &str, out: &std::process::Output) -> Result<StreamI
             fps: f.get("fps").and_then(Value::as_f64).unwrap_or(0.0) as u32,
             quality_label: if height > 0 { format!("{height}p") } else { String::new() },
             audio_language: s(f, "/language"),
+            audio_lang_code: s(f, "/language").and_then(|c| clean_lang(&c)),
             audio_default: f.get("language_preference").and_then(Value::as_i64).unwrap_or(0) >= 0,
             content_length: f.get("filesize").and_then(Value::as_u64),
             is_audio: vcodec == "none",

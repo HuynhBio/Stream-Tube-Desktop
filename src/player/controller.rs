@@ -1839,6 +1839,28 @@ impl Player {
         t
     }
 
+    /// Deduplicated audio tracks for the download picker: `(display_label, lang_code, is_default)`.
+    pub fn download_audio_tracks(&self) -> Vec<(String, String, bool)> {
+        let Some(streams) = &self.streams else { return Vec::new() };
+        let mut out: Vec<(String, String, bool)> = Vec::new();
+        for a in &streams.audio {
+            let Some(code) = a.audio_lang_code.as_deref().filter(|c| !c.is_empty()) else {
+                continue;
+            };
+            let label = a.audio_language.clone().unwrap_or_else(|| code.to_string());
+            if let Some(existing) = out.iter_mut().find(|(_, c, _)| c.eq_ignore_ascii_case(code)) {
+                if a.audio_default && !existing.2 {
+                    existing.2 = true;
+                    existing.0 = label;
+                }
+            } else {
+                out.push((label, code.to_string(), a.audio_default));
+            }
+        }
+        out.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
+        out
+    }
+
     pub fn current_height(&self) -> u32 {
         if self.video_size.1 <= 0.0 {
             return 0;

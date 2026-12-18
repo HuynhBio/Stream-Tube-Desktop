@@ -340,6 +340,7 @@ enum Menu {
     Download,
     DownloadVideo,
     DownloadAudio,
+    DownloadAudioTracks,
     DownloadSub,
 }
 
@@ -349,7 +350,10 @@ struct DownloadSelection {
     video_format: String,
     audio_kbps: u32,
     audio_only: bool,
-    subtitle: Option<usize>,
+    /// Selected audio track language codes (empty = default single track).
+    audio_tracks: Vec<String>,
+    /// Selected caption track indices (empty = no subtitles).
+    subtitles: Vec<usize>,
 }
 
 impl Default for DownloadSelection {
@@ -359,7 +363,8 @@ impl Default for DownloadSelection {
             video_format: "1080".into(),
             audio_kbps: 0,
             audio_only: false,
-            subtitle: None,
+            audio_tracks: Vec::new(),
+            subtitles: Vec::new(),
         }
     }
 }
@@ -497,7 +502,8 @@ impl PlayerView {
         }
         if self.dl.video_id != video_id {
             self.dl.video_id = video_id;
-            self.dl.subtitle = None;
+            self.dl.audio_tracks.clear();
+            self.dl.subtitles.clear();
         }
     }
 
@@ -3292,18 +3298,32 @@ impl PlayerView {
             }
             Menu::Download => {
                 let video = pl.video.clone();
+                let audio_tracks = pl.download_audio_tracks();
                 let captions = pl.streams.as_ref().map(|s| s.captions.clone()).unwrap_or_default();
                 let dl_video = self.dl.video_format.clone();
                 let dl_audio_kbps = self.dl.audio_kbps;
                 let dl_audio_only = self.dl.audio_only;
-                let dl_sub = self.dl.subtitle.filter(|&i| i < captions.len());
-                let auto_label = translate(" (auto-generated)");
-                let sub_value = match dl_sub {
-                    Some(i) => {
-                        let c = &captions[i];
-                        format!("{}{}", c.name, if c.auto && needs_auto_label(&c.name, &c.lang, auto_label) { auto_label } else { "" })
-                    }
-                    None => translate("Off").into(),
+                let valid_audio_langs: Vec<String> = self
+                    .dl
+                    .audio_tracks
+                    .iter()
+                    .filter(|code| audio_tracks.iter().any(|(_, c, _)| c.eq_ignore_ascii_case(code)))
+                    .cloned()
+                    .collect();
+                let valid_subs: Vec<usize> = self.dl.subtitles.iter().copied().filter(|&i| i < captions.len()).collect();
+                let audio_track_value = match valid_audio_langs.as_slice() {
+                    [] => translate("Default").into(),
+                    [only] => audio_tracks
+                        .iter()
+                        .find(|(_, c, _)| c.eq_ignore_ascii_case(only))
+                        .map(|(label, _, _)| label.clone())
+                        .unwrap_or_else(|| only.clone()),
+                    many => tf!("{0} selected", many.len()),
+                };
+                let sub_value = match valid_subs.as_slice() {
+                    [] => translate("Off").into(),
+                    [only] => captions[*only].name.clone(),
+                    many => tf!("{0} selected", many.len()),
                 };
                 let accent = pal(cx).accent;
                 panel = panel
@@ -3360,6 +3380,15 @@ impl PlayerView {
                                 cx.notify();
                             })),
                     )
+                    .when(audio_tracks.len() > 1, |d| {
+                        d.child(
+                            row("dl-audio-tracks".into(), Some("languages"), translate("Audio track").into(), Some(audio_track_value), false)
+                                .on_click(cx.listener(|t, _, _, cx| {
+                                    t.menu = Some(Menu::DownloadAudioTracks);
+                                    cx.notify();
+                                })),
+                        )
+                    })
                     .when(!captions.is_empty(), |d| {
                         d.child(
                             row("dl-sub".into(), Some("captions"), translate("Subtitles/CC").into(), Some(sub_value), false)
@@ -3370,8 +3399,7 @@ impl PlayerView {
                         )
                     })
                     .when_some(video, |d, video| {
-                        let track = dl_sub.and_then(|i| captions.get(i).cloned());
-                        let fmt = crate::downloads::custom_format(&dl_video, dl_audio_only, dl_audio_kbps);
+                        let sub_tracks: Vec<_> = valid_subs.iter().filter_map(|&i| captions.get(i).cloned()).collect();
                         d.child(
                             div().px_3().pt_2().pb_1().child(
                                 div()
@@ -3393,7 +3421,15 @@ impl PlayerView {
                                     .child(translate("Download").to_string())
                                     .on_click(cx.listener(move |t, _, _, cx| {
                                         t.menu = None;
-                                        crate::downloads::start_with_subtitle(video.clone(), fmt.clone(), track.clone(), cx);
+                                        crate::downloads::start_with_options(
+                                            video.clone(),
+                                            dl_video.clone(),
+                                            dl_audio_only,
+                                            dl_audio_kbps,
+                                            valid_audio_langs.clone(),
+                                            sub_tracks.clone(),
+                                            cx,
+                                        );
                                         cx.notify();
                                     })),
                             ),
@@ -3465,27 +3501,91 @@ impl PlayerView {
                     );
                 }
             }
+            Menu::DownloadAudioTracks => {
+                let tracks = pl.download_audio_tracks();
+                let selected = self.dl.audio_tracks.clone();
+                let all_codes: Vec<String> = tracks.iter().map(|(_, c, _)| c.clone()).collect();
+                let all_selected = !all_codes.is_empty() && all_codes.iter().all(|c| selected.iter().any(|s| s.eq_ignore_ascii_case(c)));
+                panel = panel
+                    .child(header("Audio track", Menu::Download, cx))
+                    .child(
+                        row("dlat-default".into(), None, translate("Default").into(), None, selected.is_empty())
+                            .on_click(cx.listener(|t, _, _, cx| {
+                                t.dl.audio_tracks.clear();
+                                cx.notify();
+                            })),
+                    )
+                    .when(tracks.len() > 1, |d| {
+                        let codes = all_codes.clone();
+                        d.child(
+                            row("dlat-all".into(), None, translate("Select all").into(), None, all_selected)
+                                .on_click(cx.listener(move |t, _, _, cx| {
+                                    if all_selected {
+                                        t.dl.audio_tracks.clear();
+                                    } else {
+                                        t.dl.audio_tracks = codes.clone();
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                        .child(div().my_1().h(px(1.)).bg(hsla(0., 0., 1., 0.15)))
+                    });
+                for (i, (label, code, _)) in tracks.into_iter().enumerate() {
+                    let active = selected.iter().any(|s| s.eq_ignore_ascii_case(&code));
+                    panel = panel.child(
+                        row(SharedString::from(format!("dlat-{i}")), None, label, None, active)
+                            .on_click(cx.listener(move |t, _, _, cx| {
+                                if let Some(pos) = t.dl.audio_tracks.iter().position(|s| s.eq_ignore_ascii_case(&code)) {
+                                    t.dl.audio_tracks.remove(pos);
+                                } else {
+                                    t.dl.audio_tracks.push(code.clone());
+                                }
+                                cx.notify();
+                            })),
+                    );
+                }
+            }
             Menu::DownloadSub => {
                 let tracks = pl.streams.as_ref().map(|s| s.captions.clone()).unwrap_or_default();
-                let cur = self.dl.subtitle.filter(|&i| i < tracks.len());
+                let selected: Vec<usize> = self.dl.subtitles.iter().copied().filter(|&i| i < tracks.len()).collect();
+                let all_selected = !tracks.is_empty() && selected.len() == tracks.len();
+                let track_count = tracks.len();
                 let auto_label = translate(" (auto-generated)");
                 panel = panel
                     .child(header("Subtitles/CC", Menu::Download, cx))
                     .child(
-                        row("dls-off".into(), None, translate("Off").into(), None, cur.is_none())
+                        row("dls-off".into(), None, translate("Off").into(), None, selected.is_empty())
                             .on_click(cx.listener(|t, _, _, cx| {
-                                t.dl.subtitle = None;
-                                t.menu = Some(Menu::Download);
+                                t.dl.subtitles.clear();
                                 cx.notify();
                             })),
-                    );
+                    )
+                    .when(track_count > 1, |d| {
+                        d.child(
+                            row("dls-all".into(), None, translate("Select all").into(), None, all_selected)
+                                .on_click(cx.listener(move |t, _, _, cx| {
+                                    if all_selected {
+                                        t.dl.subtitles.clear();
+                                    } else {
+                                        t.dl.subtitles = (0..track_count).collect();
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                        .child(div().my_1().h(px(1.)).bg(hsla(0., 0., 1., 0.15)))
+                    });
                 for (i, c) in tracks.iter().enumerate() {
                     let label = format!("{}{}", c.name, if c.auto && needs_auto_label(&c.name, &c.lang, auto_label) { auto_label } else { "" });
+                    let active = selected.contains(&i);
                     panel = panel.child(
-                        row(SharedString::from(format!("dls-{i}")), None, label, None, cur == Some(i))
+                        row(SharedString::from(format!("dls-{i}")), None, label, None, active)
                             .on_click(cx.listener(move |t, _, _, cx| {
-                                t.dl.subtitle = Some(i);
-                                t.menu = Some(Menu::Download);
+                                if let Some(pos) = t.dl.subtitles.iter().position(|&x| x == i) {
+                                    t.dl.subtitles.remove(pos);
+                                } else {
+                                    t.dl.subtitles.push(i);
+                                    t.dl.subtitles.sort_unstable();
+                                }
                                 cx.notify();
                             })),
                     );

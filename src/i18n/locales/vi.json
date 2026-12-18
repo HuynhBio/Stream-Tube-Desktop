@@ -1013,5 +1013,7 @@
   "Best": "Tốt nhất",
   "High (160 kbps)": "Cao (160 kbps)",
   "Medium (128 kbps)": "Trung bình (128 kbps)",
-  "Low (64 kbps)": "Thấp (64 kbps)"
+  "Low (64 kbps)": "Thấp (64 kbps)",
+  "Select all": "Chọn tất cả",
+  "{0} selected": "Đã chọn {0}"
 }
