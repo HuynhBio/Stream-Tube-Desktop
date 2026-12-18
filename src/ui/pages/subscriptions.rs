@@ -169,7 +169,7 @@ impl FeedPage {
                     crate::api::auth::session_identity().is_some_and(|current| Arc::ptr_eq(session, &current))
                 });
                 if !from_account || account_session.is_some() {
-                    crate::feed::ingest_videos(&videos, from_account && profile.is_none());
+                    crate::feed::ingest_videos(&videos);
                     let snapshot = FeedSnapshot {
                         videos: videos.into(),
                         updated_at: Some(crate::api::json::now()),
@@ -217,7 +217,7 @@ impl FeedPage {
                             _ => None,
                         }));
                         crate::feed::sort_feed(&mut videos);
-                        crate::feed::ingest_videos(&videos, false);
+                        crate::feed::ingest_videos(&videos);
                         feed.snapshot.videos = videos.into();
                         feed.continuation = page.continuation.filter(|next| next != &token);
                         if this.profile.is_none() {

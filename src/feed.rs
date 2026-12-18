@@ -11,8 +11,18 @@ pub const VIDEOS_TAB: &str = "EgZ2aWRlb3PyBgQKAjoA";
 pub const SHORTS_TAB: &str = "EgZzaG9ydHPyBgUKA5oBAA==";
 pub const LIVE_TAB: &str = "EgdzdHJlYW1z8gYECgJ6AA==";
 
-/// Live streams older than this in a stale cache aren't treated as currently live.
-const LIVE_STALE_SECS: i64 = 2 * 3600;
+/// Cached "is live" flags in the feed cache count only this long without a fresher check.
+const LIVE_STALE_SECS: i64 = 45 * 60;
+/// A live check (probe of the channel's Live tab, or a feed that showed the stream) stays valid this long.
+const LIVE_FRESH_SECS: i64 = 20 * 60;
+/// Automatic live probes re-check a channel after this long.
+const LIVE_RECHECK_SECS: i64 = 6 * 60;
+/// Manual refresh (Refresh button, sign-in) re-checks channels checked longer ago than this.
+const LIVE_FORCE_RECHECK_SECS: i64 = 60;
+/// Parallel live probes.
+const LIVE_PROBE_WORKERS: usize = 6;
+/// Without an account, the local feed cache is refreshed in the background when older than this.
+const LOCAL_FEED_STALE_SECS: i64 = 30 * 60;
 /// Never-visited channels show a "new video" indicator for unwatched uploads within 48 hours.
 const NEW_VIDEO_DEFAULT_WINDOW_SECS: i64 = 48 * 3600;
 /// Visited channels show a "new video" indicator for unwatched uploads newer than `seen_at`,
@@ -39,6 +49,44 @@ impl ChannelStatus {
 static STATUS_GENERATION: AtomicU64 = AtomicU64::new(1);
 static LAST_STATUS_REFRESH: AtomicI64 = AtomicI64::new(0);
 static STATUS_REFRESHING: AtomicBool = AtomicBool::new(false);
+static LIVE_PROBING: AtomicBool = AtomicBool::new(false);
+
+/// The latest known live state of one channel.
+#[derive(Clone, Debug)]
+struct LiveCheck {
+    /// (video id, title) while live; the id may be empty when only the channel avatar says live
+    live: Option<(String, String)>,
+    checked_at: i64,
+}
+
+fn live_state() -> &'static RwLock<HashMap<String, LiveCheck>> {
+    static MAP: OnceLock<RwLock<HashMap<String, LiveCheck>>> = OnceLock::new();
+    MAP.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// Records a channel's live state. An authoritative check (the channel's own Live tab)
+/// replaces what was known, live or not; a feed that merely shows a live stream can only
+/// say "live", since a stream missing from a feed page proves nothing.
+fn record_live(channel_id: &str, live: Option<(String, String)>, authoritative: bool) {
+    if channel_id.is_empty() || (!authoritative && live.is_none()) {
+        return;
+    }
+    let now = crate::api::json::now();
+    let changed = {
+        let mut map = live_state().write();
+        let prev_live = map.get(channel_id).and_then(|c| c.live.clone());
+        let changed = prev_live != live;
+        map.insert(channel_id.to_string(), LiveCheck { live, checked_at: now });
+        changed
+    };
+    if changed {
+        bump_status_generation();
+    }
+}
+
+fn live_from_videos<'a>(videos: impl IntoIterator<Item = &'a VideoItem>) -> Option<(String, String)> {
+    videos.into_iter().find(|v| v.is_live && !v.is_upcoming).map(|v| (v.id.clone(), v.title.clone()))
+}
 
 pub fn status_generation() -> u64 {
     STATUS_GENERATION.load(Ordering::Relaxed)
@@ -48,10 +96,6 @@ pub fn bump_status_generation() {
     STATUS_GENERATION.fetch_add(1, Ordering::Relaxed);
 }
 
-pub fn is_status_refreshing() -> bool {
-    STATUS_REFRESHING.load(Ordering::Relaxed)
-}
-
 fn observed_feed() -> &'static RwLock<HashMap<String, (Vec<VideoItem>, i64)>> {
     static MAP: OnceLock<RwLock<HashMap<String, (Vec<VideoItem>, i64)>>> = OnceLock::new();
     MAP.get_or_init(|| RwLock::new(HashMap::new()))
@@ -59,9 +103,7 @@ fn observed_feed() -> &'static RwLock<HashMap<String, (Vec<VideoItem>, i64)>> {
 
 /// Records videos from a subscription feed (account or local) so the sidebar and
 /// Channels page can highlight live channels and channels with new uploads immediately.
-/// When `full_snapshot` is true, channels absent from `videos` have any previously
-/// observed `is_live` flag cleared so ended streams stop showing as live.
-pub fn ingest_videos(videos: &[VideoItem], full_snapshot: bool) {
+pub fn ingest_videos(videos: &[VideoItem]) {
     let subs = store::subscriptions();
     if subs.is_empty() {
         return;
@@ -86,22 +128,16 @@ pub fn ingest_videos(videos: &[VideoItem], full_snapshot: bool) {
         }
     }
 
-    let mut obs = observed_feed().write();
-    if full_snapshot {
-        for (cid, (existing, fetched_at)) in obs.iter_mut() {
-            if !grouped.contains_key(cid) {
-                for v in existing.iter_mut() {
-                    v.is_live = false;
-                }
-                *fetched_at = now;
-            }
+    for (cid, list) in &grouped {
+        if let Some(live) = live_from_videos(list) {
+            record_live(cid, Some(live), false);
         }
     }
+    let mut obs = observed_feed().write();
     for (cid, list) in grouped {
         obs.insert(cid, (list, now));
     }
     drop(obs);
-    LAST_STATUS_REFRESH.store(now, Ordering::Relaxed);
     bump_status_generation();
 }
 
@@ -119,6 +155,9 @@ pub fn update_channel_from_items(channel_id: &str, items: &[Item]) {
         .collect();
     if vids.is_empty() {
         return;
+    }
+    if let Some(live) = live_from_videos(&vids) {
+        record_live(channel_id, Some(live), false);
     }
     let now = crate::api::json::now();
     let mut obs = observed_feed().write();
@@ -192,6 +231,7 @@ pub fn channel_statuses() -> HashMap<String, ChannelStatus> {
     let watched_ids: HashSet<String> = store::progress_map().into_keys().collect();
     let hide_shorts = store::settings_snapshot().hide_shorts;
     let obs = observed_feed().read();
+    let live = live_state().read();
     let mut out = HashMap::with_capacity(subs.len());
 
     for sub in &subs {
@@ -208,24 +248,21 @@ pub fn channel_statuses() -> HashMap<String, ChannelStatus> {
             }
         }
         if let Some((cached_vids, cache_at)) = store::feed_cache_get(&sub.channel_id) {
-            // If `obs` is newer than SQLite cache, don't let stale cache flags resurrect ended streams.
+            // live flags in the cache only count from the cache's own time
             let cache_is_older = fetched_at > cache_at;
             if fetched_at == 0 {
                 fetched_at = cache_at;
             }
             for mut v in cached_vids {
                 if seen_vids.insert(v.id.clone()) {
-                    if cache_is_older {
+                    if cache_is_older && now.saturating_sub(cache_at) > LIVE_STALE_SECS {
                         v.is_live = false;
                     }
                     videos.push(v);
                 }
             }
         }
-        if videos.is_empty() {
-            continue;
-        }
-        let st = compute_channel_status(
+        let mut st = compute_channel_status(
             &videos,
             fetched_at,
             seen_map.get(&sub.channel_id).copied(),
@@ -233,6 +270,21 @@ pub fn channel_statuses() -> HashMap<String, ChannelStatus> {
             hide_shorts,
             now,
         );
+        // a recent live check (Live tab probe or a feed showing the stream) wins over cached flags
+        if let Some(check) = live.get(&sub.channel_id).filter(|c| now.saturating_sub(c.checked_at) <= LIVE_FRESH_SECS) {
+            match &check.live {
+                Some((id, title)) => {
+                    st.is_live = true;
+                    st.live_video_id = (!id.is_empty()).then(|| id.clone()).or(st.live_video_id.take());
+                    st.live_title = (!title.is_empty()).then(|| title.clone()).or(st.live_title.take());
+                }
+                None => {
+                    st.is_live = false;
+                    st.live_video_id = None;
+                    st.live_title = None;
+                }
+            }
+        }
         if st.is_live || st.has_new() || st.latest_video_ts.is_some() {
             out.insert(sub.channel_id.clone(), st);
         }
@@ -275,45 +327,109 @@ pub fn refresh_channel_statuses(force: bool) -> bool {
         return false;
     }
     let now = crate::api::json::now();
-    if !force && now - LAST_STATUS_REFRESH.load(Ordering::Relaxed) < AUTO_STATUS_REFRESH_INTERVAL_SECS {
+    let mut updated = false;
+    let due = force || now - LAST_STATUS_REFRESH.load(Ordering::Relaxed) >= AUTO_STATUS_REFRESH_INTERVAL_SECS;
+    if due && !STATUS_REFRESHING.swap(true, Ordering::SeqCst) {
+        struct Guard;
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                STATUS_REFRESHING.store(false, Ordering::SeqCst);
+            }
+        }
+        let _guard = Guard;
+        LAST_STATUS_REFRESH.store(now, Ordering::Relaxed);
+        // new uploads: the account's feed when signed in, else the local per-channel feed
+        let mut from_account = false;
+        if crate::api::auth::signed_in() {
+            if let Ok((mut vids, _)) = crate::api::auth::subscriptions_videos(2) {
+                sort_feed(&mut vids);
+                ingest_videos(&vids);
+                from_account = true;
+                updated = true;
+            }
+        }
+        if !from_account {
+            let subs = store::subscriptions();
+            let stale = subs.iter().any(|s| {
+                store::feed_cache_get(&s.channel_id)
+                    .map(|(_, at)| now - at > LOCAL_FEED_STALE_SECS)
+                    .unwrap_or(true)
+            });
+            if !subs.is_empty() && (stale || force) {
+                let (vids, _) = refresh(None, |_, _| {});
+                ingest_videos(&vids);
+            }
+            updated = true;
+        }
+    }
+    // live: every channel's own Live tab, since feeds miss long-running and older streams
+    if probe_live_channels(force) {
+        updated = true;
+    }
+    updated
+}
+
+/// Checks each subscribed channel's Live tab (in parallel) for a stream that is live now.
+/// Channels checked recently are skipped. Returns `true` when any channel was checked.
+pub fn probe_live_channels(force: bool) -> bool {
+    if crate::incognito::active() {
         return false;
     }
-    if STATUS_REFRESHING.swap(true, Ordering::SeqCst) {
+    let subs = store::subscriptions();
+    if subs.is_empty() {
+        return false;
+    }
+    if LIVE_PROBING.swap(true, Ordering::SeqCst) {
         return false;
     }
     struct Guard;
     impl Drop for Guard {
         fn drop(&mut self) {
-            STATUS_REFRESHING.store(false, Ordering::SeqCst);
+            LIVE_PROBING.store(false, Ordering::SeqCst);
         }
     }
     let _guard = Guard;
-
-    if crate::api::auth::signed_in() {
-        if let Ok((mut vids, _)) = crate::api::auth::subscriptions_videos(2) {
-            sort_feed(&mut vids);
-            ingest_videos(&vids, true);
-            return true;
-        }
-    }
-
-    let subs = store::subscriptions();
-    if subs.is_empty() {
+    let now = crate::api::json::now();
+    let recheck = if force { LIVE_FORCE_RECHECK_SECS } else { LIVE_RECHECK_SECS };
+    let targets: Vec<String> = {
+        let state = live_state().read();
+        let mut t: Vec<(i64, String)> = subs
+            .into_iter()
+            .filter_map(|s| {
+                let last = state.get(&s.channel_id).map_or(0, |c| c.checked_at);
+                (now.saturating_sub(last) >= recheck).then_some((last, s.channel_id))
+            })
+            .collect();
+        // the longest-unchecked first
+        t.sort_by_key(|(last, _)| *last);
+        t.into_iter().map(|(_, id)| id).collect()
+    };
+    if targets.is_empty() {
         return false;
     }
-    let stale = force
-        || subs.iter().any(|s| {
-            store::feed_cache_get(&s.channel_id)
-                .map(|(_, at)| now - at > 10 * 60)
-                .unwrap_or(true)
-        });
-    if !stale {
-        LAST_STATUS_REFRESH.store(now, Ordering::Relaxed);
-        bump_status_generation();
-        return true;
+    let targets = Arc::new(targets);
+    let next = Arc::new(AtomicUsize::new(0));
+    let workers = LIVE_PROBE_WORKERS.min(targets.len());
+    let handles: Vec<_> = (0..workers)
+        .map(|_| {
+            let (targets, next) = (targets.clone(), next.clone());
+            std::thread::spawn(move || loop {
+                let i = next.fetch_add(1, Ordering::SeqCst);
+                let Some(id) = targets.get(i) else { break };
+                if crate::incognito::active() {
+                    break;
+                }
+                // a failed request says nothing about the stream: keep what was known
+                if let Ok(live) = innertube::channel_live_now(id) {
+                    record_live(id, live, true);
+                }
+            })
+        })
+        .collect();
+    for h in handles {
+        let _ = h.join();
     }
-    let (vids, _) = refresh(None, |_, _| {});
-    ingest_videos(&vids, true);
+    bump_status_generation();
     true
 }
 
@@ -361,6 +477,14 @@ fn fetch_channel(sub: &Subscription, full: bool, shorts: bool, live: bool) -> Op
             for (tab, flag) in [(SHORTS_TAB, shorts), (LIVE_TAB, live)] {
                 if flag {
                     if let Ok(t) = innertube::channel(&sub.channel_id, Some(tab)) {
+                        if tab == LIVE_TAB {
+                            // the channel's own Live tab: what it says is what's live now
+                            let videos = t.page.items.iter().filter_map(|i| match i {
+                                Item::Video(v) => Some(v),
+                                _ => None,
+                            });
+                            record_live(&sub.channel_id, live_from_videos(videos), true);
+                        }
                         out.extend(t.page.items.into_iter().filter_map(|i| match i {
                             Item::Video(mut v) => {
                                 if v.channel_name.is_empty() {
@@ -443,7 +567,7 @@ pub fn refresh(channel_filter: Option<Vec<String>>, progress: impl Fn(usize, usi
     }
     let filter = channel_filter.as_deref();
     let (feed, _) = cached_feed(filter);
-    ingest_videos(&feed, filter.is_none());
+    ingest_videos(&feed);
     (feed, failed.load(Ordering::SeqCst))
 }
 

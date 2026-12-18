@@ -1750,7 +1750,7 @@ impl AppView {
                         let _ = this.update(cx, |_, cx| cx.notify());
                     }
                 }
-                cx.background_executor().timer(std::time::Duration::from_secs(5 * 60)).await;
+                cx.background_executor().timer(std::time::Duration::from_secs(2 * 60)).await;
                 if this.upgrade().is_none() {
                     break;
                 }

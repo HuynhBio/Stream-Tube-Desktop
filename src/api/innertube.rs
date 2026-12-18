@@ -186,7 +186,9 @@ pub(crate) fn parse_tile(t: &Value) -> Option<VideoItem> {
     let mut overlays = Vec::new();
     find_all(t, "thumbnailOverlayTimeStatusRenderer", &mut overlays);
     let badge = overlays.first().and_then(|o| o.get("text")).map(text);
-    let is_live = overlays.iter().any(|o| o.get("style").and_then(Value::as_str) == Some("LIVE"));
+    let is_live = overlays.iter().any(|o| o.get("style").and_then(Value::as_str) == Some("LIVE"))
+        || has_live_marker(t)
+        || badge.as_deref().is_some_and(is_live_label);
     let mut parts: Vec<String> = Vec::new();
     let mut channel_id = None;
     for line in meta.get("lines").and_then(Value::as_array).into_iter().flatten() {
@@ -284,10 +286,12 @@ fn parse_video_renderer(r: &Value) -> Option<VideoItem> {
         duration_text = ov.first().and_then(|o| opt_text(o.get("text")));
     }
     let badges = r.get("badges").map(|b| b.to_string()).unwrap_or_default();
-    let is_live = badges.contains("LIVE_NOW")
-        || badges.contains("\"LIVE\"")
-        || duration_text.as_deref().map(|d| d.eq_ignore_ascii_case("live")).unwrap_or(false);
     let is_upcoming = r.get("upcomingEventData").is_some();
+    let is_live = !is_upcoming
+        && (badges.contains("LIVE_NOW")
+            || badges.contains("\"LIVE\"")
+            || has_live_marker(r)
+            || duration_text.as_deref().is_some_and(is_live_label));
     let duration_secs = duration_text.as_deref().and_then(parse_duration);
     let published_text = opt_text(r.get("publishedTimeText"));
     let views_text = opt_text(r.get("shortViewCountText")).or_else(|| opt_text(r.get("viewCountText")));
@@ -323,6 +327,103 @@ fn parse_video_renderer(r: &Value) -> Option<VideoItem> {
         is_members_only: crate::api::json::is_members_only(r),
         feedback_token: None,
     })
+}
+
+/// YouTube's own "LIVE" badge text in the languages the app ships, for responses
+/// that carry no style/icon marker. Matched whole (trimmed, case-insensitive).
+fn is_live_label(text: &str) -> bool {
+    const LABELS: &[&str] = &[
+        "live", "live now", "trực tiếp", "đang trực tiếp", "en vivo", "en directo", "en direct", "ao vivo", "direkt",
+        "na żywo", "в эфире", "прямой эфир", "наживо", "у ефірі", "прямий ефір", "canlı", "тікелей эфир", "тікелей таратым",
+        "ライブ", "ライブ配信中", "直播", "直播中", "正在直播", "مباشر", "بث مباشر",
+    ];
+    let t = text.trim().trim_start_matches('●').trim().to_lowercase();
+    !t.is_empty() && LABELS.contains(&t.as_str())
+}
+
+fn is_upcoming_label(text: &str) -> bool {
+    const LABELS: &[&str] = &[
+        "upcoming", "sắp diễn ra", "sắp ra mắt", "próximamente", "próximo", "à venir", "em breve", "demnächst",
+        "wkrótce", "скоро", "незабаром", "yakında", "жақында", "tezliklə", "近日公開", "即将推出", "即將推出", "قريبًا",
+    ];
+    let t = text.trim().to_lowercase();
+    !t.is_empty() && LABELS.contains(&t.as_str())
+}
+
+/// A thumbnail badge drawn as YouTube's red LIVE badge (by style or icon, in any language).
+fn badge_is_live(b: &Value) -> bool {
+    let style = b.get("badgeStyle").and_then(Value::as_str).unwrap_or("");
+    if style.contains("LIVE") {
+        return true;
+    }
+    let mut names = Vec::new();
+    find_all(b, "imageName", &mut names);
+    names.iter().filter_map(|n| n.as_str()).any(|n| n.eq_ignore_ascii_case("LIVE") || n.eq_ignore_ascii_case("LIVE_STREAM"))
+}
+
+/// Language-independent live markers inside a video renderer / tile / lockup thumbnail:
+/// the time-status overlay styled LIVE, a LIVE_NOW metadata badge, or a LIVE thumbnail badge.
+fn has_live_marker(v: &Value) -> bool {
+    let mut overlays = Vec::new();
+    find_all(v, "thumbnailOverlayTimeStatusRenderer", &mut overlays);
+    if overlays.iter().any(|o| o.get("style").and_then(Value::as_str) == Some("LIVE")) {
+        return true;
+    }
+    let mut badges = Vec::new();
+    find_all(v, "metadataBadgeRenderer", &mut badges);
+    if badges.iter().any(|b| b.get("style").and_then(Value::as_str).is_some_and(|s| s.contains("LIVE_NOW"))) {
+        return true;
+    }
+    let mut thumb_badges = Vec::new();
+    find_all(v, "thumbnailBadgeViewModel", &mut thumb_badges);
+    thumb_badges.into_iter().any(badge_is_live)
+}
+
+/// Whether a channel is live right now, and with which video: (video id, title).
+/// One request to the channel's Live tab. Checks the page header's avatar (YouTube rings
+/// it while the channel streams) and the tab's items, without relying on badge text.
+pub fn channel_live_now(channel_id: &str) -> Result<Option<(String, String)>> {
+    let r = browse(channel_id, Some(crate::feed::LIVE_TAB))?;
+    let mut header_live_id: Option<String> = None;
+    let mut header_live = false;
+    if let Some(header) = r.get("header") {
+        let mut avatars = Vec::new();
+        find_all(header, "decoratedAvatarViewModel", &mut avatars);
+        for a in avatars {
+            if a.get("liveData").and_then(Value::as_object).is_some_and(|o| !o.is_empty()) {
+                header_live = true;
+                header_live_id = find(a, "watchEndpoint")
+                    .and_then(|w| w.get("videoId"))
+                    .and_then(Value::as_str)
+                    .filter(|id| is_video_id(id))
+                    .map(str::to_string);
+                break;
+            }
+        }
+    }
+    let page = collect_items(&r);
+    let live_item = page.items.iter().find_map(|i| match i {
+        Item::Video(v) if v.is_live && !v.is_upcoming => Some(v),
+        _ => None,
+    });
+    if let Some(v) = live_item {
+        let mut title = v.title.clone();
+        crate::api::json::one_line(&mut title);
+        return Ok(Some((v.id.clone(), title)));
+    }
+    if header_live {
+        let id = header_live_id.unwrap_or_default();
+        let title = page
+            .items
+            .iter()
+            .find_map(|i| match i {
+                Item::Video(v) if !id.is_empty() && v.id == id => Some(v.title.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        return Ok(Some((id, title)));
+    }
+    Ok(None)
 }
 
 pub fn default_thumb(id: &str) -> String {
@@ -385,13 +486,21 @@ fn parse_lockup(l: &Value) -> Option<Item> {
     let thumbnail = images.and_then(best_thumb);
     // badges (duration / LIVE / "N videos")
     let mut badge_texts = Vec::new();
+    // language-independent: the badge style / icon, not its text ("LIVE", "TRỰC TIẾP", "EN VIVO"…)
+    let mut badge_live = false;
     if let Some(t) = thumb_vm {
         let mut found = Vec::new();
         find_all(t, "thumbnailBadgeViewModel", &mut found);
         for b in found {
+            if badge_is_live(b) {
+                badge_live = true;
+            }
             if let Some(tx) = b.get("text").and_then(Value::as_str) {
                 badge_texts.push(tx.to_string());
             }
+        }
+        if has_live_marker(t) {
+            badge_live = true;
         }
     }
     // metadata rows
@@ -453,8 +562,8 @@ fn parse_lockup(l: &Value) -> Option<Item> {
     match ctype {
         "LOCKUP_CONTENT_TYPE_VIDEO" | "LOCKUP_CONTENT_TYPE_MUSIC" | "LOCKUP_CONTENT_TYPE_SHORT" => {
             let is_short = ctype == "LOCKUP_CONTENT_TYPE_SHORT";
-            let is_live = badge_texts.iter().any(|b| b.eq_ignore_ascii_case("live"));
-            let is_upcoming = badge_texts.iter().any(|b| b.eq_ignore_ascii_case("upcoming"));
+            let is_upcoming = badge_texts.iter().any(|b| is_upcoming_label(b));
+            let is_live = !is_upcoming && (badge_live || badge_texts.iter().any(|b| is_live_label(b)));
             let duration_text = badge_texts.iter().find(|b| parse_duration(b).is_some()).cloned();
             let published = published.or_else(|| others.iter().find(|o| parse_relative_time(o).is_some()).cloned());
             let views = views.or_else(|| {
@@ -2285,3 +2394,75 @@ mod channel_tab_tests {
     }
 }
 
+
+#[cfg(test)]
+mod live_detection_tests {
+    use super::*;
+
+    fn lockup(badge_text: &str, badge_style: &str) -> Value {
+        json!({
+            "contentId": "abcdefghijk",
+            "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+            "contentImage": { "thumbnailViewModel": {
+                "image": { "sources": [{ "url": "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg", "width": 480, "height": 270 }] },
+                "overlays": [{ "thumbnailBottomOverlayViewModel": { "badges": [{ "thumbnailBadgeViewModel": {
+                    "text": badge_text,
+                    "badgeStyle": badge_style
+                }}]}}]
+            }},
+            "metadata": { "lockupMetadataViewModel": { "title": { "content": "Stream" } } }
+        })
+    }
+
+    fn video(item: Option<Item>) -> VideoItem {
+        match item {
+            Some(Item::Video(v)) => v,
+            _ => panic!("not a video"),
+        }
+    }
+
+    /// The Live tab's lockups say "TRỰC TIẾP" in Vietnamese, "EN VIVO" in Spanish…:
+    /// the badge style marks them live in every language.
+    #[test]
+    fn lockup_live_badge_is_detected_in_any_language() {
+        for text in ["LIVE", "TRỰC TIẾP", "EN VIVO", "直播", "BADGE TEXT IN ANY LANGUAGE"] {
+            let v = video(parse_lockup(&lockup(text, "THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE")));
+            assert!(v.is_live, "{text} should be live");
+            assert!(!v.is_upcoming);
+        }
+        // the text alone still counts when a response carries no style
+        let v = video(parse_lockup(&lockup("TRỰC TIẾP", "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT")));
+        assert!(v.is_live);
+        // a past stream's length and an upcoming stream are not live
+        let v = video(parse_lockup(&lockup("1:02:03", "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT")));
+        assert!(!v.is_live);
+        let v = video(parse_lockup(&lockup("SẮP DIỄN RA", "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT")));
+        assert!(!v.is_live);
+        assert!(v.is_upcoming);
+    }
+
+    #[test]
+    fn video_renderer_and_tv_tile_live_markers_ignore_language() {
+        let r = json!({
+            "videoId": "abcdefghijk",
+            "title": { "runs": [{ "text": "Stream" }] },
+            "thumbnailOverlays": [{ "thumbnailOverlayTimeStatusRenderer": { "text": { "simpleText": "TRỰC TIẾP" }, "style": "LIVE" } }]
+        });
+        assert!(parse_video_renderer(&r).unwrap().is_live);
+        let upcoming = json!({
+            "videoId": "abcdefghijk",
+            "title": { "runs": [{ "text": "Soon" }] },
+            "upcomingEventData": { "startTime": "1999999999" },
+            "thumbnailOverlays": [{ "thumbnailOverlayTimeStatusRenderer": { "text": { "simpleText": "UPCOMING" }, "style": "UPCOMING" } }]
+        });
+        let v = parse_video_renderer(&upcoming).unwrap();
+        assert!(!v.is_live && v.is_upcoming);
+        let tile = json!({
+            "contentId": "abcdefghijk",
+            "contentType": "TILE_CONTENT_TYPE_VIDEO",
+            "metadata": { "tileMetadataRenderer": { "title": { "simpleText": "Stream" } } },
+            "header": { "tileHeaderRenderer": { "thumbnailOverlays": [{ "thumbnailOverlayTimeStatusRenderer": { "text": { "simpleText": "TRỰC TIẾP" }, "style": "LIVE" } }] } }
+        });
+        assert!(parse_tile(&tile).unwrap().is_live);
+    }
+}
