@@ -31,7 +31,7 @@ struct IdleState {
     guard: Option<InhibitorGuard>,
     #[cfg(target_os = "linux")]
     x11_guard: Option<x11rb::rust_connection::RustConnection>,
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(windows)]
     guard: Option<display::AssertionGuard>,
     #[cfg(target_os = "linux")]
     failed: bool,
@@ -134,7 +134,7 @@ fn window_target(window: &Window) -> Option<WindowTarget> {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "linux", windows)))]
 fn apply(_: &mut IdleState) {}
 
 #[cfg(windows)]
@@ -181,7 +181,7 @@ mod display {
     }
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(windows)]
 fn apply(s: &mut IdleState) {
     if !s.should_inhibit() {
         s.guard = None;
@@ -193,92 +193,6 @@ fn apply(s: &mut IdleState) {
     match display::AssertionGuard::new() {
         Ok(g) => s.guard = Some(g),
         Err(e) => eprintln!("streamtube: display idle inhibit unavailable: {e}"),
-    }
-}
-
-#[cfg(target_os = "macos")]
-mod display {
-    use anyhow::{Result, bail};
-    use std::ffi::{CStr, c_char, c_void};
-
-    type CFStringRef = *const c_void;
-    type CFAllocatorRef = *const c_void;
-    type IOPMAssertionID = u32;
-    type IOReturn = i32;
-
-    const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
-    const K_IO_PM_ASSERTION_LEVEL_ON: u32 = 255;
-
-    #[link(name = "CoreFoundation", kind = "framework")]
-    unsafe extern "C" {
-        fn CFStringCreateWithCString(
-            alloc: CFAllocatorRef,
-            c_str: *const c_char,
-            encoding: u32,
-        ) -> CFStringRef;
-        fn CFRelease(cf: *const c_void);
-    }
-
-    #[link(name = "IOKit", kind = "framework")]
-    unsafe extern "C" {
-        fn IOPMAssertionCreateWithName(
-            assertion_type: CFStringRef,
-            assertion_level: u32,
-            assertion_name: CFStringRef,
-            assertion_id: *mut IOPMAssertionID,
-        ) -> IOReturn;
-        fn IOPMAssertionRelease(assertion_id: IOPMAssertionID) -> IOReturn;
-    }
-
-    struct CfString(CFStringRef);
-
-    impl CfString {
-        fn from_cstr(s: &CStr) -> Option<Self> {
-            let ptr = unsafe {
-                CFStringCreateWithCString(std::ptr::null(), s.as_ptr(), K_CF_STRING_ENCODING_UTF8)
-            };
-            if ptr.is_null() { None } else { Some(Self(ptr)) }
-        }
-    }
-
-    impl Drop for CfString {
-        fn drop(&mut self) {
-            unsafe { CFRelease(self.0) };
-        }
-    }
-
-    pub(super) struct AssertionGuard {
-        id: IOPMAssertionID,
-    }
-
-    impl AssertionGuard {
-        pub(super) fn new() -> Result<Self> {
-            let assertion_type = CfString::from_cstr(c"PreventUserIdleDisplaySleep")
-                .ok_or_else(|| anyhow::anyhow!("CFStringCreateWithCString failed for type"))?;
-            let assertion_name = CfString::from_cstr(c"Stream Tube video playback")
-                .ok_or_else(|| anyhow::anyhow!("CFStringCreateWithCString failed for name"))?;
-            let mut id: IOPMAssertionID = 0;
-            let rc = unsafe {
-                IOPMAssertionCreateWithName(
-                    assertion_type.0,
-                    K_IO_PM_ASSERTION_LEVEL_ON,
-                    assertion_name.0,
-                    &mut id,
-                )
-            };
-            if rc != 0 {
-                bail!("IOPMAssertionCreateWithName returned {rc:#x}");
-            }
-            Ok(Self { id })
-        }
-    }
-
-    impl Drop for AssertionGuard {
-        fn drop(&mut self) {
-            unsafe {
-                IOPMAssertionRelease(self.id);
-            }
-        }
     }
 }
 

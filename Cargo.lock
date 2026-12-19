@@ -6134,7 +6134,6 @@ dependencies = [
  "if-addrs",
  "image",
  "libloading 0.9.1",
- "objc2 0.6.5",
  "open",
  "parking_lot",
  "rand 0.9.5",

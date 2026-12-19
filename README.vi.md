@@ -5,27 +5,20 @@
 <h1 align="center">Stream Tube</h1>
 
 <p align="center">
-  Ứng dụng YouTube gốc (native) cho Windows, Linux và Android.<br>
+  Ứng dụng YouTube gốc (native) cho Windows và Linux.<br>
   Không cần trình duyệt, không quảng cáo, không theo dõi. Tích hợp sẵn SponsorBlock, DeArrow và Return YouTube Dislike.
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Android-0078D6" alt="Windows, Linux và Android">
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-0078D6" alt="Windows và Linux">
   <img src="https://img.shields.io/github/v/release/Avaneesh-Inamdar/Stream-Tube-Desktop?include_prereleases&sort=semver&label=release" alt="Phiên bản mới nhất">
   <a href="https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases"><img src="https://img.shields.io/github/downloads/Avaneesh-Inamdar/Stream-Tube-Desktop/total?label=downloads&color=FF0033&cacheSeconds=3600" alt="Tổng lượt tải"></a>
-  <img src="https://img.shields.io/badge/built%20with-Rust%20%26%20Kotlin-B7410E" alt="Rust và Kotlin">
+  <img src="https://img.shields.io/badge/built%20with-Rust-B7410E" alt="Rust">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="Giấy phép MIT">
 </p>
 
 <p align="center">
   <a href="README.md">English</a> · <b>Tiếng Việt</b>
-</p>
-
-<h3 align="center">📱 Stream Tube cho Android đã ra mắt!</h3>
-
-<p align="center">
-  Trải nghiệm YouTube không quảng cáo, riêng tư tương tự ngay trên điện thoại, đồng bộ Trang chủ, Kênh đăng ký và Lịch sử từ tài khoản Google của bạn.<br>
-  <a href="https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases/tag/android-v1.2.0"><b>Tải StreamTube-Android-1.2.0.apk</b></a> · <a href="#stream-tube-cho-android">Xem tính năng</a>
 </p>
 
 <p align="center">
@@ -157,7 +150,6 @@ Stream Tube là một ứng dụng gốc (native) duy nhất: giao diện đư�
 Tải bản phát hành mới nhất tại trang [Releases](https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases).
 Nếu gặp lỗi, vui lòng [mở một issue](https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/issues).
 
-- **Android 8.0 trở lên**: tải `StreamTube-Android-<version>.apk` từ [bản phát hành Android mới nhất](https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases/tag/android-v1.2.0) và cài đặt trực tiếp trên điện thoại.
 - **Windows 10/11 (64-bit)**: chạy `StreamTube-<version>-setup.exe` (cài cho người dùng hiện tại, không cần quyền quản trị) hoặc giải nén bản portable `StreamTube-<version>-windows-x64.zip` và chạy `streamtube.exe` (tạo file rỗng `portable.txt` cùng thư mục để lưu toàn bộ dữ liệu trong thư mục `Data` kế bên).
 - **Debian, Ubuntu, Mint**:
   ```sh
@@ -178,24 +170,8 @@ Nếu gặp lỗi, vui lòng [mở một issue](https://github.com/Avaneesh-Inam
   sudo dnf install mpv-libs     # Fedora
   sudo pacman -S mpv            # Arch
   ```
-- **macOS (Apple Silicon, không chính thức)**: nhánh cộng đồng `community/macos-apple-silicon`, cần `brew install mpv` (chưa được kiểm thử chính thức).
 
 Để tải video độ phân giải trên 360p, cần `yt-dlp` và `FFmpeg` (có thể tải trực tiếp trong *Cài đặt → Tải xuống*).
-
-## Stream Tube cho Android
-
-Thư mục `Android/StreamTube-Android/` chứa ứng dụng Android gốc (phiên bản `1.2.0`, Android 8.0+ / API 26+), xây dựng bằng **Kotlin**, **Jetpack Compose (Material 3 + Material You)**, **Media3 (ExoPlayer)**, **Room** và **NewPipeExtractor**.
-
-<p align="center">
-  <img src="docs/screenshots/android.png" alt="Stream Tube Android — Trình phát" width="260" />
-  <img src="docs/screenshots/android-comments.png" alt="Stream Tube Android — Bình luận" width="260" />
-  <img src="docs/screenshots/android-channel.png" alt="Stream Tube Android — Kênh & Mini-Player" width="260" />
-</p>
-
-- Trang chủ cá nhân hóa, trò chuyện trực tiếp, đồng bộ tài khoản Google
-- Phát video không quảng cáo tới 4K, chọn codec (AV1, VP9, H.264), chế độ chỉ âm thanh, mini-player, PiP, điều khiển màn hình khóa
-- Cử chỉ chạm đúp tua, nhấn giữ 2x, vuốt chỉnh độ sáng/âm lượng, trình phát Shorts riêng
-- Tích hợp SponsorBlock, Return YouTube Dislike, DeArrow, tải offline bằng WorkManager và tự cập nhật APK có kiểm tra SHA-256
 
 ## Biên dịch từ mã nguồn
 

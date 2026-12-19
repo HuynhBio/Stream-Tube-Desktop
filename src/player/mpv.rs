@@ -158,9 +158,7 @@ struct Fns {
 
 #[cfg(windows)]
 const LIBRARY_NAMES: &[&str] = &["libmpv-2.dll", "mpv-2.dll"];
-#[cfg(target_os = "macos")]
-const LIBRARY_NAMES: &[&str] = &["libmpv.2.dylib"];
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(windows))]
 const LIBRARY_NAMES: &[&str] = &["libmpv.so.2", "libmpv.so.1", "libmpv.so"];
 
 #[cfg(windows)]

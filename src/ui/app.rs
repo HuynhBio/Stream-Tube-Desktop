@@ -511,7 +511,7 @@ fn find_target_window_under_cursor(
         return (screen_pos, None);
     }
 
-    // Fallback (X11 / macOS): if cursor is inside the focused source window, don't merge into a window behind it.
+    // Fallback (X11): if cursor is inside the focused source window, don't merge into a window behind it.
     let inside_self = Bounds::new(Point::default(), window.viewport_size()).contains(&local_pos);
     if inside_self && window.is_window_active() {
         return (screen_pos, None);

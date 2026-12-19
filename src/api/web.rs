@@ -685,8 +685,6 @@ fn sign_in_command(exe: &std::path::Path, profile: &std::path::Path) -> std::pro
     // the window and the headless copy must encrypt cookies with the same key
     #[cfg(target_os = "linux")]
     cmd.arg("--password-store=basic");
-    #[cfg(target_os = "macos")]
-    cmd.arg("--use-mock-keychain");
     if let Some(p) = crate::store::proxy_setting() {
         cmd.arg(format!("--proxy-server={p}"));
     }
