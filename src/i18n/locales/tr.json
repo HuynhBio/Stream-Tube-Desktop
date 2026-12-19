@@ -1033,5 +1033,8 @@
   "Open in incognito tab": "Gizli sekmede aç",
   "Opened in an incognito tab": "Gizli sekmede açıldı",
   "Incognito tab · Not signed in": "Gizli sekme · Oturum açılmadı",
-  "Close incognito tab": "Gizli sekmeyi kapat"
+  "Close incognito tab": "Gizli sekmeyi kapat",
+  "New window": "Yeni pencere",
+  "Move tab to new window": "Sekmeyi yeni pencereye taşı",
+  "Merge all windows": "Tüm pencereleri birleştir"
 }

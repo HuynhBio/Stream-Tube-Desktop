@@ -1010,6 +1010,9 @@ impl Render for PlayerView {
                     }),
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    if crate::ui::app::is_dragging_tab() {
+                        return;
+                    }
                     // the release that ends a press-and-hold, or a PiP window move, isn't a click
                     this.pip_press = None;
                     if std::mem::take(&mut this.press_boosted) || std::mem::take(&mut this.pip_moved) {

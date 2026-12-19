@@ -1033,5 +1033,8 @@
   "Open in incognito tab": "Gizli vərəqdə aç",
   "Opened in an incognito tab": "Gizli vərəqdə açıldı",
   "Incognito tab · Not signed in": "Gizli vərəq · Daxil olunmayıb",
-  "Close incognito tab": "Gizli vərəqi bağla"
+  "Close incognito tab": "Gizli vərəqi bağla",
+  "New window": "Yeni pəncərə",
+  "Move tab to new window": "Vərəqi yeni pəncərəyə köçür",
+  "Merge all windows": "Bütün pəncərələri birləşdir"
 }

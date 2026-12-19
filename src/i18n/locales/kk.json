@@ -1033,5 +1033,8 @@
   "Open in incognito tab": "Инкогнито қойындысында ашу",
   "Opened in an incognito tab": "Инкогнито қойындысында ашылды",
   "Incognito tab · Not signed in": "Инкогнито қойындысы · Кірусіз",
-  "Close incognito tab": "Инкогнито қойындысын жабу"
+  "Close incognito tab": "Инкогнито қойындысын жабу",
+  "New window": "Жаңа терезе",
+  "Move tab to new window": "Қойындыны жаңа терезеге жылжыту",
+  "Merge all windows": "Барлық терезелерді біріктіру"
 }

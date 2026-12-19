@@ -4,64 +4,104 @@
 //! draws the player over that slot in the same frame (it reads the slot bounds
 //! during prepaint, after the views that record them).
 use gpui_kit::*;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
+type SlotCell = Rc<Cell<Option<Bounds<Pixels>>>>;
+type SlotMap = Rc<RefCell<HashMap<WindowId, SlotCell>>>;
+
+fn slot_for(map: &SlotMap, id: WindowId) -> SlotCell {
+    map.borrow_mut().entry(id).or_default().clone()
+}
+
 #[derive(Clone, Default)]
-pub struct PlayerSlot(pub Rc<Cell<Option<Bounds<Pixels>>>>);
+pub struct PlayerSlot(pub SlotMap);
 
 impl Global for PlayerSlot {}
 
+impl PlayerSlot {
+    pub fn for_window(&self, window: &Window) -> SlotCell {
+        slot_for(&self.0, window.window_handle().window_id())
+    }
+}
+
 /// Where the mini player's video goes (inside the mini player's frame).
 #[derive(Clone, Default)]
-pub struct MiniSlot(pub Rc<Cell<Option<Bounds<Pixels>>>>);
+pub struct MiniSlot(pub SlotMap);
 
 impl Global for MiniSlot {}
+
+impl MiniSlot {
+    pub fn for_window(&self, window: &Window) -> SlotCell {
+        slot_for(&self.0, window.window_handle().window_id())
+    }
+}
 
 /// The page area: the main player and previews are clipped to it, as they were
 /// when they were drawn inside it.
 #[derive(Clone, Default)]
-pub struct PageClip(pub Rc<Cell<Option<Bounds<Pixels>>>>);
+pub struct PageClip(pub SlotMap);
 
 impl Global for PageClip {}
 
-/// Clears the recorded player slot bounds (call on navigation so the old page's
-/// slot size is never briefly drawn on the new page).
-pub fn clear_slot(cx: &App) {
-    if let Some(s) = cx.try_global::<PlayerSlot>() {
-        s.0.set(None);
+impl PageClip {
+    pub fn for_window(&self, window: &Window) -> SlotCell {
+        slot_for(&self.0, window.window_handle().window_id())
     }
 }
 
-/// Placeholder element that records where the player should be drawn.
+/// Removes slot records when a window closes.
+pub fn remove_window(id: WindowId, cx: &App) {
+    if let Some(s) = cx.try_global::<PlayerSlot>() {
+        s.0.borrow_mut().remove(&id);
+    }
+    if let Some(s) = cx.try_global::<MiniSlot>() {
+        s.0.borrow_mut().remove(&id);
+    }
+    if let Some(s) = cx.try_global::<PageClip>() {
+        s.0.borrow_mut().remove(&id);
+    }
+}
+
+/// Clears the recorded player slot bounds for `window` (call on navigation so the
+/// old page's slot size is never briefly drawn on the new page).
+pub fn clear_slot(window: &Window, cx: &App) {
+    if let Some(s) = cx.try_global::<PlayerSlot>() {
+        s.for_window(window).set(None);
+    }
+}
+
+/// Placeholder element that records where the player should be drawn in the current window.
 pub fn player_slot(cx: &App) -> impl IntoElement {
-    slot_canvas(cx.global::<PlayerSlot>().0.clone())
+    let map = cx.global::<PlayerSlot>().0.clone();
+    canvas(move |b, window, _| slot_for(&map, window.window_handle().window_id()).set(Some(b)), |_, _, _, _| {}).size_full()
 }
 
 /// Fills its parent and records its bounds in `slot` while it is drawn.
-pub fn slot_canvas(slot: Rc<Cell<Option<Bounds<Pixels>>>>) -> impl IntoElement {
+pub fn slot_canvas(slot: SlotCell) -> impl IntoElement {
     canvas(move |b, _, _| slot.set(Some(b)), |_, _, _, _| {}).size_full()
 }
 
 pub struct SlotFollower {
-    slot: Rc<Cell<Option<Bounds<Pixels>>>>,
+    slot: SlotCell,
     child: AnyElement,
-    clip: Option<Rc<Cell<Option<Bounds<Pixels>>>>>,
+    clip: Option<SlotCell>,
 }
 
 impl SlotFollower {
-    pub fn new(cx: &App, content: impl IntoElement) -> Self {
-        Self::with_slot(cx.global::<PlayerSlot>().0.clone(), content)
+    pub fn for_window(window: &Window, cx: &App, content: impl IntoElement) -> Self {
+        Self::with_slot(cx.global::<PlayerSlot>().for_window(window), content)
     }
 
     /// Follows any slot (e.g. the thumbnail being previewed).
-    pub fn with_slot(slot: Rc<Cell<Option<Bounds<Pixels>>>>, content: impl IntoElement) -> Self {
+    pub fn with_slot(slot: SlotCell, content: impl IntoElement) -> Self {
         let child = div().size_full().child(content).into_any_element();
         Self { slot, child, clip: None }
     }
 
     /// Draws only inside the bounds `clip` holds (when it holds any).
-    pub fn clip(mut self, clip: Rc<Cell<Option<Bounds<Pixels>>>>) -> Self {
+    pub fn clip(mut self, clip: SlotCell) -> Self {
         self.clip = Some(clip);
         self
     }

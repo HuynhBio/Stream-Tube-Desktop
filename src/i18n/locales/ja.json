@@ -1033,5 +1033,8 @@
   "Open in incognito tab": "シークレットタブで開く",
   "Opened in an incognito tab": "シークレットタブで開きました",
   "Incognito tab · Not signed in": "シークレットタブ · 未ログイン",
-  "Close incognito tab": "シークレットタブを閉じる"
+  "Close incognito tab": "シークレットタブを閉じる",
+  "New window": "新しいウィンドウ",
+  "Move tab to new window": "タブを新しいウィンドウに移動",
+  "Merge all windows": "すべてのウィンドウを統合"
 }

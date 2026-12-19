@@ -1033,5 +1033,8 @@
   "Open in incognito tab": "Abrir en pestaña de incógnito",
   "Opened in an incognito tab": "Abierto en una pestaña de incógnito",
   "Incognito tab · Not signed in": "Pestaña de incógnito · Sin iniciar sesión",
-  "Close incognito tab": "Cerrar pestaña de incógnito"
+  "Close incognito tab": "Cerrar pestaña de incógnito",
+  "New window": "Nueva ventana",
+  "Move tab to new window": "Mover pestaña a una ventana nueva",
+  "Merge all windows": "Combinar todas las ventanas"
 }

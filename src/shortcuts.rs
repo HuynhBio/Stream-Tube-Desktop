@@ -60,6 +60,7 @@ pub enum Action {
     NavForward,
     NewTab,
     NewIncognitoTab,
+    NewWindow,
     CloseTab,
 }
 
@@ -98,6 +99,7 @@ pub const ALL: &[Action] = &[
     Action::NavForward,
     Action::NewTab,
     Action::NewIncognitoTab,
+    Action::NewWindow,
     Action::CloseTab,
 ];
 
@@ -138,6 +140,7 @@ impl Action {
             Self::NavForward => "nav_forward",
             Self::NewTab => "new_tab",
             Self::NewIncognitoTab => "new_incognito_tab",
+            Self::NewWindow => "new_window",
             Self::CloseTab => "close_tab",
         }
     }
@@ -178,6 +181,7 @@ impl Action {
             Self::NavForward => "Forward",
             Self::NewTab => "New tab",
             Self::NewIncognitoTab => "New incognito tab",
+            Self::NewWindow => "New window",
             Self::CloseTab => "Close tab",
         }
     }
@@ -218,6 +222,7 @@ impl Action {
             Self::NavForward => "alt+right",
             Self::NewTab => "ctrl+t",
             Self::NewIncognitoTab => "ctrl+shift+n",
+            Self::NewWindow => "ctrl+n",
             Self::CloseTab => "ctrl+w",
         }
     }
@@ -258,6 +263,7 @@ impl Action {
             | Self::NavForward
             | Self::NewTab
             | Self::NewIncognitoTab
+            | Self::NewWindow
             | Self::CloseTab => Category::Navigation,
         }
     }

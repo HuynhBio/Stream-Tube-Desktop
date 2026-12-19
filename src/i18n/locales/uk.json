@@ -1033,5 +1033,8 @@
   "Open in incognito tab": "Відкрити у вкладці інкогніто",
   "Opened in an incognito tab": "Відкрито у вкладці інкогніто",
   "Incognito tab · Not signed in": "Вкладка інкогніто · Без входу",
-  "Close incognito tab": "Закрити вкладку інкогніто"
+  "Close incognito tab": "Закрити вкладку інкогніто",
+  "New window": "Нове вікно",
+  "Move tab to new window": "Перенести вкладку в нове вікно",
+  "Merge all windows": "Об'єднати всі вікна"
 }

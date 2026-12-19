@@ -1033,5 +1033,8 @@
   "Open in incognito tab": "Ouvrir dans un onglet privé",
   "Opened in an incognito tab": "Ouvert dans un onglet privé",
   "Incognito tab · Not signed in": "Onglet privé · Non connecté",
-  "Close incognito tab": "Fermer l'onglet privé"
+  "Close incognito tab": "Fermer l'onglet privé",
+  "New window": "Nouvelle fenêtre",
+  "Move tab to new window": "Déplacer l'onglet vers une nouvelle fenêtre",
+  "Merge all windows": "Fusionner toutes les fenêtres"
 }

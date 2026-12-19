@@ -1033,5 +1033,8 @@
   "Open in incognito tab": "Mở trong tab ẩn danh",
   "Opened in an incognito tab": "Đã mở trong tab ẩn danh",
   "Incognito tab · Not signed in": "Tab ẩn danh · Không đăng nhập",
-  "Close incognito tab": "Đóng tab ẩn danh"
+  "Close incognito tab": "Đóng tab ẩn danh",
+  "New window": "Cửa sổ mới",
+  "Move tab to new window": "Tách tab sang cửa sổ mới",
+  "Merge all windows": "Gộp tất cả cửa sổ"
 }

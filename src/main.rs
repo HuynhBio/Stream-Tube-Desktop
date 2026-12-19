@@ -187,6 +187,10 @@ fn main() {
                     use futures::StreamExt;
                     while let Some(arg) = rx.next().await {
                         let _ = cx.update(|cx| {
+                            if arg == "--new-window" {
+                                ui::app::open_new_window(ui::app::Route::Home, false, None, cx);
+                                return;
+                            }
                             let pip = ui::pip::handle(cx);
                             let Some(main) = cx.windows().into_iter().find(|w| Some(*w) != pip)
                             else {
@@ -211,6 +215,7 @@ fn main() {
             .detach();
             cx.on_window_closed(|cx, id| {
                 ui::pip::window_closed(id, cx);
+                ui::app::window_closed(id, cx);
                 // the picture-in-picture window alone doesn't keep the app running
                 let pip = ui::pip::handle(cx);
                 if cx.windows().iter().all(|w| Some(*w) == pip) {

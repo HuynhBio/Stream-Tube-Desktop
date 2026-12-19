@@ -1033,5 +1033,8 @@
   "Open in incognito tab": "在無痕分頁中開啟",
   "Opened in an incognito tab": "已在無痕分頁中開啟",
   "Incognito tab · Not signed in": "無痕分頁 · 未登入",
-  "Close incognito tab": "關閉無痕分頁"
+  "Close incognito tab": "關閉無痕分頁",
+  "New window": "新增視窗",
+  "Move tab to new window": "將分頁移至新視窗",
+  "Merge all windows": "合併所有視窗"
 }

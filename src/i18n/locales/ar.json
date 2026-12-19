@@ -1033,5 +1033,8 @@
   "Open in incognito tab": "فتح في علامة تبويب متخفية",
   "Opened in an incognito tab": "تم الفتح في علامة تبويب متخفية",
   "Incognito tab · Not signed in": "علامة تبويب متخفية · غير مسجّل الدخول",
-  "Close incognito tab": "إغلاق علامة التبويب المتخفية"
+  "Close incognito tab": "إغلاق علامة التبويب المتخفية",
+  "New window": "نافذة جديدة",
+  "Move tab to new window": "نقل علامة التبويب إلى نافذة جديدة",
+  "Merge all windows": "دمج جميع النوافذ"
 }

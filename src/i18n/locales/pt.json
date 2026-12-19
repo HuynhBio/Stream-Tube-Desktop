@@ -1033,5 +1033,8 @@
   "Open in incognito tab": "Abrir em guia anônima",
   "Opened in an incognito tab": "Aberto em uma guia anônima",
   "Incognito tab · Not signed in": "Guia anônima · Sem login",
-  "Close incognito tab": "Fechar guia anônima"
+  "Close incognito tab": "Fechar guia anônima",
+  "New window": "Nova janela",
+  "Move tab to new window": "Mover guia para nova janela",
+  "Merge all windows": "Mesclar todas as janelas"
 }

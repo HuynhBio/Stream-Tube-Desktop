@@ -1033,5 +1033,8 @@
   "Open in incognito tab": "Otwórz w karcie incognito",
   "Opened in an incognito tab": "Otwarto w karcie incognito",
   "Incognito tab · Not signed in": "Karta incognito · Bez logowania",
-  "Close incognito tab": "Zamknij kartę incognito"
+  "Close incognito tab": "Zamknij kartę incognito",
+  "New window": "Nowe okno",
+  "Move tab to new window": "Przenieś kartę do nowego okna",
+  "Merge all windows": "Połącz wszystkie okna"
 }

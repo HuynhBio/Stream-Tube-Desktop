@@ -266,13 +266,13 @@ pub fn window_closed(id: WindowId, cx: &mut App) {
 /// What the main window shows where the player sits: the video, or while
 /// the PiP window plays it, a placeholder (like YouTube) so the picture
 /// isn't drawn twice.
-pub(super) fn main_surface(view: &Entity<PlayerView>, cx: &App) -> super::slot::SlotFollower {
+pub(super) fn main_surface(view: &Entity<PlayerView>, window: &Window, cx: &App) -> super::slot::SlotFollower {
     let content = if handle(cx).is_some() {
         placeholder().into_any_element()
     } else {
         view.clone().into_any_element()
     };
-    super::slot::SlotFollower::new(cx, content)
+    super::slot::SlotFollower::for_window(window, cx, content)
 }
 
 fn placeholder() -> impl IntoElement {

@@ -77,6 +77,427 @@ pub const TAB_BAR_HEIGHT: f32 = 38.0;
 pub struct AppHandle(pub WeakEntity<AppView>);
 impl Global for AppHandle {}
 
+/// Every open main application window (excluding PiP), for multi-window routing,
+/// tab merging/detaching, and clean shutdown when the last main window closes.
+#[derive(Default)]
+struct WindowRegistry {
+    windows: Vec<(WindowId, AnyWindowHandle, WeakEntity<AppView>)>,
+}
+impl Global for WindowRegistry {}
+
+fn register_window(window: &Window, app: WeakEntity<AppView>, cx: &mut App) {
+    let handle = window.window_handle();
+    let id = handle.window_id();
+    let reg = cx.default_global::<WindowRegistry>();
+    reg.windows.retain(|(wid, _, w)| *wid != id && w.upgrade().is_some());
+    reg.windows.push((id, handle, app.clone()));
+    cx.set_global(AppHandle(app));
+}
+
+pub(crate) fn app_for_window(window: &Window, cx: &App) -> Option<Entity<AppView>> {
+    let id = window.window_handle().window_id();
+    if let Some(reg) = cx.try_global::<WindowRegistry>() {
+        if let Some((_, _, weak)) = reg.windows.iter().find(|(wid, _, _)| *wid == id) {
+            if let Some(app) = weak.upgrade() {
+                return Some(app);
+            }
+        }
+    }
+    cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade())
+}
+
+pub(crate) fn main_window_count(cx: &App) -> usize {
+    cx.try_global::<WindowRegistry>()
+        .map(|reg| reg.windows.iter().filter(|(_, _, w)| w.upgrade().is_some()).count())
+        .unwrap_or(0)
+}
+
+pub fn window_closed(id: WindowId, cx: &mut App) {
+    crate::ui::slot::remove_window(id, cx);
+    CONTROL_RECTS.with(|r| {
+        r.borrow_mut().remove(&id);
+    });
+    TAB_RECTS.with(|r| {
+        r.borrow_mut().remove(&id);
+    });
+    {
+        let mut drag = ACTIVE_TAB_DRAG.lock();
+        if drag.as_ref().is_some_and(|d| d.source_window == id) {
+            *drag = None;
+        }
+    }
+    let closed_app = if cx.has_global::<WindowRegistry>() {
+        let reg = cx.global_mut::<WindowRegistry>();
+        let mut removed = None;
+        reg.windows.retain(|(wid, _, w)| {
+            if *wid == id {
+                removed = w.upgrade();
+                false
+            } else {
+                w.upgrade().is_some()
+            }
+        });
+        removed
+    } else {
+        None
+    };
+    let all_remaining: Vec<(WeakEntity<AppView>, Entity<AppView>)> = cx
+        .try_global::<WindowRegistry>()
+        .map(|reg| {
+            reg.windows
+                .iter()
+                .filter_map(|(_, _, w)| w.upgrade().map(|e| (w.clone(), e)))
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(app) = closed_app {
+        let (win_player, tab_players) = {
+            let a = app.read(cx);
+            let tps: Vec<Entity<Player>> = a.tabs.iter().filter_map(|t| t.player.clone()).collect();
+            (a.window_player.clone(), tps)
+        };
+        // Release players belonging to this closed window unless another window now owns them.
+        if !all_remaining.is_empty() {
+            let mut owned_players: Vec<Entity<Player>> = Vec::new();
+            for (_, other) in &all_remaining {
+                let a = other.read(cx);
+                owned_players.push(a.window_player.clone());
+                for t in &a.tabs {
+                    if let Some(p) = &t.player {
+                        owned_players.push(p.clone());
+                    }
+                }
+            }
+            for p in tab_players {
+                if p != win_player && !owned_players.contains(&p) {
+                    p.update(cx, |pl, cx| pl.release_tab_engine(cx));
+                }
+            }
+            if !owned_players.contains(&win_player) {
+                win_player.update(cx, |pl, cx| pl.release_tab_engine(cx));
+            }
+        }
+    }
+    if let Some((weak, next_app)) = all_remaining.last() {
+        cx.set_global(AppHandle(weak.clone()));
+        let (next_player, next_incog) = {
+            let a = next_app.read(cx);
+            (a.current_player(cx), a.tabs.get(a.active_tab).is_some_and(|t| t.incognito))
+        };
+        set_active_player(next_player, cx);
+        crate::incognito::set_tab(next_incog);
+        for (_, other) in &all_remaining {
+            other.update(cx, |_, cx| cx.notify());
+        }
+    } else {
+        crate::incognito::set_tab(false);
+    }
+}
+
+/// Live tab payload transferred between windows without reloading the page or stopping playback.
+struct TransferredTab {
+    route: Route,
+    page: Option<AnyView>,
+    history: Vec<(Route, AnyView)>,
+    forward: Vec<(Route, AnyView)>,
+    playback: Option<(String, Vec<crate::api::types::VideoItem>, Option<usize>, f64)>,
+    incognito: bool,
+    player: Option<Entity<Player>>,
+}
+
+impl TransferredTab {
+    fn fresh(route: Route, incognito: bool) -> Self {
+        Self {
+            route,
+            page: None,
+            history: Vec::new(),
+            forward: Vec::new(),
+            playback: None,
+            incognito,
+            player: None,
+        }
+    }
+}
+
+/// Opens a new Stream Tube window at `route` (optionally incognito).
+pub fn open_new_window(route: Route, incognito: bool, bounds: Option<WindowBounds>, cx: &mut App) {
+    open_window_with_tab(TransferredTab::fresh(route, incognito), bounds, cx);
+}
+
+/// Opens a new Stream Tube window carrying a live `TransferredTab` without reloading it.
+fn open_window_with_tab(transferred: TransferredTab, bounds: Option<WindowBounds>, cx: &mut App) {
+    let (window_bounds, display_id) = if let Some(b) = bounds {
+        (b, None)
+    } else {
+        let (base, disp) = crate::saved_window_placement(cx);
+        let cascaded = match base {
+            WindowBounds::Windowed(b) => WindowBounds::Windowed(Bounds::new(
+                point(b.origin.x + px(36.), b.origin.y + px(36.)),
+                b.size,
+            )),
+            WindowBounds::Maximized(b) => WindowBounds::Windowed(Bounds::new(
+                point(b.origin.x + px(36.), b.origin.y + px(36.)),
+                size((b.size.width * 0.85).max(px(900.)), (b.size.height * 0.85).max(px(620.))),
+            )),
+            other => other,
+        };
+        (cascaded, disp)
+    };
+    let opts = WindowOptions {
+        app_id: Some("streamtube".into()),
+        window_bounds: Some(window_bounds),
+        display_id,
+        titlebar: Some(TitlebarOptions {
+            title: Some("Stream Tube".into()),
+            appears_transparent: true,
+            ..Default::default()
+        }),
+        window_min_size: Some(size(px(720.), px(480.))),
+        inactive_frame_interval: None,
+        low_power_frame_interval: None,
+        ..Default::default()
+    };
+    let mut transferred = Some(transferred);
+    let _ = gpui_kit::open_window(opts, cx, |window, cx| {
+        apply_theme(Some(window), cx);
+        let tab = transferred.take().unwrap_or_else(|| TransferredTab::fresh(Route::Home, false));
+        let app = cx.new(|cx| AppView::new_in_window(window, tab, false, cx));
+        cx.new(|_| Shell::new(app))
+    });
+    // Notify existing windows so their tab bars appear when >= 2 windows are open.
+    if let Some(reg) = cx.try_global::<WindowRegistry>() {
+        let apps: Vec<Entity<AppView>> = reg.windows.iter().filter_map(|(_, _, w)| w.upgrade()).collect();
+        for a in apps {
+            a.update(cx, |_, cx| cx.notify());
+        }
+    }
+}
+
+// Per-window recorded tab strip bounds and individual `(tab_id, bounds)` rects
+// for live tab reordering and pixel-accurate cross-window merge insertion.
+thread_local! {
+    static TAB_RECTS: std::cell::RefCell<std::collections::HashMap<WindowId, (Option<Bounds<Pixels>>, Vec<(u64, Bounds<Pixels>)>)>> =
+        Default::default();
+}
+
+/// Current browser-style drag intent determined live from cursor position & window Z-order.
+#[derive(Clone)]
+enum TabDragIntent {
+    /// Moving horizontally within the source window's tab bar (live-reorders as you drag).
+    Reorder,
+    /// Hovering over another open Stream Tube window (shows live insertion bar in that window).
+    Merge {
+        target_window: WindowId,
+        target_app: WeakEntity<AppView>,
+        insert_index: usize,
+    },
+    /// Dragged out of the tab bar / onto the desktop to tear off into a new window.
+    Detach,
+}
+
+/// Active browser-style tab drag state shared across windows.
+/// Driven directly by mouse down/move/up with OS mouse capture (Win32 `SetCapture` / X11 grab),
+/// bypassing GPUI's intra-window `on_drag`/`on_drop` so live reorder, cross-window hover
+/// indicators, and desktop detach work seamlessly even while video is playing.
+#[derive(Clone)]
+struct TabDragState {
+    source_window: WindowId,
+    source_app: WeakEntity<AppView>,
+    tab_id: u64,
+    label: String,
+    icon_name: &'static str,
+    incognito: bool,
+    start_pos: Point<Pixels>,
+    current_pos: Point<Pixels>,
+    /// True once cursor moved past the 6px drag threshold (so normal clicks stay instant).
+    active: bool,
+    intent: TabDragIntent,
+}
+
+static ACTIVE_TAB_DRAG: std::sync::LazyLock<parking_lot::Mutex<Option<TabDragState>>> =
+    std::sync::LazyLock::new(Default::default);
+
+pub(crate) fn is_dragging_tab() -> bool {
+    ACTIVE_TAB_DRAG.lock().as_ref().is_some_and(|d| d.active)
+}
+
+fn has_tab_drag_for(wid: WindowId) -> bool {
+    ACTIVE_TAB_DRAG.lock().as_ref().is_some_and(|d| d.source_window == wid)
+}
+
+fn dragging_tab_id(wid: WindowId) -> Option<u64> {
+    ACTIVE_TAB_DRAG
+        .lock()
+        .as_ref()
+        .filter(|d| d.active && d.source_window == wid)
+        .map(|d| d.tab_id)
+}
+
+fn merge_target_for_window(wid: WindowId) -> Option<usize> {
+    ACTIVE_TAB_DRAG.lock().as_ref().and_then(|d| {
+        if !d.active {
+            return None;
+        }
+        match &d.intent {
+            TabDragIntent::Merge { target_window, insert_index, .. } if *target_window == wid => Some(*insert_index),
+            _ => None,
+        }
+    })
+}
+
+fn cancel_tab_drag(cx: &mut App) {
+    let old = ACTIVE_TAB_DRAG.lock().take();
+    if let Some(d) = old {
+        if let TabDragIntent::Merge { target_app, .. } = d.intent {
+            if let Some(app) = target_app.upgrade() {
+                app.update(cx, |_, cx| cx.notify());
+            }
+        }
+        if let Some(app) = d.source_app.upgrade() {
+            app.update(cx, |_, cx| cx.notify());
+        }
+    }
+}
+
+/// Moves `id` to the back of `WindowRegistry` so the list reflects most-recently-active Z-order.
+fn touch_window_z_order(id: WindowId, cx: &mut App) {
+    if cx.has_global::<WindowRegistry>() {
+        let reg = cx.global_mut::<WindowRegistry>();
+        if reg.windows.last().is_some_and(|(wid, _, _)| *wid == id) {
+            return;
+        }
+        if let Some(pos) = reg.windows.iter().position(|(wid, _, _)| *wid == id) {
+            let entry = reg.windows.remove(pos);
+            reg.windows.push(entry);
+        }
+    }
+}
+
+/// Computes the exact insertion index in `wid`'s tab strip for a window-local cursor position.
+fn compute_tab_insert_index(wid: WindowId, local_pos: Point<Pixels>, tab_count: usize) -> usize {
+    TAB_RECTS.with(|r| {
+        let r = r.borrow();
+        let Some((strip_bounds, tabs)) = r.get(&wid) else {
+            return tab_count;
+        };
+        let near_bar = strip_bounds.map_or(local_pos.y <= px(56. + TAB_BAR_HEIGHT + 44.), |sb| {
+            local_pos.y <= sb.bottom() + px(44.)
+        });
+        if !near_bar || tabs.is_empty() {
+            return tab_count;
+        }
+        for (i, (_, b)) in tabs.iter().enumerate() {
+            if local_pos.x < b.center().x {
+                return i;
+            }
+        }
+        tab_count
+    })
+}
+
+#[cfg(windows)]
+fn hwnd_of(window: &Window) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(w) => Some(w.hwnd.get()),
+        _ => None,
+    }
+}
+
+/// Finds the topmost other Stream Tube window directly under the mouse cursor, respecting
+/// real OS window Z-order, minimized state, and third-party windows in front.
+/// Returns `(logical_screen_pos, Option<(target_wid, target_handle, target_app, target_local_pos)>)`.
+fn find_target_window_under_cursor(
+    source_window: WindowId,
+    local_pos: Point<Pixels>,
+    window: &Window,
+    cx: &mut App,
+) -> (Point<Pixels>, Option<(WindowId, AnyWindowHandle, Entity<AppView>, Point<Pixels>)>) {
+    let screen_pos = window.window_bounds().get_bounds().origin + local_pos;
+    let others: Vec<(WindowId, AnyWindowHandle, Entity<AppView>)> = cx
+        .try_global::<WindowRegistry>()
+        .map(|reg| {
+            reg.windows
+                .iter()
+                .rev()
+                .filter(|(wid, _, _)| *wid != source_window)
+                .filter_map(|(wid, handle, weak)| weak.upgrade().map(|app| (*wid, *handle, app)))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    if others.is_empty() {
+        return (screen_pos, None);
+    }
+
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::{HWND, POINT};
+        use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetCursorPos, WindowFromPoint};
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn ScreenToClient(hwnd: isize, lp_point: *mut POINT) -> i32;
+        }
+        let mut pt = POINT { x: 0, y: 0 };
+        if unsafe { GetCursorPos(&mut pt) }.is_ok() {
+            let under = unsafe { WindowFromPoint(pt) };
+            let root = if under.0.is_null() {
+                HWND(std::ptr::null_mut())
+            } else {
+                unsafe { GetAncestor(under, GA_ROOT) }
+            };
+            let top_hwnd = root.0 as isize;
+            if top_hwnd != 0 {
+                // If cursor is over our own window (on top), never steal into a window behind it.
+                if hwnd_of(window) == Some(top_hwnd) {
+                    return (screen_pos, None);
+                }
+                for (wid, handle, app) in others {
+                    let matched = handle
+                        .update(cx, |_, w, _| {
+                            if window_minimized(w) || hwnd_of(w) != Some(top_hwnd) {
+                                return None;
+                            }
+                            let mut client_pt = pt;
+                            unsafe { ScreenToClient(top_hwnd, &mut client_pt) };
+                            let scale = w.scale_factor().max(0.5);
+                            Some(point(px(client_pt.x as f32 / scale), px(client_pt.y as f32 / scale)))
+                        })
+                        .ok()
+                        .flatten();
+                    if let Some(target_local) = matched {
+                        return (screen_pos, Some((wid, handle, app, target_local)));
+                    }
+                }
+            }
+            // Topmost window under cursor is either desktop or another application.
+            return (screen_pos, None);
+        }
+    }
+
+    // Fallback (Linux / macOS): if cursor is inside the focused source window, don't merge into a window behind it.
+    let inside_self = Bounds::new(Point::default(), window.viewport_size()).contains(&local_pos);
+    if inside_self && window.is_window_active() {
+        return (screen_pos, None);
+    }
+    for (wid, handle, app) in others {
+        let hit = handle
+            .update(cx, |_, w, _| {
+                if window_minimized(w) {
+                    return None;
+                }
+                let b = w.window_bounds().get_bounds();
+                b.contains(&screen_pos).then(|| screen_pos - b.origin)
+            })
+            .ok()
+            .flatten();
+        if let Some(target_local) = hit {
+            return (screen_pos, Some((wid, handle, app, target_local)));
+        }
+    }
+    (screen_pos, None)
+}
+
 pub(crate) fn shortcut_key(key: &str) -> &str {
     crate::shortcuts::normalize_key_name(key)
 }
@@ -219,7 +640,7 @@ pub fn navigate(route: Route, window: &mut Window, cx: &mut App) {
 }
 
 pub(crate) fn navigate_in_current_tab(route: Route, window: &mut Window, cx: &mut App) {
-    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+    if let Some(app) = app_for_window(window, cx) {
         app.update(cx, |a, cx| a.go(route, window, cx));
     }
 }
@@ -228,7 +649,7 @@ pub(crate) fn navigate_in_current_tab(route: Route, window: &mut Window, cx: &mu
 /// expand): in the tab that plays it, when that is another tab, instead of opening
 /// its video again in the current one, which left two tabs with the same video (#584).
 pub(crate) fn return_to_player_tab(route: Route, player: &Entity<Player>, window: &mut Window, cx: &mut App) {
-    let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) else { return };
+    let Some(app) = app_for_window(window, cx) else { return };
     let video = match &route {
         Route::Watch { id, .. } => Some(id.clone()),
         Route::Shorts(id) => id.clone(),
@@ -329,19 +750,19 @@ pub(crate) fn begin_mini_drag(start: Point<Pixels>, cx: &mut App) {
 }
 
 pub fn open_in_new_tab(route: Route, switch: bool, window: &mut Window, cx: &mut App) {
-    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+    if let Some(app) = app_for_window(window, cx) {
         app.update(cx, |a, cx| a.new_tab(route, switch, window, cx));
     }
 }
 
 pub fn open_in_incognito_tab(route: Route, switch: bool, window: &mut Window, cx: &mut App) {
-    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+    if let Some(app) = app_for_window(window, cx) {
         app.update(cx, |a, cx| a.new_incognito_tab(route, switch, window, cx));
     }
 }
 
 pub fn go_back(window: &mut Window, cx: &mut App) {
-    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+    if let Some(app) = app_for_window(window, cx) {
         app.update(cx, |a, cx| a.back(window, cx));
     }
 }
@@ -349,7 +770,7 @@ pub fn go_back(window: &mut Window, cx: &mut App) {
 /// Leaves the watch page while keeping playback (mini player).
 pub fn go_back_keep_playing(window: &mut Window, cx: &mut App) {
     exit_fullscreen(window, cx);
-    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+    if let Some(app) = app_for_window(window, cx) {
         app.update(cx, |a, cx| a.leave_to_mini_player(window, cx));
     }
 }
@@ -677,6 +1098,7 @@ fn open_account_menu(pos: Point<Pixels>, window: &mut Window, cx: &mut App) {
             })
             .detach();
         }),
+        MenuItem::new("app-window", t("New window"), |_, cx| open_new_window(Route::Home, false, None, cx)),
         MenuItem::new("incognito", t("New incognito tab"), |window, cx| open_in_incognito_tab(Route::Home, true, window, cx)),
         MenuItem::new("incognito", t("Turn on Incognito"), |_, cx| set_incognito(true, cx)),
         MenuItem::new("log-out", t("Sign out"), |_, cx| sign_out(cx)),
@@ -1128,9 +1550,11 @@ mod watch_page_live {
             let close_right = |cx: &mut AsyncApp| -> anyhow::Result<(Pixels, Pixels)> {
                 window.update(cx, |_, w, _| w.refresh())?;
                 let viewport = window.update(cx, |_, w, _| w.viewport_size())?;
+                let wid = window.window_id();
                 let close = CONTROL_RECTS.with(|r| {
                     let r = r.borrow();
-                    r.0.iter().chain(r.1.iter()).filter(|(a, _)| *a == WindowControlArea::Close).map(|(_, b)| b.right()).fold(px(0.), |a, b| a.max(b))
+                    let Some((a, b)) = r.get(&wid) else { return px(0.) };
+                    a.iter().chain(b.iter()).filter(|(a, _)| *a == WindowControlArea::Close).map(|(_, b)| b.right()).fold(px(0.), |a, b| a.max(b))
                 });
                 Ok((close, viewport.width))
             };
@@ -1262,20 +1686,23 @@ struct SidebarData {
 // redrew the page (#286). The top bar records where its regions are, and
 // `Shell`, which renders every frame, adds them again over it.
 thread_local! {
-    static CONTROL_RECTS: std::cell::RefCell<(Vec<(WindowControlArea, Bounds<Pixels>)>, Vec<(WindowControlArea, Bounds<Pixels>)>)> =
-        const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+    static CONTROL_RECTS: std::cell::RefCell<
+        std::collections::HashMap<WindowId, (Vec<(WindowControlArea, Bounds<Pixels>)>, Vec<(WindowControlArea, Bounds<Pixels>)>)>,
+    > = std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
 /// Fills its parent and records it as a window-control region for `Shell`.
 fn control_rect(area: WindowControlArea) -> impl IntoElement {
     canvas(
         move |bounds, window, _| {
+            let wid = window.window_handle().window_id();
             let moved = CONTROL_RECTS.with(|r| {
-                let mut r = r.borrow_mut();
-                r.0.push((area, bounds));
+                let mut map = r.borrow_mut();
+                let entry = map.entry(wid).or_default();
+                entry.0.push((area, bounds));
                 // `Shell` drew last frame's regions: draw again when they moved
-                let i = r.0.len() - 1;
-                r.1.get(i) != Some(&(area, bounds))
+                let i = entry.0.len() - 1;
+                entry.1.get(i) != Some(&(area, bounds))
             });
             if moved {
                 window.refresh();
@@ -1287,14 +1714,20 @@ fn control_rect(area: WindowControlArea) -> impl IntoElement {
     .size_full()
 }
 
-fn control_overlays() -> Vec<AnyElement> {
+fn control_overlays(window: &Window) -> Vec<AnyElement> {
     if !cfg!(windows) {
         return Vec::new();
     }
+    let wid = window.window_handle().window_id();
     CONTROL_RECTS.with(|r| {
-        let mut r = r.borrow_mut();
-        r.1 = r.0.clone();
-        r.1.iter()
+        let mut map = r.borrow_mut();
+        let Some(entry) = map.get_mut(&wid) else {
+            return Vec::new();
+        };
+        entry.1 = entry.0.clone();
+        entry
+            .1
+            .iter()
             .enumerate()
             .map(|(i, (area, b))| {
                 div()
@@ -1332,6 +1765,10 @@ impl Render for Shell {
         if (f32::from(window.rem_size()) - f32::from(rem)).abs() > 0.01 {
             window.set_rem_size(rem);
         }
+        let wid = window.window_handle().window_id();
+        if window.is_window_active() {
+            touch_window_z_order(wid, cx);
+        }
         let a = self.app.read(cx);
         let music = super::music::state(cx);
         // music mode's "Now playing" shows the cover art unless the video is asked
@@ -1341,8 +1778,8 @@ impl Render for Shell {
             Route::Shorts(_) => true,
             _ => false,
         };
-        let clip = cx.global::<crate::ui::slot::PageClip>().0.clone();
-        let main = has_slot.then(|| crate::ui::pip::main_surface(&a.main_view, cx).clip(clip.clone()));
+        let clip = cx.global::<crate::ui::slot::PageClip>().for_window(window);
+        let main = has_slot.then(|| crate::ui::pip::main_surface(&a.main_view, window, cx).clip(clip.clone()));
         // only over a thumbnail drawn on this page (the slot is cleared when a
         // preview stops or moves to another video)
         let preview = (crate::player::preview::showing(cx).is_some() && cx.global::<crate::player::preview::PreviewSlot>().0.get().is_some()).then(|| {
@@ -1351,23 +1788,146 @@ impl Render for Shell {
         });
         // the same conditions as `AppView::render_mini_player` (fullscreen is a watch page)
         // in music mode the bar along the bottom takes the mini player's place
-        let mini = (!has_slot && !music.on && AppView::mini_video(player(cx).read(cx)).is_some()).then(|| {
-            let slot = cx.global::<crate::ui::slot::MiniSlot>().0.clone();
+        let mini_player = a.current_player(cx);
+        let mini = (!has_slot && !music.on && AppView::mini_video(mini_player.read(cx)).is_some()).then(|| {
+            let slot = cx.global::<crate::ui::slot::MiniSlot>().for_window(window);
             crate::ui::slot::SlotFollower::with_slot(slot, a.mini_view.clone())
         });
+        let app_for_drag = self.app.clone();
+        let drag_overlay = has_tab_drag_for(wid).then(|| {
+            let drag = ACTIVE_TAB_DRAG.lock().clone();
+            let app_move = app_for_drag.clone();
+            let app_up = app_for_drag.clone();
+            let app_up_out = app_for_drag.clone();
+            let p = pal(cx);
+            let incog_color: Hsla = rgb(0xa855f7).into();
+            let is_active = drag.as_ref().is_some_and(|d| d.active);
+            let ghost = drag.filter(|d| d.active).map(|d| {
+                let is_detach = matches!(d.intent, TabDragIntent::Detach);
+                let is_merge = matches!(d.intent, TabDragIntent::Merge { .. });
+                let border_col = if d.incognito {
+                    incog_color
+                } else if is_merge {
+                    rgb(0x22c55e).into()
+                } else {
+                    p.accent
+                };
+                div()
+                    .absolute()
+                    .left((d.current_pos.x - px(90.)).max(px(4.)))
+                    .top((d.current_pos.y - px(16.)).max(px(4.)))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .h(px(34.))
+                    .max_w(px(280.))
+                    .px_3()
+                    .rounded_lg()
+                    .bg(p.surface2)
+                    .border_1()
+                    .border_color(border_col)
+                    .shadow_xl()
+                    .child(
+                        icon(if d.incognito { "incognito" } else { d.icon_name })
+                            .size_4()
+                            .text_color(if d.incognito { incog_color } else { p.accent }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.text)
+                            .child(d.label),
+                    )
+                    .when(is_detach, |el| {
+                        el.child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap_1()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded_md()
+                                .bg(p.accent.opacity(0.18))
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(p.accent)
+                                .child(icon("app-window").size_3().text_color(p.accent))
+                                .child(t("New window")),
+                        )
+                    })
+                    .when(is_merge, |el| {
+                        let green: Hsla = rgb(0x22c55e).into();
+                        el.child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap_1()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded_md()
+                                .bg(green.opacity(0.18))
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(green)
+                                .child(icon("plus").size_3().text_color(green)),
+                        )
+                    })
+            });
+            div()
+                .id("tab-drag-overlay")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .when(is_active, |d| d.cursor(CursorStyle::ClosedHand))
+                .on_mouse_move(move |ev: &MouseMoveEvent, window, cx| {
+                    app_move.update(cx, |a, cx| a.update_tab_drag(ev.position, ev.pressed_button, window, cx));
+                })
+                .on_mouse_up(MouseButton::Left, move |ev: &MouseUpEvent, window, cx| {
+                    app_up.update(cx, |a, cx| a.finish_tab_drag(ev.position, window, cx));
+                })
+                .on_mouse_up_out(MouseButton::Left, move |ev: &MouseUpEvent, window, cx| {
+                    app_up_out.update(cx, |a, cx| a.finish_tab_drag(ev.position, window, cx));
+                })
+                .children(ghost)
+        });
+        let app_root_up = self.app.clone();
+        let app_root_up_out = self.app.clone();
         div()
             .image_cache(a.images.clone())
             .size_full()
             .relative()
+            .on_mouse_up(MouseButton::Left, move |ev: &MouseUpEvent, window, cx| {
+                if has_tab_drag_for(wid) {
+                    app_root_up.update(cx, |a, cx| a.finish_tab_drag(ev.position, window, cx));
+                }
+            })
+            .on_mouse_up_out(MouseButton::Left, move |ev: &MouseUpEvent, window, cx| {
+                if has_tab_drag_for(wid) {
+                    app_root_up_out.update(cx, |a, cx| a.finish_tab_drag(ev.position, window, cx));
+                }
+            })
             .child(AnyView::from(self.app.clone()).cached(StyleRefinement::default().size_full()))
-            .children(control_overlays())
+            .children(control_overlays(window))
             .children(main)
             .children(preview)
             .children(mini)
+            .children(drag_overlay)
     }
 }
 
 pub struct AppView {
+    window_id: WindowId,
+    /// This window's own default player (primary window uses the global player;
+    /// secondary windows get their own independent Player so multiple windows can run side by side).
+    window_player: Entity<Player>,
     /// every tab in order; the entry at `active_tab` is a placeholder for the
     /// tab shown through the fields below
     tabs: Vec<Tab>,
@@ -1555,13 +2115,50 @@ impl AppView {
     }
 
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        crate::idle_inhibit::set_main_window(cx, window);
-        cx.set_global(AppHandle(cx.entity().downgrade()));
-        let sidebar_open = store::kv_get("sidebar_open").and_then(|s| s.parse().ok()).unwrap_or(true);
-        cx.set_global(UiState { sidebar_open, ..Default::default() });
-        cx.set_global(OpenMenu::default());
-        crate::downloads::load_history(cx);
-        cx.set_global(crate::ui::cards::Watched(store::progress_map()));
+        let arg_route = route_from_link(&std::env::args().nth(1).unwrap_or_default());
+        let start = arg_route.unwrap_or_else(|| match store::settings_snapshot().start_page.as_str() {
+            "subscriptions" => Route::Subscriptions,
+            "history" => Route::History,
+            _ => Route::Home,
+        });
+        Self::new_in_window(window, TransferredTab::fresh(start, false), true, cx)
+    }
+
+    fn current_player(&self, _cx: &App) -> Entity<Player> {
+        if self.independent_tab_playback {
+            if let Some(p) = self.tabs.get(self.active_tab).and_then(|t| t.player.clone()) {
+                return p;
+            }
+        }
+        self.window_player.clone()
+    }
+
+    fn bind_window_player(&mut self, p: Entity<Player>, cx: &mut Context<Self>) {
+        self.window_player = p.clone();
+        set_active_player(p.clone(), cx);
+        p.update(cx, |pl, cx| {
+            pl.set_window_hidden(false, cx);
+            pl.set_foreground(true, cx);
+        });
+        self.had_mini_video = Self::mini_video(p.read(cx)).is_some();
+        self.player_observer = Self::observe_current_player(&p, cx);
+        self.main_view = cx.new(|cx| PlayerView::new(p.clone(), false, cx));
+        self.mini_view = cx.new(|cx| PlayerView::new(p, true, cx));
+    }
+
+    fn new_in_window(window: &mut Window, initial: TransferredTab, is_primary: bool, cx: &mut Context<Self>) -> Self {
+        let start = initial.route;
+        let initial_incognito = initial.incognito;
+        let window_id = window.window_handle().window_id();
+        register_window(window, cx.entity().downgrade(), cx);
+        if is_primary {
+            crate::idle_inhibit::set_main_window(cx, window);
+            let sidebar_open = store::kv_get("sidebar_open").and_then(|s| s.parse().ok()).unwrap_or(true);
+            cx.set_global(UiState { sidebar_open, ..Default::default() });
+            cx.set_global(OpenMenu::default());
+            crate::downloads::load_history(cx);
+            cx.set_global(crate::ui::cards::Watched(store::progress_map()));
+        }
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("Search or paste a YouTube link")));
         let dialog_input = cx.new(|cx| InputState::new(window, cx));
         let mut subs = Vec::new();
@@ -1611,7 +2208,21 @@ impl AppView {
                 cx.notify();
             }
         }));
-        let p = player(cx);
+        let p = if let Some(tp) = initial.player {
+            set_active_player(tp.clone(), cx);
+            tp.update(cx, |pl, cx| {
+                pl.set_window_hidden(false, cx);
+                pl.set_foreground(true, cx);
+            });
+            tp
+        } else if is_primary {
+            player(cx)
+        } else {
+            let wp = new_tab_player(cx);
+            set_active_player(wp.clone(), cx);
+            wp
+        };
+        crate::incognito::set_tab(initial_incognito);
         // Only re-render the shell when the mini player's video changes; the player
         // views are drawn outside it (see `Shell`) and re-render themselves per frame.
         let player_observer = Self::observe_current_player(&p, cx);
@@ -1635,10 +2246,18 @@ impl AppView {
         // a hold-for-2x can't outlive the window losing focus (the key/button release goes elsewhere)
         subs.push(cx.observe_window_activation(window, |this: &mut Self, window, cx| {
             if window.is_window_active() {
+                cx.set_global(AppHandle(cx.entity().downgrade()));
+                let active_player = this.current_player(cx);
+                set_active_player(active_player, cx);
+                let tab_incog = this.tabs.get(this.active_tab).is_some_and(|t| t.incognito);
+                if crate::incognito::set_tab(tab_incog) {
+                    this.sidebar_cache = None;
+                }
                 super::history::refresh_current(cx, false);
+                cx.notify();
             } else {
                 this.space_down = false;
-                player(cx).update(cx, |p, cx| {
+                this.current_player(cx).update(cx, |p, cx| {
                     p.end_boost();
                     cx.notify();
                 });
@@ -1690,13 +2309,15 @@ impl AppView {
         }));
         window.on_window_should_close(cx, |window, cx| {
             crate::save_window_bounds(window, cx);
-            if hide_to_tray(window) {
+            if main_window_count(cx) <= 1 && hide_to_tray(window) {
                 return false;
             }
             true
         });
         let mini_view = cx.new(|cx| PlayerView::new(p.clone(), true, cx));
-        super::music::init(cx);
+        if is_primary {
+            super::music::init(cx);
+        }
         let music_bar = cx.new(super::music::MusicBar::new);
         subs.push(cx.observe_global::<super::music::MusicMode>(|_, cx| cx.notify()));
         let main_view = cx.new(|cx| PlayerView::new(p.clone(), false, cx));
@@ -1710,72 +2331,81 @@ impl AppView {
             }
             cx.notify();
         }));
-        cx.set_global(crate::ui::slot::PlayerSlot::default());
-        cx.set_global(crate::ui::slot::MiniSlot::default());
-        cx.set_global(crate::ui::slot::PageClip::default());
-        // a YouTube link passed on the command line opens directly
-        let arg_route = route_from_link(&std::env::args().nth(1).unwrap_or_default());
-        let start = arg_route.unwrap_or_else(|| match store::settings_snapshot().start_page.as_str() {
-            "subscriptions" => Route::Subscriptions,
-            "history" => Route::History,
-            _ => Route::Home,
-        });
+        if is_primary {
+            cx.set_global(crate::ui::slot::PlayerSlot::default());
+            cx.set_global(crate::ui::slot::MiniSlot::default());
+            cx.set_global(crate::ui::slot::PageClip::default());
+        }
         crate::perf::mark("app shell");
-        let page = build_page(&start, window, cx);
-        super::history::refresh_current(cx, false);
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(super::history::REFRESH_INTERVAL).await;
-            if this.update(cx, |_, cx| super::history::refresh_current(cx, false)).is_err() {
-                break;
-            }
-        }).detach();
-        crate::perf::mark("start page");
-        crate::updater::check_on_startup(cx);
+        let reused_page = initial.page.is_some();
+        let page = initial.page.unwrap_or_else(|| build_page(&start, window, cx));
+        if reused_page {
+            // Invalidate the cached page so `player_slot` re-runs its prepaint canvas in this new window.
+            App::notify(cx, page.entity_id());
+        }
+        window.set_window_title(&format!("{} - Stream Tube", start.title()));
+        if is_primary {
+            super::history::refresh_current(cx, false);
+            cx.spawn(async move |this, cx| loop {
+                cx.background_executor().timer(super::history::REFRESH_INTERVAL).await;
+                if this.update(cx, |_, cx| super::history::refresh_current(cx, false)).is_err() {
+                    break;
+                }
+            }).detach();
+            crate::perf::mark("start page");
+            crate::updater::check_on_startup(cx);
+        }
         if let Route::Search(q) = &start {
             let q = q.clone();
             search.update(cx, |st, cx| st.set_value(q, window, cx));
         }
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        // keep the local subscription list (sidebar, local feed) in step with the
-        // account: immediately when it's empty, otherwise once a day
-        if crate::api::auth::signed_in() {
-            cx.spawn(async move |_, _| {
-                let _ = blocking(crate::api::auth::sync_search_history).await;
-            }).detach();
-            let last = store::kv_get("subs_synced_at").and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
-            if store::subscriptions().is_empty() || crate::api::json::now() - last > 24 * 3600 {
-                cx.spawn(async move |this, cx| {
-                    let res = blocking(crate::api::auth::sync_subscriptions).await;
-                    if res.is_ok() {
-                        store::kv_set("subs_synced_at", &crate::api::json::now().to_string());
-                        let _ = blocking(|| crate::feed::refresh_channel_statuses(true)).await;
-                    }
-                    let _ = this.update(cx, |_, cx| cx.notify());
-                })
-                .detach();
-            }
-        }
-        // Keep subscribed channel live & new-video indicators fresh on startup and periodically.
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
-            loop {
-                if !crate::incognito::active() && (crate::api::auth::signed_in() || !store::subscriptions().is_empty()) {
-                    let updated = blocking(|| crate::feed::refresh_channel_statuses(false)).await;
-                    if updated {
+        if is_primary {
+            // keep the local subscription list (sidebar, local feed) in step with the
+            // account: immediately when it's empty, otherwise once a day
+            if crate::api::auth::signed_in() {
+                cx.spawn(async move |_, _| {
+                    let _ = blocking(crate::api::auth::sync_search_history).await;
+                }).detach();
+                let last = store::kv_get("subs_synced_at").and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+                if store::subscriptions().is_empty() || crate::api::json::now() - last > 24 * 3600 {
+                    cx.spawn(async move |this, cx| {
+                        let res = blocking(crate::api::auth::sync_subscriptions).await;
+                        if res.is_ok() {
+                            store::kv_set("subs_synced_at", &crate::api::json::now().to_string());
+                            let _ = blocking(|| crate::feed::refresh_channel_statuses(true)).await;
+                        }
                         let _ = this.update(cx, |_, cx| cx.notify());
-                    }
-                }
-                cx.background_executor().timer(std::time::Duration::from_secs(2 * 60)).await;
-                if this.upgrade().is_none() {
-                    break;
+                    })
+                    .detach();
                 }
             }
-        })
-        .detach();
-        let pinned_routes: Vec<Route> = store::kv_get("pinned_tabs")
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+            // Keep subscribed channel live & new-video indicators fresh on startup and periodically.
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+                loop {
+                    if !crate::incognito::active() && (crate::api::auth::signed_in() || !store::subscriptions().is_empty()) {
+                        let updated = blocking(|| crate::feed::refresh_channel_statuses(false)).await;
+                        if updated {
+                            let _ = this.update(cx, |_, cx| cx.notify());
+                        }
+                    }
+                    cx.background_executor().timer(std::time::Duration::from_secs(2 * 60)).await;
+                    if this.upgrade().is_none() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+        let pinned_routes: Vec<Route> = if is_primary {
+            store::kv_get("pinned_tabs")
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let mut tabs: Vec<Tab> = Vec::new();
         let independent_tab_playback = store::settings_snapshot().independent_tab_playback;
         let mut next_tab_id = 1u64;
@@ -1784,11 +2414,18 @@ impl AppView {
             next_tab_id += 1;
         }
         let active_tab = tabs.len();
-        let mut first = Tab::new(next_tab_id, start.clone(), false);
+        let mut first = if initial_incognito {
+            Tab::new_incognito(next_tab_id, start.clone())
+        } else {
+            Tab::new(next_tab_id, start.clone(), false)
+        };
+        first.playback = initial.playback;
         if independent_tab_playback { first.player = Some(p.clone()); }
         tabs.push(first);
         next_tab_id += 1;
         Self {
+            window_id,
+            window_player: p,
             tabs,
             active_tab,
             next_tab_id,
@@ -1796,8 +2433,8 @@ impl AppView {
             had_mini_video: false,
             route: start,
             page,
-            history: Vec::new(),
-            forward: Vec::new(),
+            history: initial.history,
+            forward: initial.forward,
             search,
             suggestions: Vec::new(),
             history_suggestions: Vec::new(),
@@ -2373,13 +3010,13 @@ impl AppView {
         if route == self.route {
             // re-navigating to the same place refreshes it (like clicking Home again)
             if !matches!(route, Route::Watch { .. }) {
-                crate::ui::slot::clear_slot(cx);
+                crate::ui::slot::clear_slot(window, cx);
                 self.page = build_page(&route, window, cx);
                 cx.notify();
             }
             return;
         }
-        crate::ui::slot::clear_slot(cx);
+        crate::ui::slot::clear_slot(window, cx);
         if cx.global::<UiState>().fullscreen && !matches!(route, Route::Watch { .. } | Route::Shorts(_)) {
             exit_fullscreen(window, cx);
         }
@@ -2465,6 +3102,16 @@ impl AppView {
     }
 
     pub fn switch_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.switch_tab_with_player(index, None, window, cx);
+    }
+
+    fn switch_tab_with_player(
+        &mut self,
+        index: usize,
+        incoming_player: Option<Entity<Player>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if index >= self.tabs.len() || index == self.active_tab {
             return;
         }
@@ -2487,16 +3134,19 @@ impl AppView {
             self.stop_shared_video(cx);
         }
         // park the shown tab
+        let had_own_player = self.tabs[self.active_tab].player.is_some();
         let cur = &mut self.tabs[self.active_tab];
         cur.route = self.route.clone();
         cur.page = Some(self.page.clone());
         cur.history = std::mem::take(&mut self.history);
         cur.forward = std::mem::take(&mut self.forward);
         if self.independent_tab_playback {
-            player(cx).update(cx, |p, cx| {
-                p.end_boost();
-                p.set_foreground(false, cx);
-            });
+            if had_own_player {
+                player(cx).update(cx, |p, cx| {
+                    p.end_boost();
+                    p.set_foreground(false, cx);
+                });
+            }
             self.space_down = false;
             self.pending_watch_sync = None;
         }
@@ -2518,6 +3168,18 @@ impl AppView {
             self.pending_watch_sync = None;
             crate::incognito::set_tab(new_incognito);
         }
+        let had_incoming_player = incoming_player.is_some();
+        if let Some(tp) = incoming_player {
+            if self.independent_tab_playback {
+                self.tabs[index].player = Some(tp);
+            } else {
+                let old_p = self.window_player.clone();
+                if old_p != tp {
+                    old_p.update(cx, |p, cx| p.stop(cx));
+                }
+                self.bind_window_player(tp, cx);
+            }
+        }
         if self.independent_tab_playback {
             self.activate_tab_player(index, cx);
         }
@@ -2527,7 +3189,7 @@ impl AppView {
         self.forward = next.forward;
         // a watch page for another video than the one playing is built again,
         // which starts its video (the same as going back to it)
-        let playing = player(cx).read(cx).video.as_ref().map(|v| v.id.clone());
+        let playing = self.current_player(cx).read(cx).video.as_ref().map(|v| v.id.clone());
         let mut stale = matches!(&self.route, Route::Watch { id, .. } if playing.as_deref() != Some(id.as_str()));
         if self.independent_tab_playback {
             if stale {
@@ -2538,12 +3200,13 @@ impl AppView {
             stale |= matches!(&self.route, Route::Shorts(_)) && playing.is_none();
         }
         if stale {
+            let cur_player = self.current_player(cx);
             // put back this tab's queue (the watch page keeps a queue its video is in)
             // and carry on where it left off
             if let (Route::Watch { id, start, .. }, Some((vid, queue, pos, time))) = (&mut self.route, next.playback) {
                 if *id == vid {
                     if queue.iter().any(|v| v.id == vid) {
-                        player(cx).update(cx, |p, _| p.replace_queue(queue, pos));
+                        cur_player.update(cx, |p, _| p.replace_queue(queue, pos));
                     }
                     if time > 1.0 {
                         *start = Some(time);
@@ -2551,6 +3214,7 @@ impl AppView {
                 }
             }
         }
+        let reused_page = next.page.is_some() && !stale;
         self.page = match next.page {
             Some(p) if !stale => p,
             _ => build_page(&self.route.clone(), window, cx),
@@ -2560,14 +3224,18 @@ impl AppView {
                 page.update(cx, |page, cx| page.resume(cx));
             }
         }
-        crate::ui::slot::clear_slot(cx);
+        crate::ui::slot::clear_slot(window, cx);
+        if reused_page {
+            // Invalidate the cached page so `player_slot` re-runs its prepaint canvas on this window.
+            App::notify(cx, self.page.entity_id());
+        }
         if cx.global::<UiState>().fullscreen && !matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
             exit_fullscreen(window, cx);
         }
         self.note_video_page();
         // with independent playback the old tab keeps its own player running in
         // the background; the mini player setting only covers the shared player
-        if !self.independent_tab_playback {
+        if !self.independent_tab_playback && !had_incoming_player {
             let new_route = self.route.clone();
             self.stop_on_leave(&old_route, &new_route, cx);
         }
@@ -2580,7 +3248,10 @@ impl AppView {
         self.tabs[index].last_active = std::time::Instant::now();
         let selected = self.tabs[index].player.get_or_insert_with(|| new_tab_player(cx)).clone();
         set_active_player(selected.clone(), cx);
-        selected.update(cx, |p, cx| p.set_foreground(true, cx));
+        selected.update(cx, |p, cx| {
+            p.set_window_hidden(false, cx);
+            p.set_foreground(true, cx);
+        });
         self.had_mini_video = Self::mini_video(selected.read(cx)).is_some();
         self.player_observer = Self::observe_current_player(&selected, cx);
         self.main_view = cx.new(|cx| PlayerView::new(selected.clone(), false, cx));
@@ -2653,6 +3324,458 @@ impl AppView {
         }
     }
 
+    /// Reorders a tab inside this window.
+    fn move_tab(&mut self, tab_id: u64, to_index: usize, cx: &mut Context<Self>) {
+        let Some(from) = self.tabs.iter().position(|t| t.id == tab_id) else {
+            return;
+        };
+        let to = to_index.min(self.tabs.len().saturating_sub(1));
+        if from == to {
+            return;
+        }
+        let active_id = self.tabs[self.active_tab].id;
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        if let Some(new_active) = self.tabs.iter().position(|t| t.id == active_id) {
+            self.active_tab = new_active;
+        }
+        self.save_pinned_tabs();
+        cx.notify();
+    }
+
+    /// Extracts a live `TransferredTab` (preserving page state, history, and playing video)
+    /// and returns `(transferred, should_close_window)`.
+    fn take_tab_for_transfer(&mut self, tab_id: u64, window: &mut Window, cx: &mut Context<Self>) -> Option<(TransferredTab, bool)> {
+        let idx = self.tabs.iter().position(|t| t.id == tab_id)?;
+        let is_active = idx == self.active_tab;
+        let route = if is_active { self.route.clone() } else { self.tabs[idx].route.clone() };
+        let incognito = self.tabs[idx].incognito;
+        let is_media = matches!(route, Route::Watch { .. } | Route::Shorts(_));
+
+        if self.tabs.len() <= 1 {
+            // Closing this window: hand over the live page, history, and player directly!
+            let moved_player = if self.independent_tab_playback {
+                self.tabs[idx].player.take().or_else(|| is_media.then(|| self.window_player.clone()))
+            } else if is_media || self.window_player.read(cx).video.is_some() {
+                Some(self.window_player.clone())
+            } else {
+                None
+            };
+            let transferred = TransferredTab {
+                route,
+                page: Some(self.page.clone()),
+                history: std::mem::take(&mut self.history),
+                forward: std::mem::take(&mut self.forward),
+                playback: self.tabs[idx].playback.take(),
+                incognito,
+                player: moved_player,
+            };
+            return Some((transferred, true));
+        }
+
+        if is_active {
+            let live_page = self.page.clone();
+            let live_history = std::mem::take(&mut self.history);
+            let live_forward = std::mem::take(&mut self.forward);
+            let moved_player = if self.independent_tab_playback {
+                self.tabs[idx].player.take()
+            } else if is_media {
+                // Keep playback running seamlessly in the destination window; give this window a fresh player.
+                let cur_p = self.window_player.clone();
+                let fresh_p = new_tab_player(cx);
+                self.bind_window_player(fresh_p, cx);
+                Some(cur_p)
+            } else {
+                None
+            };
+            let to = if idx + 1 < self.tabs.len() { idx + 1 } else { idx - 1 };
+            self.switch_tab(to, window, cx);
+            let removed_idx = self.tabs.iter().position(|t| t.id == tab_id)?;
+            let mut removed = self.tabs.remove(removed_idx);
+            if removed_idx < self.active_tab {
+                self.active_tab -= 1;
+            }
+            self.save_pinned_tabs();
+            cx.notify();
+            return Some((
+                TransferredTab {
+                    route,
+                    page: Some(live_page),
+                    history: live_history,
+                    forward: live_forward,
+                    playback: removed.playback.take(),
+                    incognito,
+                    player: moved_player,
+                },
+                false,
+            ));
+        }
+
+        // Background tab: remove directly and preserve its cached live page/history/player.
+        let tab = self.tabs.remove(idx);
+        if idx < self.active_tab {
+            self.active_tab -= 1;
+        }
+        self.save_pinned_tabs();
+        cx.notify();
+        Some((
+            TransferredTab {
+                route: tab.route,
+                page: tab.page,
+                history: tab.history,
+                forward: tab.forward,
+                playback: tab.playback,
+                incognito: tab.incognito,
+                player: tab.player,
+            },
+            false,
+        ))
+    }
+
+    /// Inserts a live `TransferredTab` into this window without reloading its page or stopping playback.
+    fn insert_transferred_tab(&mut self, transferred: TransferredTab, target_index: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.len() >= MAX_TABS {
+            toast(cx, tf!("You can have up to {0} tabs open", MAX_TABS));
+            return;
+        }
+        let id = self.next_tab_id;
+        self.next_tab_id += 1;
+        let at = target_index.unwrap_or(self.tabs.len()).min(self.tabs.len());
+        let mut tab = if transferred.incognito {
+            Tab::new_incognito(id, transferred.route)
+        } else {
+            Tab::new(id, transferred.route, false)
+        };
+        tab.page = transferred.page;
+        tab.history = transferred.history;
+        tab.forward = transferred.forward;
+        tab.playback = transferred.playback;
+        self.tabs.insert(at, tab);
+        if at <= self.active_tab {
+            self.active_tab += 1;
+        }
+        self.switch_tab_with_player(at, transferred.player, window, cx);
+        window.activate_window();
+    }
+
+    /// Detaches a tab into its own new window (only when this window has ≥ 2 tabs),
+    /// preserving its live page state and playback without reloading.
+    fn detach_tab(&mut self, tab_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.detach_tab_at(tab_id, None, window, cx);
+    }
+
+    fn detach_tab_at(&mut self, tab_id: u64, drop_screen_pos: Option<Point<Pixels>>, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = ACTIVE_TAB_DRAG.lock().take();
+        if self.tabs.len() < 2 {
+            return;
+        }
+        let Some((transferred, _)) = self.take_tab_for_transfer(tab_id, window, cx) else {
+            return;
+        };
+        let bounds = window.window_bounds();
+        let next_bounds = if let Some(pos) = drop_screen_pos {
+            let sz = match bounds {
+                WindowBounds::Windowed(b) => b.size,
+                _ => size(px(1200.), px(780.)),
+            };
+            Some(WindowBounds::Windowed(Bounds::new(
+                point((pos.x - px(100.)).max(px(0.)), (pos.y - px(24.)).max(px(0.))),
+                sz,
+            )))
+        } else {
+            match bounds {
+                WindowBounds::Windowed(b) => Some(WindowBounds::Windowed(Bounds::new(
+                    point(b.origin.x + px(40.), b.origin.y + px(40.)),
+                    b.size,
+                ))),
+                _ => None,
+            }
+        };
+        let mut payload = Some(transferred);
+        window.defer(cx, move |_, cx| {
+            if let Some(t) = payload.take() {
+                open_window_with_tab(t, next_bounds, cx);
+            }
+        });
+    }
+
+    /// Starts a browser-style tab drag on mouse-down (activates the tab immediately;
+    /// actual drag begins once the cursor moves past the 6px threshold).
+    fn begin_tab_drag(&mut self, tab_id: u64, start_pos: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(idx) = self.tabs.iter().position(|t| t.id == tab_id) else {
+            return;
+        };
+        if idx != self.active_tab {
+            self.switch_tab(idx, window, cx);
+        }
+        let Some(cur_idx) = self.tabs.iter().position(|t| t.id == tab_id) else {
+            return;
+        };
+        let route = if cur_idx == self.active_tab {
+            self.route.clone()
+        } else {
+            self.tabs[cur_idx].route.clone()
+        };
+        let incognito = self.tabs[cur_idx].incognito;
+        let label = Self::tab_label(&route, self.tabs[cur_idx].player.as_ref(), cx);
+        let icon_name = Self::tab_icon(&route);
+        *ACTIVE_TAB_DRAG.lock() = Some(TabDragState {
+            source_window: self.window_id,
+            source_app: cx.entity().downgrade(),
+            tab_id,
+            label,
+            icon_name,
+            incognito,
+            start_pos,
+            current_pos: start_pos,
+            active: false,
+            intent: TabDragIntent::Reorder,
+        });
+        window.refresh();
+        cx.notify();
+    }
+
+    /// Updates an in-progress tab drag on every mouse move:
+    /// - Live-reorders tabs horizontally inside the tab bar (like Chrome/Edge/Firefox)
+    /// - Highlights another open window's tab bar with an exact insertion bar when hovering it
+    /// - Switches to Detach intent when pulled out of the tab bar onto the desktop
+    fn update_tab_drag(
+        &mut self,
+        pos: Point<Pixels>,
+        pressed_button: Option<MouseButton>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if pressed_button != Some(MouseButton::Left) {
+            self.finish_tab_drag(pos, window, cx);
+            return;
+        }
+        let mut drag = {
+            let guard = ACTIVE_TAB_DRAG.lock();
+            match guard.as_ref() {
+                Some(d) if d.source_window == self.window_id => d.clone(),
+                _ => return,
+            }
+        };
+        let prev_merge_app = match &drag.intent {
+            TabDragIntent::Merge { target_app, .. } => target_app.upgrade(),
+            _ => None,
+        };
+        drag.current_pos = pos;
+        if !drag.active {
+            let dx: f32 = (pos.x - drag.start_pos.x).into();
+            let dy: f32 = (pos.y - drag.start_pos.y).into();
+            if dx.abs() + dy.abs() <= 6.0 {
+                *ACTIVE_TAB_DRAG.lock() = Some(drag);
+                return;
+            }
+            drag.active = true;
+        }
+
+        let (_, target_hit) = find_target_window_under_cursor(self.window_id, pos, window, cx);
+        let mut next_merge_app: Option<Entity<AppView>> = None;
+        if let Some((target_wid, _target_handle, target_app, target_local)) = target_hit {
+            let target_tabs_len = target_app.read(cx).tabs.len();
+            if target_tabs_len < MAX_TABS {
+                let insert_index = compute_tab_insert_index(target_wid, target_local, target_tabs_len);
+                drag.intent = TabDragIntent::Merge {
+                    target_window: target_wid,
+                    target_app: target_app.downgrade(),
+                    insert_index,
+                };
+                next_merge_app = Some(target_app);
+            } else {
+                drag.intent = TabDragIntent::Reorder;
+            }
+        } else {
+            let vp = window.viewport_size();
+            let (in_bar_band, swap_target) = TAB_RECTS.with(|r| {
+                let r = r.borrow();
+                let Some((strip_bounds, rects)) = r.get(&self.window_id) else {
+                    let in_band = pos.y >= px(0.)
+                        && pos.y <= px(56. + TAB_BAR_HEIGHT + 36.)
+                        && pos.x >= px(-24.)
+                        && pos.x <= vp.width + px(24.);
+                    return (in_band, None);
+                };
+                let (top, bottom) = strip_bounds
+                    .map(|sb| (sb.top() - px(24.), sb.bottom() + px(38.)))
+                    .unwrap_or((px(0.), px(56. + TAB_BAR_HEIGHT + 38.)));
+                let in_band = pos.y >= top && pos.y <= bottom && pos.x >= px(-24.) && pos.x <= vp.width + px(24.);
+                let mut swap = None;
+                if in_band {
+                    if let Some(cur_idx) = self.tabs.iter().position(|t| t.id == drag.tab_id) {
+                        for (other_id, b) in rects {
+                            if *other_id == drag.tab_id {
+                                continue;
+                            }
+                            if let Some(other_idx) = self.tabs.iter().position(|t| t.id == *other_id) {
+                                if other_idx < cur_idx && pos.x < b.center().x {
+                                    swap = Some(other_idx);
+                                    break;
+                                }
+                                if other_idx > cur_idx && pos.x > b.center().x {
+                                    swap = Some(other_idx);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                (in_band, swap)
+            });
+
+            if in_bar_band {
+                drag.intent = TabDragIntent::Reorder;
+                if let Some(to_idx) = swap_target {
+                    self.move_tab(drag.tab_id, to_idx, cx);
+                }
+            } else if self.tabs.len() > 1 {
+                drag.intent = TabDragIntent::Detach;
+            } else {
+                drag.intent = TabDragIntent::Reorder;
+            }
+        }
+
+        *ACTIVE_TAB_DRAG.lock() = Some(drag);
+        if let Some(prev) = prev_merge_app {
+            if next_merge_app.as_ref() != Some(&prev) {
+                prev.update(cx, |_, cx| cx.notify());
+            }
+        }
+        if let Some(next) = next_merge_app {
+            next.update(cx, |_, cx| cx.notify());
+        }
+        window.refresh();
+        cx.notify();
+    }
+
+    /// Completes a browser-style tab drag on mouse release (merge, detach, or finish reorder).
+    fn finish_tab_drag(&mut self, pos: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(drag) = ACTIVE_TAB_DRAG.lock().take() else {
+            return;
+        };
+        if drag.source_window != self.window_id {
+            return;
+        }
+        if let TabDragIntent::Merge { target_app, .. } = &drag.intent {
+            if let Some(app) = target_app.upgrade() {
+                app.update(cx, |_, cx| cx.notify());
+            }
+        }
+        window.refresh();
+        cx.notify();
+        if !drag.active {
+            return;
+        }
+
+        // Re-check target window at exact release position so quick flicks land accurately.
+        let (screen_pos, target_hit) = find_target_window_under_cursor(self.window_id, pos, window, cx);
+        if let Some((target_wid, target_handle, target_app, target_local)) = target_hit {
+            let target_tabs_len = target_app.read(cx).tabs.len();
+            if target_tabs_len >= MAX_TABS {
+                toast(cx, tf!("You can have up to {0} tabs open", MAX_TABS));
+                return;
+            }
+            let insert_index = compute_tab_insert_index(target_wid, target_local, target_tabs_len);
+            let Some((transferred, close_self)) = self.take_tab_for_transfer(drag.tab_id, window, cx) else {
+                return;
+            };
+            let mut payload = Some(transferred);
+            window.defer(cx, move |src_win, cx| {
+                if let Some(t) = payload.take() {
+                    let _ = target_handle.update(cx, |_, dst_win, cx| {
+                        target_app.update(cx, |dst, cx| dst.insert_transferred_tab(t, Some(insert_index), dst_win, cx));
+                    });
+                }
+                if close_self {
+                    src_win.remove_window();
+                }
+            });
+            return;
+        }
+
+        // Detach into a new window at the drop position if pulled out of the tab bar.
+        let should_detach = matches!(drag.intent, TabDragIntent::Detach) || {
+            let vp = window.viewport_size();
+            let outside_window = !Bounds::new(Point::default(), vp).contains(&pos);
+            let below_bar = TAB_RECTS.with(|r| {
+                let bottom = r
+                    .borrow()
+                    .get(&self.window_id)
+                    .and_then(|(sb, _)| sb.map(|b| b.bottom() + px(38.)))
+                    .unwrap_or(px(56. + TAB_BAR_HEIGHT + 38.));
+                pos.y > bottom
+            });
+            outside_window || below_bar
+        };
+        if should_detach && self.tabs.len() > 1 {
+            self.detach_tab_at(drag.tab_id, Some(screen_pos), window, cx);
+        }
+    }
+
+    /// Merges all tabs from every other open main window into this window without reloading them.
+    fn merge_other_windows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let others: Vec<(WindowId, AnyWindowHandle, Entity<AppView>)> = cx
+            .try_global::<WindowRegistry>()
+            .map(|reg| {
+                reg.windows
+                    .iter()
+                    .filter(|(wid, _, _)| *wid != self.window_id)
+                    .filter_map(|(wid, handle, weak)| weak.upgrade().map(|e| (*wid, *handle, e)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if others.is_empty() {
+            return;
+        }
+        let mut to_close = Vec::new();
+        for (_, handle, other_app) in others {
+            let tab_ids: Vec<u64> = other_app.read(cx).tabs.iter().map(|t| t.id).collect();
+            let mut moved_all = true;
+            for tid in tab_ids {
+                if self.tabs.len() >= MAX_TABS {
+                    moved_all = false;
+                    break;
+                }
+                let extracted = handle
+                    .update(cx, |_, src_win, cx| {
+                        other_app.update(cx, |src, cx| src.take_tab_for_transfer(tid, src_win, cx))
+                    })
+                    .ok()
+                    .flatten();
+                if let Some((transferred, _)) = extracted {
+                    let id = self.next_tab_id;
+                    self.next_tab_id += 1;
+                    let mut tab = if transferred.incognito {
+                        Tab::new_incognito(id, transferred.route)
+                    } else {
+                        Tab::new(id, transferred.route, false)
+                    };
+                    tab.page = transferred.page;
+                    tab.history = transferred.history;
+                    tab.forward = transferred.forward;
+                    tab.playback = transferred.playback;
+                    if self.independent_tab_playback {
+                        tab.player = transferred.player;
+                    }
+                    self.tabs.push(tab);
+                }
+            }
+            if moved_all {
+                to_close.push(handle);
+            }
+        }
+        if !to_close.is_empty() {
+            window.defer(cx, move |_, cx| {
+                for handle in to_close {
+                    let _ = handle.update(cx, |_, w, _| w.remove_window());
+                }
+            });
+        }
+        cx.notify();
+    }
+
     /// A short name for a tab's page.
     /// A tab's label. A background tab's video isn't the one playing, and a channel
     /// may not be subscribed: both fall back to the titles seen this session (#386).
@@ -2715,38 +3838,83 @@ impl AppView {
         }
     }
 
-    fn tab_bar_visible(&self) -> bool {
-        self.tabs.len() >= 2 || self.tabs.iter().any(|t| t.incognito) || store::settings_snapshot().always_show_tab_bar
+    fn tab_bar_visible(&self, cx: &App) -> bool {
+        self.tabs.len() >= 2
+            || self.tabs.iter().any(|t| t.incognito)
+            || main_window_count(cx) >= 2
+            || store::settings_snapshot().always_show_tab_bar
     }
 
-    fn render_tabs(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.tab_bar_visible() {
+    fn render_tabs(&mut self, _window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let this_window = self.window_id;
+        if !self.tab_bar_visible(cx) {
+            TAB_RECTS.with(|r| {
+                r.borrow_mut().remove(&this_window);
+            });
             return None;
         }
+        TAB_RECTS.with(|r| {
+            let mut map = r.borrow_mut();
+            let entry = map.entry(this_window).or_insert_with(|| (None, Vec::new()));
+            entry.1.clear();
+        });
         let p = pal(cx);
+        let can_detach = self.tabs.len() > 1;
+        let has_other_windows = main_window_count(cx) > 1;
+        let dragging_id = dragging_tab_id(this_window);
+        let merge_insert = merge_target_for_window(this_window);
         let mut strip = div()
             .id("tabs")
+            .relative()
             .flex()
             .flex_none()
             .items_center()
             .gap_1()
             .h(px(TAB_BAR_HEIGHT))
             .px_3()
-            .bg(p.bg)
+            .bg(if merge_insert.is_some() { p.accent.opacity(0.10) } else { p.bg })
             .border_b_1()
-            .border_color(p.border)
-            .overflow_x_scroll();
+            .border_color(if merge_insert.is_some() { p.accent } else { p.border })
+            .overflow_x_scroll()
+            .child(
+                canvas(
+                    move |bounds, _, _| {
+                        TAB_RECTS.with(|r| {
+                            let mut map = r.borrow_mut();
+                            let entry = map.entry(this_window).or_insert_with(|| (None, Vec::new()));
+                            entry.0 = Some(bounds);
+                        });
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            );
+        let drop_bar = || {
+            div()
+                .flex_none()
+                .w(px(3.))
+                .h(px(26.))
+                .rounded_full()
+                .bg(p.accent)
+        };
         for i in 0..self.tabs.len() {
+            if merge_insert == Some(i) {
+                strip = strip.child(drop_bar());
+            }
             let active = i == self.active_tab;
             let pinned = self.tabs[i].pinned;
             let incognito = self.tabs[i].incognito;
             let route = if active { self.route.clone() } else { self.tabs[i].route.clone() };
             let id = self.tabs[i].id;
+            let is_being_dragged = dragging_id == Some(id);
             let label = Self::tab_label(&route, self.tabs[i].player.as_ref(), cx);
+            let icon_name = Self::tab_icon(&route);
             let incog_color: Hsla = rgb(0xa855f7).into();
             strip = strip.child(
                 div()
                     .id(("tab", id))
+                    .relative()
                     .flex()
                     .flex_none()
                     .items_center()
@@ -2757,15 +3925,32 @@ impl AppView {
                     .w(if pinned { px(160.) } else { px(200.) })
                     .rounded_lg()
                     .cursor_pointer()
+                    .when(is_being_dragged, |d| d.opacity(0.35))
                     .when(active && !incognito, |d| d.bg(p.surface2))
                     .when(active && incognito, |d| d.bg(incog_color.opacity(0.16)).border_1().border_color(incog_color.opacity(0.5)))
                     .when(!active && incognito, |d| d.bg(incog_color.opacity(0.06)).hover(|d| d.bg(incog_color.opacity(0.14))))
                     .when(!active && !incognito, |d| d.hover(|d| d.bg(p.hover)))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if let Some(i) = this.tabs.iter().position(|t| t.id == id) {
-                            this.switch_tab(i, window, cx);
-                        }
-                    }))
+                    .child(
+                        canvas(
+                            move |bounds, _, _| {
+                                TAB_RECTS.with(|r| {
+                                    let mut map = r.borrow_mut();
+                                    let entry = map.entry(this_window).or_insert_with(|| (None, Vec::new()));
+                                    entry.1.push((id, bounds));
+                                });
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.begin_tab_drag(id, ev.position, window, cx);
+                        }),
+                    )
                     // middle click closes (unless pinned), like a browser tab
                     .on_mouse_down(
                         MouseButton::Middle,
@@ -2785,8 +3970,8 @@ impl AppView {
                                 items.push(MenuItem::new(
                                     "pin",
                                     t(if pinned { "Unpin tab" } else { "Pin tab" }),
-                                    move |_, cx| {
-                                        if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+                                    move |window, cx| {
+                                        if let Some(app) = app_for_window(window, cx) {
                                             app.update(cx, |a, cx| {
                                                 if let Some(idx) = a.tabs.iter().position(|t| t.id == id) {
                                                     a.toggle_pin_tab(idx, cx);
@@ -2796,9 +3981,23 @@ impl AppView {
                                     },
                                 ));
                             }
+                            if can_detach {
+                                items.push(MenuItem::new("app-window", t("Move tab to new window"), move |window, cx| {
+                                    if let Some(app) = app_for_window(window, cx) {
+                                        app.update(cx, |a, cx| a.detach_tab(id, window, cx));
+                                    }
+                                }));
+                            }
+                            if has_other_windows {
+                                items.push(MenuItem::new("app-window", t("Merge all windows"), move |window, cx| {
+                                    if let Some(app) = app_for_window(window, cx) {
+                                        app.update(cx, |a, cx| a.merge_other_windows(window, cx));
+                                    }
+                                }));
+                            }
                             if can_close {
                                 items.push(MenuItem::new("x", t("Close tab"), move |window, cx| {
-                                    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+                                    if let Some(app) = app_for_window(window, cx) {
                                         app.update(cx, |a, cx| {
                                             if let Some(idx) = a.tabs.iter().position(|t| t.id == id) {
                                                 a.close_tab(idx, window, cx);
@@ -2813,7 +4012,7 @@ impl AppView {
                         }),
                     )
                     .child(
-                        icon(if incognito { "incognito" } else { Self::tab_icon(&route) })
+                        icon(if incognito { "incognito" } else { icon_name })
                             .size_4()
                             .text_color(if incognito {
                                 incog_color
@@ -2857,6 +4056,7 @@ impl AppView {
                                 .rounded_md()
                                 .hover(|d| d.bg(p.hover))
                                 .child(icon("x").size_3p5().text_color(p.text2))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();
                                     if let Some(i) = this.tabs.iter().position(|t| t.id == id) {
@@ -2866,6 +4066,9 @@ impl AppView {
                         )
                     }),
             );
+        }
+        if merge_insert.is_some_and(|idx| idx >= self.tabs.len()) {
+            strip = strip.child(drop_bar());
         }
         strip = strip
             .child(
@@ -2909,7 +4112,7 @@ impl AppView {
     /// still minimize even when automatic minimization is turned off.
     fn back_inner(&mut self, keep_playing: bool, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((r, p)) = self.history.pop() {
-            crate::ui::slot::clear_slot(cx);
+            crate::ui::slot::clear_slot(window, cx);
             let cur_r = std::mem::replace(&mut self.route, r);
             let cur_p = std::mem::replace(&mut self.page, p);
             pause_short_on_leave(&cur_r, &self.route, cx);
@@ -2940,7 +4143,7 @@ impl AppView {
 
     pub fn forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((r, p)) = self.forward.pop() {
-            crate::ui::slot::clear_slot(cx);
+            crate::ui::slot::clear_slot(window, cx);
             let cur_r = std::mem::replace(&mut self.route, r);
             let cur_p = std::mem::replace(&mut self.page, p);
             pause_short_on_leave(&cur_r, &self.route, cx);
@@ -3339,6 +4542,12 @@ impl AppView {
     // ───── keyboard ─────
 
     fn capture_fullscreen_escape(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if ev.keystroke.key == "escape" && has_tab_drag_for(self.window_id) {
+            cancel_tab_drag(cx);
+            window.refresh();
+            cx.stop_propagation();
+            return;
+        }
         if ev.keystroke.key == "escape"
             && cx.global::<UiState>().fullscreen
             && !self.dl_panel
@@ -3395,6 +4604,10 @@ impl AppView {
             return;
         }
         // tabs & UI scale
+        if (!typing || has_mod) && shortcuts::matches_event(sc, Action::NewWindow, ev) {
+            open_new_window(Route::Home, false, None, cx);
+            return;
+        }
         if (!typing || has_mod) && shortcuts::matches_event(sc, Action::NewIncognitoTab, ev) {
             self.new_incognito_tab(Route::Home, true, window, cx);
             return;
@@ -3738,6 +4951,7 @@ impl AppView {
         let rem = window.rem_size();
         let roomy = width >= rem * 62.5;
         let wide = width >= rem * 56.;
+        let wid = self.window_id;
         let bar = div()
             .id("topbar")
             .flex()
@@ -3745,7 +4959,7 @@ impl AppView {
             .items_center()
             .h(px(56.))
             .pl_4()
-            .bg(p.bg)
+            .bg(if merge_target_for_window(wid).is_some() { p.accent.opacity(0.08) } else { p.bg })
             .child(
                 div()
                     .flex()
@@ -3782,6 +4996,11 @@ impl AppView {
                                 icon_button("new-incognito-tab", "incognito", cx)
                                     .tooltip(|window, cx| Tooltip::new(t("New incognito tab")).build(window, cx))
                                     .on_click(cx.listener(|this, _, window, cx| this.new_incognito_tab(Route::Home, true, window, cx))),
+                            )
+                            .child(
+                                icon_button("new-window", "app-window", cx)
+                                    .tooltip(|window, cx| Tooltip::new(t("New window")).build(window, cx))
+                                    .on_click(|_, _, cx| open_new_window(Route::Home, false, None, cx)),
                             )
                     })
                     .child(
@@ -4465,12 +5684,12 @@ impl AppView {
         )
     }
 
-    fn render_mini_player(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if crate::ui::pip::owner(cx).as_ref() == Some(&player(cx)) || super::music::on(cx) {
+    fn render_mini_player(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let pl = self.current_player(cx);
+        if crate::ui::pip::owner(cx).as_ref() == Some(&pl) || super::music::on(cx) {
             return None;
         }
         let p = pal(cx);
-        let pl = player(cx);
         let video = Self::mini_video(pl.read(cx))?.clone();
         if matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
             return None;
@@ -4503,7 +5722,7 @@ impl AppView {
                 // (a click on the video opened the video beneath it instead)
                 .occlude()
                 // the video itself is drawn over this slot by `Shell`
-                .child(div().w_full().h(px(h)).child(crate::ui::slot::slot_canvas(cx.global::<crate::ui::slot::MiniSlot>().0.clone())))
+                .child(div().w_full().h(px(h)).child(crate::ui::slot::slot_canvas(cx.global::<crate::ui::slot::MiniSlot>().for_window(window))))
                 .child(
                     div()
                         .id("mini-info")
@@ -5106,7 +6325,12 @@ impl AppView {
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::add(&crate::perf::APP_RENDERS, 1);
-        CONTROL_RECTS.with(|r| r.borrow_mut().0.clear());
+        let wid = self.window_id;
+        CONTROL_RECTS.with(|r| {
+            if let Some(entry) = r.borrow_mut().get_mut(&wid) {
+                entry.0.clear();
+            }
+        });
         // once per expiry: the browser session stopped counting towards the YouTube history (#519)
         {
             static TOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -5128,7 +6352,7 @@ impl Render for AppView {
             FIRST.call_once(|| crate::perf::mark("first frame"));
         }
         if std::mem::take(&mut self.rebuild_page) {
-            crate::ui::slot::clear_slot(cx);
+            crate::ui::slot::clear_slot(window, cx);
             self.page = build_page(&self.route, window, cx);
             window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
         } else if std::mem::take(&mut self.reload_page) {
@@ -5155,7 +6379,7 @@ impl Render for AppView {
         let is_shorts = matches!(self.route, Route::Shorts(_));
         // only on a change: writing a global notifies its observers, this view among them
         let vp = window.viewport_size();
-        let tab_bar_open = self.tab_bar_visible();
+        let tab_bar_open = self.tab_bar_visible(cx);
         if !self.menu_is_drawer(window) {
             // widened past the breakpoint: the menu sits beside the page again
             self.drawer_open = false;
@@ -5197,7 +6421,7 @@ impl Render for AppView {
             crate::player::shorts_preload::clear();
         }
         let page_id = self.page.entity_id();
-        let clip = cx.global::<crate::ui::slot::PageClip>().0.clone();
+        let clip = cx.global::<crate::ui::slot::PageClip>().for_window(window);
         let page_area = div()
             .relative()
             .overflow_hidden()
@@ -5251,6 +6475,7 @@ impl Render for AppView {
                         },
                     )
             });
+        let page_area = page_area.id("page-area");
         if fullscreen {
             root = root.child(page_area.size_full());
         } else {
@@ -5316,7 +6541,7 @@ impl Render for AppView {
                         )
                     })
             });
-            root = root.child(self.render_topbar(window, cx)).children(self.render_tabs(cx)).children(incognito_banner).child(
+            root = root.child(self.render_topbar(window, cx)).children(self.render_tabs(window, cx)).children(incognito_banner).child(
                 div()
                     .flex()
                     .flex_1()
@@ -5333,7 +6558,7 @@ impl Render for AppView {
                 let vp = window.viewport_size();
                 self.mini_geom = clamp_mini(self.mini_geom, vp.width.into(), vp.height.into());
             }
-            root = root.children(self.render_mini_player(cx)).children(self.render_mini_drag(cx));
+            root = root.children(self.render_mini_player(window, cx)).children(self.render_mini_drag(cx));
             // deferred: drawn above the player, which `Shell` draws over this view
             root = root.children(self.render_drawer(window, cx).map(deferred));
         }

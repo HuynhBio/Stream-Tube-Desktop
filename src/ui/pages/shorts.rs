@@ -940,7 +940,7 @@ impl Render for ShortsPage {
             self.load_more_if_needed(cx);
         }
         if self.list.is_empty() {
-            crate::ui::slot::clear_slot(cx);
+            crate::ui::slot::clear_slot(window, cx);
             return div().size_full().flex().items_center().justify_center().child(if self.loading { spinner(cx).into_any_element() } else { empty_state("zap", "No Shorts found", "", cx).into_any_element() }).into_any_element();
         }
         let v = self.list[self.idx].clone();

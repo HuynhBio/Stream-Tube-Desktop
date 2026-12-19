@@ -1033,5 +1033,8 @@
   "Open in incognito tab": "In Inkognito-Tab öffnen",
   "Opened in an incognito tab": "In Inkognito-Tab geöffnet",
   "Incognito tab · Not signed in": "Inkognito-Tab · Nicht angemeldet",
-  "Close incognito tab": "Inkognito-Tab schließen"
+  "Close incognito tab": "Inkognito-Tab schließen",
+  "New window": "Neues Fenster",
+  "Move tab to new window": "Tab in neues Fenster verschieben",
+  "Merge all windows": "Alle Fenster zusammenführen"
 }
