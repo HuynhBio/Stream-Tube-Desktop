@@ -126,6 +126,12 @@ pub fn window_closed(id: WindowId, cx: &mut App) {
             *drag = None;
         }
     }
+    {
+        let mut pending = PENDING_CROSS_WINDOW_DROP.lock();
+        if pending.as_ref().is_some_and(|p| p.source_window == id) {
+            *pending = None;
+        }
+    }
     let closed_app = if cx.has_global::<WindowRegistry>() {
         let reg = cx.global_mut::<WindowRegistry>();
         let mut removed = None;
@@ -317,6 +323,30 @@ struct TabDragState {
 static ACTIVE_TAB_DRAG: std::sync::LazyLock<parking_lot::Mutex<Option<TabDragState>>> =
     std::sync::LazyLock::new(Default::default);
 
+/// On Wayland, compositors hide global window coordinates (`origin == (0, 0)`) and hold an
+/// implicit pointer grab on the source window until mouse release. Right after `MouseUp` on
+/// the source window, Wayland sends `wl_pointer::Enter` (`MouseMoveEvent`) to whichever window
+/// is under the pointer. We park the drop briefly (~100ms) so another Stream Tube window can
+/// claim it at the exact cursor position; if none claims it, the source window detaches it.
+#[derive(Clone)]
+struct PendingCrossWindowDrop {
+    source_window: WindowId,
+    source_handle: AnyWindowHandle,
+    source_app: WeakEntity<AppView>,
+    tab_id: u64,
+    created_at: std::time::Instant,
+}
+
+static PENDING_CROSS_WINDOW_DROP: std::sync::LazyLock<parking_lot::Mutex<Option<PendingCrossWindowDrop>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn is_wayland_window(window: &Window) -> bool {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    HasWindowHandle::window_handle(window)
+        .map(|h| matches!(h.as_raw(), RawWindowHandle::Wayland(_)))
+        .unwrap_or(false)
+}
+
 pub(crate) fn is_dragging_tab() -> bool {
     ACTIVE_TAB_DRAG.lock().as_ref().is_some_and(|d| d.active)
 }
@@ -475,7 +505,13 @@ fn find_target_window_under_cursor(
         }
     }
 
-    // Fallback (Linux / macOS): if cursor is inside the focused source window, don't merge into a window behind it.
+    // Wayland does not expose global window coordinates (`origin` is always `(0, 0)`),
+    // so cross-window hit-testing uses `PENDING_CROSS_WINDOW_DROP` on pointer release instead.
+    if is_wayland_window(window) {
+        return (screen_pos, None);
+    }
+
+    // Fallback (X11 / macOS): if cursor is inside the focused source window, don't merge into a window behind it.
     let inside_self = Bounds::new(Point::default(), window.viewport_size()).contains(&local_pos);
     if inside_self && window.is_window_active() {
         return (screen_pos, None);
@@ -483,9 +519,6 @@ fn find_target_window_under_cursor(
     for (wid, handle, app) in others {
         let hit = handle
             .update(cx, |_, w, _| {
-                if window_minimized(w) {
-                    return None;
-                }
                 let b = w.window_bounds().get_bounds();
                 b.contains(&screen_pos).then(|| screen_pos - b.origin)
             })
@@ -1898,12 +1931,26 @@ impl Render for Shell {
                 })
                 .children(ghost)
         });
+        let app_root_move = self.app.clone();
         let app_root_up = self.app.clone();
         let app_root_up_out = self.app.clone();
         div()
             .image_cache(a.images.clone())
             .size_full()
             .relative()
+            .on_mouse_move(move |ev: &MouseMoveEvent, window, cx| {
+                let pending = {
+                    let mut guard = PENDING_CROSS_WINDOW_DROP.lock();
+                    if guard.as_ref().is_some_and(|p| p.source_window != wid && p.created_at.elapsed() < std::time::Duration::from_millis(250)) {
+                        guard.take()
+                    } else {
+                        None
+                    }
+                };
+                if let Some(p) = pending {
+                    app_root_move.update(cx, |dst, cx| dst.claim_pending_drop(p, ev.position, window, cx));
+                }
+            })
             .on_mouse_up(MouseButton::Left, move |ev: &MouseUpEvent, window, cx| {
                 if has_tab_drag_for(wid) {
                     app_root_up.update(cx, |a, cx| a.finish_tab_drag(ev.position, window, cx));
@@ -3695,10 +3742,49 @@ impl AppView {
             return;
         }
 
+        let vp = window.viewport_size();
+        let outside_window = !Bounds::new(Point::default(), vp).contains(&pos);
+        // On Wayland, when released outside this window while other Stream Tube windows exist,
+        // wait briefly (~100ms) for the compositor's `wl_pointer::Enter` to land on another
+        // Stream Tube window and claim the merge; if none claims it, detach into a new window.
+        if is_wayland_window(window) && outside_window && main_window_count(cx) > 1 {
+            let src_handle = window.window_handle();
+            let src_app = cx.entity().downgrade();
+            let tab_id = drag.tab_id;
+            let can_detach = self.tabs.len() > 1;
+            *PENDING_CROSS_WINDOW_DROP.lock() = Some(PendingCrossWindowDrop {
+                source_window: self.window_id,
+                source_handle: src_handle,
+                source_app: src_app.clone(),
+                tab_id,
+                created_at: std::time::Instant::now(),
+            });
+            cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+                let still_pending = {
+                    let mut guard = PENDING_CROSS_WINDOW_DROP.lock();
+                    if guard.as_ref().is_some_and(|p| p.tab_id == tab_id) {
+                        guard.take()
+                    } else {
+                        None
+                    }
+                };
+                if still_pending.is_some() && can_detach {
+                    let _ = cx.update(|cx| {
+                        let _ = src_handle.update(cx, |_, w, cx| {
+                            if let Some(app) = src_app.upgrade() {
+                                app.update(cx, |a, cx| a.detach_tab_at(tab_id, None, w, cx));
+                            }
+                        });
+                    });
+                }
+            })
+            .detach();
+            return;
+        }
+
         // Detach into a new window at the drop position if pulled out of the tab bar.
         let should_detach = matches!(drag.intent, TabDragIntent::Detach) || {
-            let vp = window.viewport_size();
-            let outside_window = !Bounds::new(Point::default(), vp).contains(&pos);
             let below_bar = TAB_RECTS.with(|r| {
                 let bottom = r
                     .borrow()
@@ -3711,6 +3797,35 @@ impl AppView {
         };
         if should_detach && self.tabs.len() > 1 {
             self.detach_tab_at(drag.tab_id, Some(screen_pos), window, cx);
+        }
+    }
+
+    /// Claims a Wayland cross-window tab drop when the pointer enters this window right after release.
+    fn claim_pending_drop(&mut self, pending: PendingCrossWindowDrop, local_pos: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.len() >= MAX_TABS {
+            toast(cx, tf!("You can have up to {0} tabs open", MAX_TABS));
+            return;
+        }
+        let Some(src_app) = pending.source_app.upgrade() else {
+            return;
+        };
+        let insert_index = compute_tab_insert_index(self.window_id, local_pos, self.tabs.len());
+        let src_handle = pending.source_handle;
+        let tab_id = pending.tab_id;
+        let extracted = src_handle
+            .update(cx, |_, src_win, cx| {
+                src_app.update(cx, |src, cx| src.take_tab_for_transfer(tab_id, src_win, cx))
+            })
+            .ok()
+            .flatten();
+        let Some((transferred, close_source)) = extracted else {
+            return;
+        };
+        self.insert_transferred_tab(transferred, Some(insert_index), window, cx);
+        if close_source {
+            window.defer(cx, move |_, cx| {
+                let _ = src_handle.update(cx, |_, w, _| w.remove_window());
+            });
         }
     }
 
