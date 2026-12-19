@@ -39,6 +39,14 @@ pub enum SubscriptionFilter {
     Live,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FavoriteChannel {
+    pub channel_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub avatar: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -227,6 +235,9 @@ pub struct Settings {
     pub offline_warn_percent: u8,
     /// lock saving offline videos when the drive usage reaches this percentage (0 = off)
     pub offline_lock_percent: u8,
+    /// pinned favorite channels shown above Subscriptions in the left sidebar
+    #[serde(default)]
+    pub favorite_channels: Vec<FavoriteChannel>,
 }
 
 impl Default for Settings {
@@ -329,6 +340,7 @@ impl Default for Settings {
             offline_quality: "high".into(),
             offline_warn_percent: 80,
             offline_lock_percent: 95,
+            favorite_channels: Vec::new(),
             show_thumbnail_quality: true,
             download_dir_chosen: false,
             download_format: "1080".into(),
@@ -468,6 +480,33 @@ fn normalize_settings(s: &mut Settings) {
 
 pub fn settings_snapshot() -> Arc<Settings> {
     settings_lock().read().clone()
+}
+
+pub fn favorite_channels() -> Vec<FavoriteChannel> {
+    settings_snapshot().favorite_channels.clone()
+}
+
+pub fn is_favorite_channel(channel_id: &str) -> bool {
+    settings_snapshot().favorite_channels.iter().any(|c| c.channel_id == channel_id)
+}
+
+/// Pins or unpins a channel in Favorite channels. Returns `true` if now pinned.
+pub fn toggle_favorite_channel(channel_id: &str, name: &str, avatar: Option<&str>) -> bool {
+    let mut pinned = false;
+    update_settings(|s| {
+        if let Some(pos) = s.favorite_channels.iter().position(|c| c.channel_id == channel_id) {
+            s.favorite_channels.remove(pos);
+            pinned = false;
+        } else {
+            s.favorite_channels.push(FavoriteChannel {
+                channel_id: channel_id.to_string(),
+                name: name.to_string(),
+                avatar: avatar.map(str::to_string),
+            });
+            pinned = true;
+        }
+    });
+    pinned
 }
 
 static HISTORY_RECORDING_REVISION: AtomicU64 = AtomicU64::new(0);

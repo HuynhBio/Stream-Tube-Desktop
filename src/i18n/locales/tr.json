@@ -1127,5 +1127,13 @@
   "Move to new folder": "Yeni klasöre taşı",
   "Moving offline videos…": "Çevrimdışı videolar taşınıyor…",
   "Moved {0} offline videos to new folder": "{0} çevrimdışı video yeni klasöre taşındı",
-  "Deleted old offline videos and updated folder": "Eski çevrimdışı videolar silindi ve klasör güncellendi"
+  "Deleted old offline videos and updated folder": "Eski çevrimdışı videolar silindi ve klasör güncellendi",
+  "Favorite channels": "Favori kanallar",
+  "Pin channels you watch most": "En çok izlediğiniz kanalları sabitleyin",
+  "Pin to favorite channels": "Favori kanallara sabitle",
+  "Unpin from favorite channels": "Favori kanallardan kaldır",
+  "Pinned {0} to favorite channels": "{0} favori kanallara sabitlendi",
+  "Unpinned {0} from favorite channels": "{0} favori kanallardan kaldırıldı",
+  "Pinned": "Sabitlendi",
+  "Favorite": "Favori"
 }

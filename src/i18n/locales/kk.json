@@ -1127,5 +1127,13 @@
   "Move to new folder": "Жаңа қалтаға жылжыту",
   "Moving offline videos…": "Офлайн бейнелер жылжытылуда…",
   "Moved {0} offline videos to new folder": "{0} офлайн бейне жаңа қалтаға жылжытылды",
-  "Deleted old offline videos and updated folder": "Ескі офлайн бейнелер жойылып, қалта жаңартылды"
+  "Deleted old offline videos and updated folder": "Ескі офлайн бейнелер жойылып, қалта жаңартылды",
+  "Favorite channels": "Таңдаулы арналар",
+  "Pin channels you watch most": "Жиі көретін арналарды бекітіңіз",
+  "Pin to favorite channels": "Таңдаулы арналарға бекіту",
+  "Unpin from favorite channels": "Таңдаулы арналардан босату",
+  "Pinned {0} to favorite channels": "{0} таңдаулы арналарға бекітілді",
+  "Unpinned {0} from favorite channels": "{0} таңдаулы арналардан босатылды",
+  "Pinned": "Бекітілген",
+  "Favorite": "Таңдаулы"
 }

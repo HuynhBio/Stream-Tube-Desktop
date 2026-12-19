@@ -5735,13 +5735,14 @@ impl AppView {
     }
 
     fn bind_sidebar_nav(el: Stateful<Div>, route: Route, unsub: Option<(String, String)>, cx: &mut Context<Self>) -> Stateful<Div> {
-        Self::bind_sidebar_nav_ext(el, route, unsub, None, cx)
+        Self::bind_sidebar_nav_ext(el, route, unsub, None, None, cx)
     }
 
     fn bind_sidebar_nav_ext(
         el: Stateful<Div>,
         route: Route,
         unsub: Option<(String, String)>,
+        fav_channel: Option<(String, String, Option<String>)>,
         live_video_id: Option<String>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -5764,6 +5765,22 @@ impl AppView {
                 items.push(MenuItem::new("incognito", t("Open in incognito tab"), move |window, cx| {
                     open_in_incognito_tab(r_incog.clone(), true, window, cx);
                 }));
+                if let Some((cid, name, av)) = fav_channel.clone() {
+                    let is_fav = store::is_favorite_channel(&cid);
+                    let label = t(if is_fav { "Unpin from favorite channels" } else { "Pin to favorite channels" });
+                    items.push(MenuItem::new("pin", label, move |_, cx| {
+                        let pinned = store::toggle_favorite_channel(&cid, &name, av.as_deref());
+                        toast(
+                            cx,
+                            if pinned {
+                                tf!("Pinned {0} to favorite channels", name)
+                            } else {
+                                tf!("Unpinned {0} from favorite channels", name)
+                            },
+                        );
+                        cx.refresh_windows();
+                    }));
+                }
                 if let Some((cid, name)) = unsub.clone() {
                     items.push(MenuItem::new("user-minus", t("Unsubscribe"), move |_, cx| {
                         store::unsubscribe(&cid);
@@ -5957,6 +5974,106 @@ impl AppView {
         }
         col = col.child(entry("s-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, cx));
 
+        if !incognito {
+            let fav_channels = store::favorite_channels();
+            col = col.child(sep()).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .pt_1()
+                    .pb_1()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.text)
+                    .child(icon("pin").size_4().text_color(p.accent))
+                    .child(t("Favorite channels").to_string()),
+            );
+            if fav_channels.is_empty() {
+                col = col.child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .text_xs()
+                        .text_color(p.text3)
+                        .child(t("Pin channels you watch most")),
+                );
+            } else {
+                for fav in &fav_channels {
+                    let cid = fav.channel_id.clone();
+                    let active = route == Route::Channel(cid.clone());
+                    let st = statuses.get(&fav.channel_id);
+                    let is_live = st.is_some_and(|s| s.is_live);
+                    let new_count = st.map_or(0, |s| s.new_videos);
+                    let live_vid = st.and_then(|s| s.live_video_id.clone());
+                    let av_src = fav
+                        .avatar
+                        .as_deref()
+                        .or_else(|| subs.iter().find(|s| s.channel_id == fav.channel_id).and_then(|s| s.avatar.as_deref()));
+                    let av = if is_live {
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(26.))
+                            .rounded_full()
+                            .border_2()
+                            .border_color(rgb(0xff0033))
+                            .child(avatar(av_src, px(20.), &fav.name, cx))
+                            .into_any_element()
+                    } else {
+                        avatar(av_src, px(24.), &fav.name, cx)
+                    };
+                    let tip: Option<String> = if is_live {
+                        Some(match st.and_then(|s| s.live_title.as_deref()) {
+                            Some(title) => tf!("Live now · {0}", title),
+                            None => t("Live now").to_string(),
+                        })
+                    } else if new_count == 1 {
+                        Some(t("New video").to_string())
+                    } else if new_count > 1 {
+                        Some(tf!("{0} new videos", new_count))
+                    } else {
+                        None
+                    };
+                    let fav_el = div()
+                        .id(SharedString::from(format!("s-fav-{}", fav.channel_id)))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap_4()
+                        .px_3()
+                        .h(px(38.))
+                        .rounded_lg()
+                        .cursor_pointer()
+                        .text_sm()
+                        .text_color(p.text)
+                        .when(active, |d| d.bg(p.chip).font_weight(FontWeight::MEDIUM))
+                        .hover(move |s| s.bg(p.hover))
+                        .child(div().flex().flex_none().items_center().justify_center().size(px(26.)).child(av))
+                        .child(div().flex_1().min_w_0().truncate().child(fav.name.clone()))
+                        .when(is_live, |d| {
+                            d.child(icon("radio").size_4().text_color(rgb(0xff0033)))
+                        })
+                        .when(!is_live && new_count > 0, |d| {
+                            d.child(div().flex_none().size(px(6.)).rounded_full().bg(p.link))
+                        })
+                        .when_some(tip, |d, tip| {
+                            d.tooltip(move |window, cx| Tooltip::new(tip.clone()).max_w(px(320.)).build(window, cx))
+                        });
+                    col = col.child(Self::bind_sidebar_nav_ext(
+                        fav_el,
+                        Route::Channel(cid.clone()),
+                        None,
+                        Some((cid, fav.name.clone(), fav.avatar.clone())),
+                        live_vid,
+                        cx,
+                    ));
+                }
+            }
+        }
+
         if !subs.is_empty() {
             const SHOWN: usize = 7;
             col = col.child(sep()).child(
@@ -6044,7 +6161,8 @@ impl AppView {
                 col = col.child(Self::bind_sidebar_nav_ext(
                     sub_el,
                     Route::Channel(cid.clone()),
-                    Some((cid, sub.name.clone())),
+                    Some((cid.clone(), sub.name.clone())),
+                    Some((cid, sub.name.clone(), sub.avatar.clone())),
                     live_vid,
                     cx,
                 ));

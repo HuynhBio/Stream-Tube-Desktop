@@ -690,6 +690,26 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
         items.push(MenuItem::new("thumbs-down", t("Not interested"), move |_, cx| not_interested(&v, &token, cx)));
     }
     if let Some(cid) = v.channel_id.clone() {
+        let fav_cid = cid.clone();
+        let fav_name = v.channel_name.clone();
+        let fav_av = v.channel_avatar.clone();
+        let is_fav = store::is_favorite_channel(&fav_cid);
+        items.push(MenuItem::new(
+            "pin",
+            t(if is_fav { "Unpin from favorite channels" } else { "Pin to favorite channels" }),
+            move |_, cx| {
+                let pinned = store::toggle_favorite_channel(&fav_cid, &fav_name, fav_av.as_deref());
+                toast(
+                    cx,
+                    if pinned {
+                        tf!("Pinned {0} to favorite channels", fav_name)
+                    } else {
+                        tf!("Unpinned {0} from favorite channels", fav_name)
+                    },
+                );
+                cx.refresh_windows();
+            },
+        ));
         let name = v.channel_name.clone();
         items.push(MenuItem::new("ban", t("Don't recommend channel"), move |_, cx| {
             let (cid, name) = (cid.clone(), name.clone());

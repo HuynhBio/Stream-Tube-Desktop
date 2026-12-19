@@ -1127,5 +1127,13 @@
   "Move to new folder": "نقل إلى المجلد الجديد",
   "Moving offline videos…": "جارٍ نقل الفيديوهات المحفوظة…",
   "Moved {0} offline videos to new folder": "تم نقل {0} فيديوهات إلى المجلد الجديد",
-  "Deleted old offline videos and updated folder": "تم حذف الفيديوهات القديمة وتحديث المجلد"
+  "Deleted old offline videos and updated folder": "تم حذف الفيديوهات القديمة وتحديث المجلد",
+  "Favorite channels": "القنوات المفضلة",
+  "Pin channels you watch most": "ثبّت القنوات التي تشاهدها كثيراً",
+  "Pin to favorite channels": "تثبيت في القنوات المفضلة",
+  "Unpin from favorite channels": "إزالة التثبيت من القنوات المفضلة",
+  "Pinned {0} to favorite channels": "تم تثبيت {0} في القنوات المفضلة",
+  "Unpinned {0} from favorite channels": "تمت إزالة {0} من القنوات المفضلة",
+  "Pinned": "مثبّتة",
+  "Favorite": "مفضلة"
 }

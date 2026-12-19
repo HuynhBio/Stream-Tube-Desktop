@@ -1127,5 +1127,13 @@
   "Move to new folder": "Di chuyển sang thư mục mới",
   "Moving offline videos…": "Đang di chuyển các video offline…",
   "Moved {0} offline videos to new folder": "Đã di chuyển {0} video offline sang thư mục mới",
-  "Deleted old offline videos and updated folder": "Đã xóa dữ liệu offline cũ và cập nhật thư mục mới"
+  "Deleted old offline videos and updated folder": "Đã xóa dữ liệu offline cũ và cập nhật thư mục mới",
+  "Favorite channels": "Kênh yêu thích",
+  "Pin channels you watch most": "Ghim các kênh bạn hay xem nhất",
+  "Pin to favorite channels": "Ghim vào kênh yêu thích",
+  "Unpin from favorite channels": "Bỏ ghim khỏi kênh yêu thích",
+  "Pinned {0} to favorite channels": "Đã ghim {0} vào kênh yêu thích",
+  "Unpinned {0} from favorite channels": "Đã bỏ ghim {0} khỏi kênh yêu thích",
+  "Pinned": "Đã ghim",
+  "Favorite": "Yêu thích"
 }

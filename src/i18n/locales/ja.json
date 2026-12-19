@@ -1127,5 +1127,13 @@
   "Move to new folder": "新しいフォルダに移動",
   "Moving offline videos…": "オフライン動画を移動中…",
   "Moved {0} offline videos to new folder": "{0} 件のオフライン動画を新しいフォルダに移動しました",
-  "Deleted old offline videos and updated folder": "古いオフライン動画を削除してフォルダを更新しました"
+  "Deleted old offline videos and updated folder": "古いオフライン動画を削除してフォルダを更新しました",
+  "Favorite channels": "お気に入りチャンネル",
+  "Pin channels you watch most": "よく見るチャンネルをピン留め",
+  "Pin to favorite channels": "お気に入りチャンネルにピン留め",
+  "Unpin from favorite channels": "お気に入りチャンネルから解除",
+  "Pinned {0} to favorite channels": "{0} をお気に入りチャンネルにピン留めしました",
+  "Unpinned {0} from favorite channels": "{0} をお気に入りチャンネルから解除しました",
+  "Pinned": "ピン留め済み",
+  "Favorite": "お気に入り"
 }

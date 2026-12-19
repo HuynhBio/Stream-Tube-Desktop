@@ -1127,5 +1127,13 @@
   "Move to new folder": "移动到新文件夹",
   "Moving offline videos…": "正在移动离线视频…",
   "Moved {0} offline videos to new folder": "已将 {0} 个离线视频移动到新文件夹",
-  "Deleted old offline videos and updated folder": "已删除旧的离线视频并更新文件夹"
+  "Deleted old offline videos and updated folder": "已删除旧的离线视频并更新文件夹",
+  "Favorite channels": "收藏的频道",
+  "Pin channels you watch most": "置顶您最常观看的频道",
+  "Pin to favorite channels": "置顶到收藏的频道",
+  "Unpin from favorite channels": "从收藏的频道取消置顶",
+  "Pinned {0} to favorite channels": "已将 {0} 置顶到收藏的频道",
+  "Unpinned {0} from favorite channels": "已将 {0} 从收藏的频道取消置顶",
+  "Pinned": "已置顶",
+  "Favorite": "收藏"
 }

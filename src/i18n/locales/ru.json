@@ -1127,5 +1127,13 @@
   "Move to new folder": "Переместить в новую папку",
   "Moving offline videos…": "Перемещение офлайн-видео…",
   "Moved {0} offline videos to new folder": "Перемещено {0} офлайн-видео в новую папку",
-  "Deleted old offline videos and updated folder": "Старые офлайн-видео удалены, папка обновлена"
+  "Deleted old offline videos and updated folder": "Старые офлайн-видео удалены, папка обновлена",
+  "Favorite channels": "Избранные каналы",
+  "Pin channels you watch most": "Закрепите каналы, которые смотрите чаще всего",
+  "Pin to favorite channels": "Закрепить в избранных каналах",
+  "Unpin from favorite channels": "Открепить от избранных каналов",
+  "Pinned {0} to favorite channels": "Канал {0} закреплён в избранном",
+  "Unpinned {0} from favorite channels": "Канал {0} откреплён от избранного",
+  "Pinned": "Закреплён",
+  "Favorite": "В избранное"
 }

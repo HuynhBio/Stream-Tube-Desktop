@@ -1127,5 +1127,13 @@
   "Move to new folder": "Yeni qovluğa köçür",
   "Moving offline videos…": "Oflayn videolar köçürülür…",
   "Moved {0} offline videos to new folder": "{0} oflayn video yeni qovluğa köçürüldü",
-  "Deleted old offline videos and updated folder": "Köhnə oflayn videolar silindi və qovluq yeniləndi"
+  "Deleted old offline videos and updated folder": "Köhnə oflayn videolar silindi və qovluq yeniləndi",
+  "Favorite channels": "Sevimli kanallar",
+  "Pin channels you watch most": "Ən çox izlədiyiniz kanalları bərkidin",
+  "Pin to favorite channels": "Sevimli kanallara bərkit",
+  "Unpin from favorite channels": "Sevimli kanallardan çıxar",
+  "Pinned {0} to favorite channels": "{0} sevimli kanallara bərkidildi",
+  "Unpinned {0} from favorite channels": "{0} sevimli kanallardan çıxarıldı",
+  "Pinned": "Bərkidilib",
+  "Favorite": "Sevimli"
 }

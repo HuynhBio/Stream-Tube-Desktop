@@ -1127,5 +1127,13 @@
   "Move to new folder": "Déplacer vers le nouveau dossier",
   "Moving offline videos…": "Déplacement des vidéos hors ligne…",
   "Moved {0} offline videos to new folder": "{0} vidéos hors ligne déplacées vers le nouveau dossier",
-  "Deleted old offline videos and updated folder": "Anciennes vidéos supprimées et dossier mis à jour"
+  "Deleted old offline videos and updated folder": "Anciennes vidéos supprimées et dossier mis à jour",
+  "Favorite channels": "Chaînes favorites",
+  "Pin channels you watch most": "Épinglez vos chaînes les plus regardées",
+  "Pin to favorite channels": "Épingler aux chaînes favorites",
+  "Unpin from favorite channels": "Retirer des chaînes favorites",
+  "Pinned {0} to favorite channels": "{0} épinglée aux chaînes favorites",
+  "Unpinned {0} from favorite channels": "{0} retirée des chaînes favorites",
+  "Pinned": "Épinglée",
+  "Favorite": "Favori"
 }

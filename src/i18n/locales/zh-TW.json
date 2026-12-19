@@ -1127,5 +1127,13 @@
   "Move to new folder": "移至新資料夾",
   "Moving offline videos…": "正在移動離線影片…",
   "Moved {0} offline videos to new folder": "已將 {0} 個離線影片移至新資料夾",
-  "Deleted old offline videos and updated folder": "已刪除舊的離線影片並更新資料夾"
+  "Deleted old offline videos and updated folder": "已刪除舊的離線影片並更新資料夾",
+  "Favorite channels": "最愛頻道",
+  "Pin channels you watch most": "釘選您最常觀看的頻道",
+  "Pin to favorite channels": "釘選至最愛頻道",
+  "Unpin from favorite channels": "從最愛頻道取消釘選",
+  "Pinned {0} to favorite channels": "已將 {0} 釘選至最愛頻道",
+  "Unpinned {0} from favorite channels": "已將 {0} 從最愛頻道取消釘選",
+  "Pinned": "已釘選",
+  "Favorite": "最愛"
 }

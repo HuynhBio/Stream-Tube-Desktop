@@ -324,12 +324,32 @@ impl Render for ChannelPage {
                                         }),
                                 )
                             })
-                            .child(
+                            .child({
+                                let is_fav = store::is_favorite_channel(&d.info.id);
+                                let fav_id = d.info.id.clone();
+                                let fav_name = d.info.name.clone();
+                                let fav_av = d.info.avatar.clone();
                                 div()
                                     .flex()
                                     .gap_2()
                                     .pt_2()
                                     .child(subscribe_button("ch-sub".into(), &d.info, subscribed, cx))
+                                    .child(
+                                        pill("ch-fav", Some("pin"), if is_fav { "Pinned" } else { "Favorite" }, cx)
+                                            .when(is_fav, |b| b.bg(p.accent).text_color(white()))
+                                            .on_click(move |_, _, cx| {
+                                                let pinned = store::toggle_favorite_channel(&fav_id, &fav_name, fav_av.as_deref());
+                                                toast(
+                                                    cx,
+                                                    if pinned {
+                                                        tf!("Pinned {0} to favorite channels", fav_name)
+                                                    } else {
+                                                        tf!("Unpinned {0} from favorite channels", fav_name)
+                                                    },
+                                                );
+                                                cx.refresh_windows();
+                                            }),
+                                    )
                                     .when_some(speed, |el, sp| el.child(pill("ch-speed", Some("gauge"), tf!("{0}x speed", sp), cx)))
                                     .child(pill("ch-more", Some("ellipsis"), "", cx).w_9().px_0().justify_center().on_click(move |ev, window, cx| {
                                         // the channel's menu, as on its cards, plus what only its page knows
@@ -342,8 +362,8 @@ impl Render for ChannelPage {
                                             }));
                                         }
                                         open_menu(ev.position(), items, window, cx);
-                                    })),
-                            ),
+                                    }))
+                            }),
                     ),
             );
         let mut tabs = div().flex().items_center().gap_6().border_b_1().border_color(p.border);

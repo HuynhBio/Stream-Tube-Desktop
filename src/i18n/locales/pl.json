@@ -1127,5 +1127,13 @@
   "Move to new folder": "Przenieś do nowego folderu",
   "Moving offline videos…": "Przenoszenie filmów offline…",
   "Moved {0} offline videos to new folder": "Przeniesiono {0} filmów offline do nowego folderu",
-  "Deleted old offline videos and updated folder": "Usunięto stare filmy offline i zaktualizowano folder"
+  "Deleted old offline videos and updated folder": "Usunięto stare filmy offline i zaktualizowano folder",
+  "Favorite channels": "Ulubione kanały",
+  "Pin channels you watch most": "Przypnij najczęściej oglądane kanały",
+  "Pin to favorite channels": "Przypnij do ulubionych kanałów",
+  "Unpin from favorite channels": "Odepnij z ulubionych kanałów",
+  "Pinned {0} to favorite channels": "Przypięto {0} do ulubionych kanałów",
+  "Unpinned {0} from favorite channels": "Odpięto {0} z ulubionych kanałów",
+  "Pinned": "Przypięty",
+  "Favorite": "Ulubiony"
 }
