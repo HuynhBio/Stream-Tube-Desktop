@@ -117,11 +117,10 @@ pub(crate) fn auto_pip_player(cx: &App) -> Option<Entity<Player>> {
 /// switching to another app, as in Chrome.
 pub(crate) fn main_window_minimized(minimized: bool, cx: &mut App) {
     if !minimized {
-        if auto_opened(cx) {
-            if let Some(h) = handle(cx) {
+        if auto_opened(cx)
+            && let Some(h) = handle(cx) {
                 let _ = h.update(cx, |_, window, cx| close(window, cx));
             }
-        }
         return;
     }
     if auto_pip_player(cx).is_none() {
@@ -237,8 +236,8 @@ pub(crate) fn begin_window_move(window: &Window) {
         }
         const WM_NCLBUTTONDOWN: u32 = 0x00A1;
         const HTCAPTION: usize = 2;
-        if let Ok(h) = HasWindowHandle::window_handle(window) {
-            if let RawWindowHandle::Win32(w) = h.as_raw() {
+        if let Ok(h) = HasWindowHandle::window_handle(window)
+            && let RawWindowHandle::Win32(w) = h.as_raw() {
                 // SAFETY: plain Win32 calls on a live window owned by this process
                 unsafe {
                     let mut p = Pt { x: 0, y: 0 };
@@ -248,7 +247,6 @@ pub(crate) fn begin_window_move(window: &Window) {
                     PostMessageW(w.hwnd.get(), WM_NCLBUTTONDOWN, HTCAPTION, lparam);
                 }
             }
-        }
     }
     #[cfg(not(windows))]
     window.start_window_move();

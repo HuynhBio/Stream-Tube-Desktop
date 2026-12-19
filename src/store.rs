@@ -538,7 +538,7 @@ pub fn data_dir() -> PathBuf {
         {
             let d = std::env::temp_dir().join(format!("streamtube-test-{}", std::process::id()));
             let _ = std::fs::create_dir_all(&d);
-            return d;
+            d
         }
         #[cfg(not(test))]
         {
@@ -1077,6 +1077,7 @@ pub fn progress_map() -> HashMap<String, (f64, f64)> {
 
 /// A video counts as watched once 90% of its length has played. A video with
 /// no known length (a live stream, or metadata that never arrived) never does.
+#[cfg(test)]
 pub fn is_watched(progress: f64, duration: f64) -> bool {
     duration.is_finite() && duration > 0.0 && progress.is_finite() && progress >= duration * 0.9
 }
@@ -1157,15 +1158,8 @@ fn merge_remote_history(
             if Some(id) == protected_video {
                 continue;
             }
-            let (observed_account, previous_remote, local_at, removed, local_min, local_max, remote_observed_at): (
-                Option<String>,
-                Option<f64>,
-                i64,
-                bool,
-                Option<f64>,
-                Option<f64>,
-                i64,
-            ) = state
+            type HistorySyncState = (Option<String>, Option<f64>, i64, bool, Option<f64>, Option<f64>, i64);
+            let (observed_account, previous_remote, local_at, removed, local_min, local_max, remote_observed_at): HistorySyncState = state
                 .query_row([id], |row| {
                     Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?))
                 })
@@ -1714,11 +1708,10 @@ pub fn is_filtered(v: &VideoItem, s: &Settings) -> bool {
     if s.hidden_videos.iter().any(|(id, _)| id == &v.id) {
         return true;
     }
-    if let Some(cid) = &v.channel_id {
-        if is_blocked_channel(cid, s) {
+    if let Some(cid) = &v.channel_id
+        && is_blocked_channel(cid, s) {
             return true;
         }
-    }
     if !s.blocked_keywords.is_empty() {
         let t = v.title.to_lowercase();
         if s.blocked_keywords.iter().any(|k| !k.trim().is_empty() && t.contains(&k.trim().to_lowercase())) {

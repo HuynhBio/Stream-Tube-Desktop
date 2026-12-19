@@ -57,11 +57,10 @@ pub fn set_video(video: bool, cx: &mut App) {
 
 /// Remembers the YouTube list a watch page opened with, for reopening "Now playing".
 pub fn note_playlist(playlist: Option<&str>, cx: &mut App) {
-    if let Some(list) = playlist.filter(|l| !l.starts_with("local:")) {
-        if cx.global::<MusicMode>().playlist.as_deref() != Some(list) {
+    if let Some(list) = playlist.filter(|l| !l.starts_with("local:"))
+        && cx.global::<MusicMode>().playlist.as_deref() != Some(list) {
             cx.global_mut::<MusicMode>().playlist = Some(list.to_string());
         }
-    }
 }
 
 /// Remembers a YouTube list's title for "Playing from".

@@ -167,7 +167,7 @@ pub fn start_many(videos: Vec<VideoItem>, cx: &mut App) {
         let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(translate("Save downloads here").into()) });
         cx.spawn(async move |cx| {
             let picked = rx.await.ok().and_then(|r| r.ok()).flatten().and_then(|p| p.into_iter().next());
-            let _ = cx.update(|cx| match picked {
+            cx.update(|cx| match picked {
                 Some(dir) => {
                     store::update_settings(|s| {
                         s.download_dir = dir.to_string_lossy().into_owned();
@@ -214,7 +214,7 @@ pub(crate) fn start_with_options(
         });
         cx.spawn(async move |cx| {
             let picked = rx.await.ok().and_then(|r| r.ok()).flatten().and_then(|p| p.into_iter().next());
-            let _ = cx.update(|cx| match picked {
+            cx.update(|cx| match picked {
                 Some(dir) => {
                     store::update_settings(|s| {
                         s.download_dir = dir.to_string_lossy().into_owned();
@@ -254,7 +254,7 @@ pub(crate) fn start_with_track(video: VideoItem, format: Option<String>, track: 
         });
         cx.spawn(async move |cx| {
             let picked = rx.await.ok().and_then(|r| r.ok()).flatten().and_then(|p| p.into_iter().next());
-            let _ = cx.update(|cx| match picked {
+            cx.update(|cx| match picked {
                 Some(dir) => {
                     store::update_settings(|s| {
                         s.download_dir = dir.to_string_lossy().into_owned();
@@ -340,7 +340,7 @@ pub(crate) fn start_with_track(video: VideoItem, format: Option<String>, track: 
         let srt = job.format == "srt";
         cx.spawn(async move |cx| {
             if completion.await.is_ok() {
-                let _ = cx.update(|cx| toast(cx, if srt { tf!("Subtitles saved · {0}", name) } else { tf!("Transcript saved · {0}", name) }));
+                cx.update(|cx| toast(cx, if srt { tf!("Subtitles saved · {0}", name) } else { tf!("Transcript saved · {0}", name) }));
             }
         }).detach();
     }
@@ -780,7 +780,7 @@ pub fn open_external_at(id: &str, time: f64, cx: &mut App) {
     toast(cx, translate("Opening in your video player…"));
     cx.spawn(async move |cx| {
         let res = crate::ui::blocking(move || launch_external(&id, time, &custom)).await;
-        let _ = cx.update(|cx| match res {
+        cx.update(|cx| match res {
             Ok(name) => toast(cx, tf!("Playing in {0}. Keep Stream Tube open while it plays", name)),
             Err(e) => toast(cx, tf!("Couldn't open a video player: {0}", e)),
         });
@@ -1116,7 +1116,7 @@ fn repaint_while(flag: &'static AtomicBool, cx: &mut App) {
     cx.spawn(async move |cx| {
         while flag.load(Ordering::SeqCst) {
             cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
-            let _ = cx.update(|cx| cx.refresh_windows());
+            cx.update(|cx| cx.refresh_windows());
         }
     })
     .detach();
@@ -1235,7 +1235,7 @@ pub fn fetch_ffmpeg(cx: &mut App) {
         FFMPEG_FETCHING.store(false, Ordering::SeqCst);
         FFMPEG_PCT.store(IDLE, Ordering::SeqCst);
         TOOLS_GEN.fetch_add(1, Ordering::SeqCst);
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             cx.refresh_windows();
             let pending: Vec<_> = std::mem::take(&mut *PENDING.lock());
             match res {
@@ -1289,7 +1289,7 @@ pub fn fetch_ytdlp(cx: &mut App) {
         YTDLP_FETCHING.store(false, Ordering::SeqCst);
         YTDLP_PCT.store(IDLE, Ordering::SeqCst);
         TOOLS_GEN.fetch_add(1, Ordering::SeqCst);
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             cx.refresh_windows();
             let pending: Vec<_> = std::mem::take(&mut *PENDING.lock());
             match res {

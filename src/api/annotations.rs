@@ -276,11 +276,10 @@ fn action_for(url: &str, video_id: &str) -> Option<Action> {
         url.to_string()
     };
     // YouTube's redirect links wrap the real address in q=
-    if url.contains("youtube.com/redirect") {
-        if let Some(q) = url.split(['?', '&']).find_map(|kv| kv.strip_prefix("q=")) {
+    if url.contains("youtube.com/redirect")
+        && let Some(q) = url.split(['?', '&']).find_map(|kv| kv.strip_prefix("q=")) {
             return Some(Action::Web(http::urldecode(q)));
         }
-    }
     let host = url.split("://").nth(1).unwrap_or("").split(['/', '?', '#']).next().unwrap_or("").to_lowercase();
     let youtube = host == "youtu.be" || host == "youtube.com" || host.ends_with(".youtube.com");
     if !youtube {

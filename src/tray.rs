@@ -41,7 +41,7 @@ fn add_icon(window: HWND) -> bool {
     // SAFETY: Both the shared icon resource and the main HWND belong to this process.
     unsafe {
         let module = GetModuleHandleW(None).ok().map(|module| HINSTANCE(module.0));
-        let Ok(app_icon) = LoadIconW(module, PCWSTR(1usize as *const u16)) else { return false };
+        let Ok(app_icon) = LoadIconW(module, PCWSTR(std::ptr::dangling::<u16>())) else { return false };
         icon.hIcon = app_icon;
         if !Shell_NotifyIconW(NIM_ADD, &icon).as_bool() {
             return false;

@@ -553,11 +553,10 @@ impl Cdp {
                 if buf.last() == Some(&0) {
                     buf.pop();
                 }
-                if let Ok(v) = serde_json::from_slice::<Value>(&buf) {
-                    if tx.send(v).is_err() {
+                if let Ok(v) = serde_json::from_slice::<Value>(&buf)
+                    && tx.send(v).is_err() {
                         break;
                     }
-                }
                 buf.clear();
             }
         })?;
@@ -911,14 +910,13 @@ fn read_signed_in_profile(exe: &std::path::Path, profile: &std::path::Path, canc
         if let Ok(Some(_)) = child.try_wait() {
             break Err(anyhow!("The browser closed before the sign-in could be read."));
         }
-        if found.is_none() {
-            if let Ok(list) = cdp.cookies() {
+        if found.is_none()
+            && let Ok(list) = cdp.cookies() {
                 let cookies = youtube_cookies(&list);
                 if has_login(&cookies) && cookies.contains_key("LOGIN_INFO") {
                     found = Some(cookies);
                 }
             }
-        }
         if let Some(cookies) = &found {
             // the channel picked in the window; the account's default if the page won't say
             match cdp.selected_page_id() {

@@ -519,13 +519,12 @@ pub(crate) fn tokenize(text: &str) -> Vec<(std::ops::Range<usize>, Token)> {
         if at_word_start && bytes[i].is_ascii_digit() {
             let end = rest.find(|c: char| !(c.is_ascii_digit() || c == ':')).unwrap_or(rest.len());
             let cand = &rest[..end];
-            if cand.contains(':') && !cand.ends_with(':') && cand.split(':').count() <= 3 && cand.split(':').skip(1).all(|p| p.len() == 2) {
-                if let Some(secs) = crate::api::json::parse_duration(cand) {
+            if cand.contains(':') && !cand.ends_with(':') && cand.split(':').count() <= 3 && cand.split(':').skip(1).all(|p| p.len() == 2)
+                && let Some(secs) = crate::api::json::parse_duration(cand) {
                     out.push((i..i + end, Token::Time(secs as f64)));
                     i += end;
                     continue;
                 }
-            }
         }
         if at_word_start && (bytes[i] == b'#' || bytes[i] == b'@') && rest.len() > 1 {
             let end = rest[1..]
@@ -615,7 +614,7 @@ fn open_link(url: &str, window: &mut Window, cx: &mut App) {
         let url = format!("https://www.youtube.com/{}", crate::api::http::urldecode(h));
         cx.spawn(async move |cx| {
             if let Ok(crate::api::innertube::ResolvedUrl::Channel(id)) = blocking(move || crate::api::innertube::resolve_url(&url)).await {
-                let _ = cx.update(|cx| {
+                cx.update(|cx| {
                     if let Some(w) = cx.active_window() {
                         let _ = w.update(cx, |_, window, cx| crate::ui::app::navigate(crate::ui::app::Route::Channel(id), window, cx));
                     }
@@ -883,7 +882,7 @@ pub fn comment_body(id: impl Into<SharedString>, c: &crate::api::types::Comment,
                                                 crate::api::translate::translate(&text_to_translate, target_code)
                                             })
                                             .await;
-                                            let _ = cx.update(|cx| {
+                                            cx.update(|cx| {
                                                 match res {
                                                     Ok(translated) => {
                                                         COMMENT_TRANSLATIONS.with(|m| {

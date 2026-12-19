@@ -39,11 +39,10 @@ fn split_chunks(text: &str, max_chars: usize) -> Vec<&str> {
     let mut start = 0;
     while start < text.len() {
         let rest = &text[start..];
-        let mut count = 0;
         let mut end = rest.len();
         let mut last_newline = None;
         let mut last_space = None;
-        for (idx, ch) in rest.char_indices() {
+        for (count, (idx, ch)) in rest.char_indices().enumerate() {
             if count >= max_chars {
                 end = last_newline
                     .filter(|&p| p > 0)
@@ -56,7 +55,6 @@ fn split_chunks(text: &str, max_chars: usize) -> Vec<&str> {
             } else if ch.is_whitespace() {
                 last_space = Some(idx + ch.len_utf8());
             }
-            count += 1;
         }
         if end == 0 {
             end = rest.chars().next().map(|c| c.len_utf8()).unwrap_or(rest.len());

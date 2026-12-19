@@ -77,11 +77,10 @@ pub(crate) fn init(window: &Window, cx: &mut App) {
     };
     let (send, mut buttons) = mpsc::unbounded();
     let handler = TypedEventHandler::<SystemMediaTransportControls, SystemMediaTransportControlsButtonPressedEventArgs>::new(move |_, event| {
-        if let Some(event) = event.as_ref() {
-            if let Ok(button) = event.Button() {
+        if let Some(event) = event.as_ref()
+            && let Ok(button) = event.Button() {
                 let _ = send.unbounded_send(button);
             }
-        }
         Ok(())
     });
     let Ok(token) = transport.ButtonPressed(&handler) else { return };
@@ -96,7 +95,7 @@ pub(crate) fn init(window: &Window, cx: &mut App) {
     }).detach();
     cx.spawn(async move |cx| {
         while let Some(button) = buttons.next().await {
-            let _ = cx.update(|cx| player(cx).update(cx, |p, cx| {
+            cx.update(|cx| player(cx).update(cx, |p, cx| {
                 if p.video.is_none() {
                     return;
                 }

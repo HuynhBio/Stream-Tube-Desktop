@@ -89,7 +89,7 @@ impl Node {
     }
 
     fn number(&self) -> Option<f64> {
-        (self.format == MPV_FORMAT_DOUBLE).then(|| unsafe { self.value.number })
+        (self.format == MPV_FORMAT_DOUBLE).then_some(unsafe { self.value.number })
     }
 
     unsafe fn cache_state(&self) -> Option<PropValue> {
@@ -390,13 +390,12 @@ unsafe fn preload_vulkan_loader() {
     }
     let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())) else { return };
     for p in [dir.join("vulkan").join("vulkan-1.dll"), std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/third_party/vulkan/vulkan-1.dll"))] {
-        if p.is_file() {
-            if let Ok(l) = unsafe { Library::new(&p) } {
+        if p.is_file()
+            && let Ok(l) = unsafe { Library::new(&p) } {
                 // stays loaded for the life of the process
                 std::mem::forget(l);
                 return;
             }
-        }
     }
 }
 
@@ -637,7 +636,7 @@ impl Mpv {
                         continue;
                     }
                     let (tw, th) = *r.target.lock();
-                    let w = ((tw.max(16) + 15) / 16) * 16;
+                    let w = tw.max(16).div_ceil(16) * 16;
                     let h = th.max(16);
                     let stride = w as usize * 4;
                     let bytes = stride * h as usize;
@@ -679,7 +678,7 @@ impl Mpv {
                     let mut data = r.frame.lock().take().map(|f| f.data).filter(|d| d.capacity() >= bytes).unwrap_or_default();
                     data.clear();
                     data.reserve_exact(bytes);
-                    for (d, s) in data.spare_capacity_mut()[..bytes].chunks_exact_mut(4).zip(src) {
+                    for (d, s) in data.spare_capacity_mut()[..bytes].as_chunks_mut::<4>().0.iter_mut().zip(src) {
                         for (o, b) in d.iter_mut().zip((s | opaque).to_ne_bytes()) {
                             o.write(b);
                         }

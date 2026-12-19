@@ -276,11 +276,10 @@ fn inflight_lock(id: &str) -> std::sync::Arc<parking_lot::Mutex<()>> {
 pub fn visitor_data() -> Option<String> {
     use parking_lot::Mutex;
     static VD: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
-    if let Some((v, t)) = VD.lock().clone() {
-        if t.elapsed() < std::time::Duration::from_secs(6 * 3600) {
+    if let Some((v, t)) = VD.lock().clone()
+        && t.elapsed() < std::time::Duration::from_secs(6 * 3600) {
             return Some(v);
         }
-    }
     let body = json!({ "context": { "client": { "clientName": "WEB", "clientVersion": crate::api::innertube::WEB_VERSION, "hl": "en", "gl": "US" } } });
     let r = http::post_json("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false", &body, &[]).ok()?;
     let v = r.pointer("/responseContext/visitorData")?.as_str()?.to_string();
@@ -397,11 +396,10 @@ fn hls_client(video_id: &str, c: HlsClient) -> Result<StreamInfo> {
             let vd = if attempt % 2 == 0 { kept.clone() } else { String::new() };
             let r = call(&vd)?;
             if has_hls(&r) {
-                if vd.is_empty() {
-                    if let Some(v) = r.pointer("/responseContext/visitorData").and_then(Value::as_str) {
+                if vd.is_empty()
+                    && let Some(v) = r.pointer("/responseContext/visitorData").and_then(Value::as_str) {
                         *IOS_VISITOR.lock() = v.to_string();
                     }
-                }
                 last = Some(r);
                 break;
             }
@@ -477,8 +475,8 @@ fn parse_hls_master(text: &str) -> (Vec<StreamFormat>, Vec<StreamFormat>, Option
             if is_orig && !lang_code.is_empty() && hls_orig_lang.is_none() {
                 hls_orig_lang = Some(lang_code.clone());
             }
-            if let Some(name) = media_name {
-                if !audio.iter().any(|a| a.audio_language.as_deref() == Some(name.as_str())) {
+            if let Some(name) = media_name
+                && !audio.iter().any(|a| a.audio_language.as_deref() == Some(name.as_str())) {
                     audio.push(StreamFormat {
                         mime: "audio/hls".into(),
                         is_audio: true,
@@ -490,7 +488,6 @@ fn parse_hls_master(text: &str) -> (Vec<StreamFormat>, Vec<StreamFormat>, Option
                         ..Default::default()
                     });
                 }
-            }
             continue;
         }
         if !l.starts_with("#EXT-X-STREAM-INF") {
@@ -575,12 +572,11 @@ fn hls_variants(video_id: &str, master_url: &str, vod: bool) -> Result<(Vec<Stre
             .find(|l| l.contains("acont=original") || l.contains("acont%3Doriginal"))
             .or(media.first())
             .and_then(|l| l.split("URI=\"").nth(1)?.split('"').next());
-        if let Some(uri) = probe {
-            if let Err(e) = http::get_text(uri) {
+        if let Some(uri) = probe
+            && let Err(e) = http::get_text(uri) {
                 eprintln!("[streams] {video_id}: HLS audio playlist unusable: {e}");
                 return Err(anyhow!("HLS audio playlist unavailable"));
             }
-        }
     }
     Ok((out, audio, orig_lang))
 }
@@ -982,8 +978,8 @@ fn extract_innertube_original_lang(r: &Value) -> Option<String> {
         }) {
             return Some(lang);
         }
-        if tracks.len() == 1 {
-            if let Some(lang) = tracks[0]
+        if tracks.len() == 1
+            && let Some(lang) = tracks[0]
                 .get("audioTrackId")
                 .and_then(Value::as_str)
                 .and_then(|id| id.split('.').next())
@@ -991,7 +987,6 @@ fn extract_innertube_original_lang(r: &Value) -> Option<String> {
             {
                 return Some(lang);
             }
-        }
     }
     None
 }
@@ -1180,7 +1175,7 @@ pub fn parse_storyboard(spec: &str) -> Option<Storyboard> {
     let base = parts.next()?;
     let levels: Vec<&str> = parts.collect();
     // pick the highest-resolution level (last)
-    let (li, lvl) = levels.iter().enumerate().last()?;
+    let (li, lvl) = levels.iter().enumerate().next_back()?;
     let f: Vec<&str> = lvl.split('#').collect();
     if f.len() < 8 {
         return None;
@@ -1201,8 +1196,8 @@ pub fn parse_storyboard(spec: &str) -> Option<Storyboard> {
 }
 
 fn sort_formats(info: &mut StreamInfo) {
-    info.video.sort_by(|a, b| (b.height, b.fps, b.bitrate).cmp(&(a.height, a.fps, a.bitrate)));
-    info.audio.sort_by(|a, b| b.bitrate.cmp(&a.bitrate));
+    info.video.sort_by_key(|a| std::cmp::Reverse((a.height, a.fps, a.bitrate)));
+    info.audio.sort_by_key(|a| std::cmp::Reverse(a.bitrate));
 }
 
 static YTDLP_CACHED: parking_lot::Mutex<Option<(String, Option<String>)>> = parking_lot::Mutex::new(None);
@@ -1215,11 +1210,10 @@ pub fn reset_ytdlp_cache() {
 pub fn ytdlp_path() -> Option<String> {
     static CACHED: &parking_lot::Mutex<Option<(String, Option<String>)>> = &YTDLP_CACHED;
     let custom = crate::store::settings_snapshot().ytdlp_path.clone();
-    if let Some((key, found)) = CACHED.lock().clone() {
-        if key == custom {
+    if let Some((key, found)) = CACHED.lock().clone()
+        && key == custom {
             return found;
         }
-    }
     let found = find_ytdlp(&custom);
     *CACHED.lock() = Some((custom, found.clone()));
     found
@@ -1332,11 +1326,10 @@ fn ytdlp_streams_with(video_id: &str, cookies: Option<&std::path::Path>) -> Resu
         retry.args(cmd.get_args()).arg("--extractor-args").arg(crate::downloads::YTDLP_IOS);
         retry.env("PYTHONIOENCODING", "utf-8");
         hide_window(&mut retry);
-        if let Ok(o) = retry.output() {
-            if let Ok(info) = ytdlp_inventory(video_id, &o) {
+        if let Ok(o) = retry.output()
+            && let Ok(info) = ytdlp_inventory(video_id, &o) {
                 return Ok(info);
             }
-        }
     }
     result
 }

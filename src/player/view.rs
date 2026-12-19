@@ -599,9 +599,6 @@ mod seek_zone_tests {
     }
 }
 
-/// Hides the mouse pointer until it moves again using GPUI's platform layer,
-/// so `WM_SETCURSOR` on Windows and Wayland/X11/macOS backends keep it hidden.
-
 /// Saves the aspect mode (a value of `aspect::MODES`) and redraws every player with it.
 pub fn set_aspect_mode(value: &str, cx: &mut App) {
     store::update_settings(|s| s.aspect_mode = value.to_string());
@@ -877,8 +874,8 @@ impl Render for PlayerView {
                 }
                 // PiP: dragging the picture moves the window; in the mini player it
                 // moves the mini player
-                if let Some(origin) = this.pip_press.filter(|_| this.drag_seek.is_none() && !this.drag_vol && !this.drag_speed && this.drag_cap.is_none() && this.drag_align.is_none()) {
-                    if (ev.position - origin).magnitude() >= 5. {
+                if let Some(origin) = this.pip_press.filter(|_| this.drag_seek.is_none() && !this.drag_vol && !this.drag_speed && this.drag_cap.is_none() && this.drag_align.is_none())
+                    && (ev.position - origin).magnitude() >= 5. {
                         this.pip_press = None;
                         this.pip_moved = true;
                         if this.mini {
@@ -889,13 +886,12 @@ impl Render for PlayerView {
                         }
                         return;
                     }
-                }
                 // a seek or volume drag whose release we missed (something under
                 // the pointer kept it) ends here, where the button was last held
                 if (this.drag_seek.is_some() || this.drag_vol || this.drag_speed || this.drag_cap.is_some() || this.drag_align.is_some()) && ev.pressed_button != Some(MouseButton::Left) {
                     this.finish_drag(cx);
                 }
-                if let Some(_) = this.drag_seek {
+                if this.drag_seek.is_some() {
                     let f = Self::frac_in(this.seek_bounds.get(), ev.position.x);
                     this.drag_seek = Some(f);
                     this.hover_frac = Some(f);
@@ -1239,8 +1235,8 @@ impl Render for PlayerView {
             self.vol_hover = false;
         }
         if show {
-            if !self.mini && !self.pip && store::settings_snapshot().show_player_title {
-                if let Some(v) = &self.player.read(cx).video {
+            if !self.mini && !self.pip && store::settings_snapshot().show_player_title
+                && let Some(v) = &self.player.read(cx).video {
                     root = root.child(
                         div()
                             .absolute()
@@ -1258,7 +1254,6 @@ impl Render for PlayerView {
                             .child(v.title.clone()),
                     );
                 }
-            }
             root = root.child(self.render_controls(time, duration, ui, window, cx));
         }
         if let Some(m) = self.menu {
@@ -3713,16 +3708,14 @@ fn smooth_heatmap_points(heatmap: &[(f64, f64, f32)], duration: f64) -> Vec<(f32
         };
         pts.push((raw[i].0, y.clamp(0.0, 1.0)));
     }
-    if let Some(&(_, y)) = pts.first() {
-        if pts[0].0 > 0.0 {
+    if let Some(&(_, y)) = pts.first()
+        && pts[0].0 > 0.0 {
             pts.insert(0, (0.0, y));
         }
-    }
-    if let Some(&(_, y)) = pts.last() {
-        if pts[pts.len() - 1].0 < 1.0 {
+    if let Some(&(_, y)) = pts.last()
+        && pts[pts.len() - 1].0 < 1.0 {
             pts.push((1.0, y));
         }
-    }
     pts
 }
 

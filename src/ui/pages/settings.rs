@@ -1415,10 +1415,10 @@ impl SettingsPage {
                                 prompt: Some(t("Choose FreeTube's settings.db").into()),
                             });
                             cx.spawn(async move |cx| {
-                                if let Ok(Ok(Some(paths))) = rx.await {
-                                    if let Some(path) = paths.into_iter().next() {
+                                if let Ok(Ok(Some(paths))) = rx.await
+                                    && let Some(path) = paths.into_iter().next() {
                                         let res = blocking(move || crate::import::import_freetube_blocked_channels(&path)).await;
-                                        let _ = cx.update(|cx| match res {
+                                        cx.update(|cx| match res {
                                             Ok(n) if n > 0 => {
                                                 toast(cx, tf!("Imported {0} blocked channels", n));
                                                 cx.refresh_windows();
@@ -1427,7 +1427,6 @@ impl SettingsPage {
                                             Err(e) => toast(cx, tf!("Import failed: {0}", e)),
                                         });
                                     }
-                                }
                             })
                             .detach();
                         }),
@@ -1538,7 +1537,7 @@ impl SettingsPage {
                         })
                     })
                     .await;
-                    let _ = cx.update(|cx| toast(cx, out.unwrap_or_else(|| "yt-dlp not found".into())));
+                    cx.update(|cx| toast(cx, out.unwrap_or_else(|| "yt-dlp not found".into())));
                 })
                 .detach();
             }), cx))
@@ -1566,7 +1565,7 @@ impl SettingsPage {
                 } else if self.ytdlp_version.is_some() {
                     div().into_any_element()
                 } else {
-                    pill("get-ytdlp", Some("download"), &tf!("Get yt-dlp ({0})", crate::downloads::YTDLP_SIZE), cx)
+                    pill("get-ytdlp", Some("download"), tf!("Get yt-dlp ({0})", crate::downloads::YTDLP_SIZE), cx)
                         .on_click(|_, _, cx| crate::downloads::fetch_ytdlp(cx))
                         .into_any_element()
                 },
@@ -1582,7 +1581,7 @@ impl SettingsPage {
                 if let Some(f) = crate::downloads::ffmpeg_fetch() {
                     fetch_progress("ffmpeg-prog", f, cx)
                 } else if self.ffmpeg_found == Some(false) {
-                    pill("get-ffmpeg", Some("download"), &tf!("Get FFmpeg ({0})", crate::downloads::FFMPEG_SIZE), cx)
+                    pill("get-ffmpeg", Some("download"), tf!("Get FFmpeg ({0})", crate::downloads::FFMPEG_SIZE), cx)
                         .on_click(|_, _, cx| crate::downloads::fetch_ffmpeg(cx))
                         .into_any_element()
                 } else {
@@ -1613,7 +1612,7 @@ impl SettingsPage {
                                 if let Ok(Ok(Some(paths))) = rx.await {
                                     for path in paths {
                                         let res = blocking(move || crate::import::import_file(&path)).await;
-                                        let _ = cx.update(|cx| {
+                                        cx.update(|cx| {
                                             match res {
                                                 Ok(r) => toast(cx, r.to_string()),
                                                 Err(e) => toast(cx, tf!("Import failed: {0}", e)),
@@ -1688,7 +1687,7 @@ fn export_button(id: &'static str, name: &'static str, kind: ExportKind, cx: &Ap
                     ExportKind::Subs => crate::import::export_subscriptions(&p2),
                 })
                 .await;
-                let _ = cx.update(|cx| match res {
+                cx.update(|cx| match res {
                     Ok(_) => toast(cx, tf!("Exported to {0}", path.display())),
                     Err(e) => toast(cx, tf!("Export failed: {0}", e)),
                 });

@@ -524,7 +524,7 @@ fn wrap_points(text: &str) -> String {
     let mut start = 0;
     for (end, _) in unicode_linebreak::linebreaks(text) {
         let run = &text[start..end];
-        let core = run.trim_end_matches(|c: char| matches!(c, ' ' | '\t' | '\r' | '\n' | '\u{200b}'));
+        let core = run.trim_end_matches([' ', '\t', '\r', '\n', '\u{200b}']);
         if core.graphemes(true).take(16).count() == 16 {
             for (i, g) in core.graphemes(true).enumerate() {
                 if i > 0 && i % 4 == 0 { out.push('\u{200b}'); }

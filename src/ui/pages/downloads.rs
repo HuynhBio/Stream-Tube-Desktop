@@ -107,15 +107,14 @@ impl Render for DownloadsPage {
                                     .child(pill("dl-change", Some("folder-cog"), "Change folder", cx).on_click(|_, _, cx| {
                                         let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(t("Save downloads here").into()) });
                                         cx.spawn(async move |cx| {
-                                            if let Ok(Ok(Some(paths))) = rx.await {
-                                                if let Some(d) = paths.into_iter().next() {
+                                            if let Ok(Ok(Some(paths))) = rx.await
+                                                && let Some(d) = paths.into_iter().next() {
                                                     store::update_settings(|s| {
                                                         s.download_dir = d.to_string_lossy().into_owned();
                                                         s.download_dir_chosen = true;
                                                     });
-                                                    let _ = cx.update(|cx| cx.refresh_windows());
+                                                    cx.update(|cx| cx.refresh_windows());
                                                 }
-                                            }
                                         })
                                         .detach();
                                     }))

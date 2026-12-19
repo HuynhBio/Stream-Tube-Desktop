@@ -109,7 +109,7 @@ pub fn hover(id: &str, hovered: bool, cx: &mut App) {
         }
         let id2 = id.clone();
         let info = crate::ui::blocking(move || streams::get_streams(&id2)).await;
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             let p = preview(cx);
             if p.read(cx).serial != serial {
                 return;
@@ -138,14 +138,13 @@ pub fn stop(cx: &mut App) {
     // no preview for a while: close the preview player to give its memory back
     cx.spawn(async move |cx| {
         cx.background_executor().timer(Duration::from_secs(20)).await;
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             preview(cx).update(cx, |p, _| {
-                if p.serial == serial {
-                    if let Some(m) = p.mpv.take() {
+                if p.serial == serial
+                    && let Some(m) = p.mpv.take() {
                         // shutting mpv down waits for its threads; keep that off the UI thread
                         std::thread::spawn(move || drop(m));
                     }
-                }
             })
         });
     })

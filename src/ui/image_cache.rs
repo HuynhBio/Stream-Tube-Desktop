@@ -119,7 +119,7 @@ fn fetch_decode(url: &str) -> anyhow::Result<Arc<RenderImage>> {
     } else {
         img.into_rgba8()
     };
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
     Ok(Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(rgba)])))
@@ -172,7 +172,7 @@ fn animated(bytes: &[u8]) -> Option<smallvec::SmallVec<[image::Frame; 1]>> {
                 } else {
                     buf
                 };
-                for px in buf.chunks_exact_mut(4) {
+                for px in buf.as_chunks_mut::<4>().0 {
                     px.swap(0, 2);
                 }
                 image::Frame::from_parts(buf, 0, 0, delay)
@@ -228,7 +228,7 @@ pub fn init(cx: &mut App) -> Entity<LruImageCache> {
                     .values()
                     .filter_map(|e| e.item.get().and_then(|r| r.ok()).map(|i| (size_of(&i), format!("{:?}", i.size(0)))))
                     .collect();
-                sizes.sort_by(|a, b| b.0.cmp(&a.0));
+                sizes.sort_by_key(|a| std::cmp::Reverse(a.0));
                 let total: usize = sizes.iter().map(|s| s.0).sum();
                 format!("images={} decoded={}MB largest={:?}
 ", sizes.len(), total / 1048576, sizes.iter().take(5).map(|s| &s.1).collect::<Vec<_>>())
@@ -263,21 +263,20 @@ impl ImageCache for LruImageCache {
         e.used_tick = t;
         e.used_at = now;
         let r = e.item.use_image(window);
-        if e.bytes == 0 {
-            if let Some(Ok(img)) = &r {
+        if e.bytes == 0
+            && let Some(Ok(img)) = &r {
                 e.bytes = size_of(img);
                 self.total += e.bytes;
             }
-        }
         // Scrolling a long page draws new images without navigating, so nothing
         // else would bring the cache back within budget: free what went off screen
         // shortly after (once the scroll has settled into a frame).
-        if self.total > BUDGET_BYTES && !self.trim_pending {
-            if let Some(images) = cx.try_global::<Images>().map(|i| i.0.clone()) {
+        if self.total > BUDGET_BYTES && !self.trim_pending
+            && let Some(images) = cx.try_global::<Images>().map(|i| i.0.clone()) {
                 self.trim_pending = true;
                 cx.spawn(async move |cx| {
                     cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
-                    let _ = cx.update(|cx| {
+                    cx.update(|cx| {
                         let freed = images.update(cx, |c, cx| {
                             c.trim_pending = false;
                             c.trim_off_screen(cx)
@@ -290,7 +289,6 @@ impl ImageCache for LruImageCache {
                 })
                 .detach();
             }
-        }
         r
     }
 }
@@ -343,7 +341,7 @@ pub fn on_navigate(cx: &mut App) {
     images.update(cx, |c, _| c.gen_ += 1);
     cx.spawn(async move |cx| {
         cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             let freed = images.update(cx, |c, cx| c.trim(cx));
             if freed {
                 crate::ui::app::refresh_all_pages(cx);

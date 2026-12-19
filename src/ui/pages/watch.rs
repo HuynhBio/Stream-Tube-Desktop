@@ -40,6 +40,8 @@ pub(crate) struct CommentDraft {
     pub(crate) sending: bool,
 }
 
+type ReplyList = (Vec<Comment>, Option<String>);
+
 pub struct WatchPage {
     id: String,
     player: Entity<Player>,
@@ -68,7 +70,7 @@ pub struct WatchPage {
     timed_ticker: Option<Task<()>>,
     /// How many timed comments were last shown (repaint only when it changes)
     timed_shown: usize,
-    replies: HashMap<String, Load<(Vec<Comment>, Option<String>)>>,
+    replies: HashMap<String, Load<ReplyList>>,
     related_more_loading: bool,
     scroll: ScrollHandle,
     local_playlist: Option<(i64, String, Vec<VideoItem>)>,
@@ -380,20 +382,18 @@ impl WatchPage {
             .border_color(p.border)
             .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(translate("Live chat")))
             .child(chip("chat-top", translate("Top"), chat.top, cx).on_click(cx.listener(|this, _, _, cx| {
-                if let Some(c) = &mut this.chat {
-                    if !c.top {
+                if let Some(c) = &mut this.chat
+                    && !c.top {
                         c.top = true;
                         this.start_chat(cx);
                     }
-                }
             })))
             .child(chip("chat-all", translate("All"), !chat.top, cx).on_click(cx.listener(|this, _, _, cx| {
-                if let Some(c) = &mut this.chat {
-                    if c.top {
+                if let Some(c) = &mut this.chat
+                    && c.top {
                         c.top = false;
                         this.start_chat(cx);
                     }
-                }
             })))
             .child(
                 icon_button("chat-hide", if chat.hidden { "chevron-down" } else { "chevron-up" }, cx)
@@ -591,11 +591,10 @@ impl WatchPage {
                         if has_chat {
                             this.start_chat(cx);
                         }
-                        if !s.hide_comments {
-                            if let Some(t) = comments_token {
+                        if !s.hide_comments
+                            && let Some(t) = comments_token {
                                 this.load_comments(t, false, cx);
                             }
-                        }
                     }
                     Err(e) => this.info = Load::Error(e.to_string()),
                 }
@@ -619,11 +618,10 @@ impl WatchPage {
         let s = store::settings_snapshot();
         let next = playing.autoplay_next.clone().filter(|_| s.autoplay_next);
         let looping = playing.loop_video;
-        if next.is_none() && !looping && s.exit_fullscreen_at_end && cx.global::<UiState>().fullscreen {
-            if let Some(w) = crate::ui::pip::main_window(cx) {
+        if next.is_none() && !looping && s.exit_fullscreen_at_end && cx.global::<UiState>().fullscreen
+            && let Some(w) = crate::ui::pip::main_window(cx) {
                 let _ = w.update(cx, |_, window, cx| crate::ui::app::exit_fullscreen(window, cx));
             }
-        }
         if !s.autoplay_next {
             return;
         }
@@ -634,7 +632,7 @@ impl WatchPage {
             let finished = self.id.clone();
             cx.spawn(async move |_, cx| {
                 cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
-                let _ = cx.update(|cx| {
+                cx.update(|cx| {
                     let p = playback.read(cx);
                     let still_ended = player(cx) == playback && p.eof && p.video.as_ref().is_some_and(|video| video.id == finished);
                     if still_ended {
@@ -675,12 +673,11 @@ impl WatchPage {
                         cx.notify();
                     }
                     // keep loading pages (up to a few hundred comments) to find more timestamps
-                    if let Some(Load::Ready(c)) = &this.comments {
-                        if let (Some(tok), false, true) = (c.continuation.clone(), this.comments_more_loading, c.comments.len() < 400) {
+                    if let Some(Load::Ready(c)) = &this.comments
+                        && let (Some(tok), false, true) = (c.continuation.clone(), this.comments_more_loading, c.comments.len() < 400) {
                             this.comments_more_loading = true;
                             this.load_comments(tok, true, cx);
                         }
-                    }
                     true
                 });
                 if !matches!(alive, Ok(true)) {
@@ -710,11 +707,10 @@ impl WatchPage {
                         }
                     }
                     (Ok(mut page), false) => {
-                        if page.sort_top_token.is_none() && page.sort_new_token.is_none() {
-                            if let Some(w) = this.info.ready() {
+                        if page.sort_top_token.is_none() && page.sort_new_token.is_none()
+                            && let Some(w) = this.info.ready() {
                                 (page.sort_top_token, page.sort_new_token) = w.comments_sort.clone();
                             }
-                        }
                         this.comments = Some(Load::Ready(page))
                     }
                     (Err(e), false) => this.comments = Some(Load::Error(e.to_string())),
@@ -1339,7 +1335,7 @@ impl WatchPage {
             )
             .into_any_element();
         if let Some(r) = replies {
-            let r: Option<Result<(Vec<Comment>, Option<String>), String>> = match r {
+            let r: Option<Result<ReplyList, String>> = match r {
                 Load::Loading => None,
                 Load::Error(e) => Some(Err(e.clone())),
                 Load::Ready((l, c)) => Some(Ok((l.clone(), c.clone()))),
@@ -1830,8 +1826,8 @@ impl WatchPage {
                                             // the history table can be large: read it off the UI thread
                                             let plc = plc4.clone();
                                             cx.spawn(async move |cx| {
-                                                let watched = crate::ui::blocking(move || store::watched_ids()).await;
-                                                let _ = cx.update(|cx| {
+                                                let watched = crate::ui::blocking(store::watched_ids).await;
+                                                cx.update(|cx| {
                                                     let n = plc.update(cx, |p, cx| p.remove_watched(&watched, cx));
                                                     if n == 0 {
                                                         toast(cx, translate("No watched videos in the queue"));
@@ -2135,13 +2131,12 @@ impl Render for WatchPage {
         if near_bottom(&self.scroll, 600.0) {
             // folded comments don't load more: Up Next is what's at the bottom then
             let comments_shown = !self.narrow || self.comments_open;
-            if let (Some(Load::Ready(c)), true) = (&self.comments, comments_shown) {
-                if let (Some(tok), false) = (c.continuation.clone(), self.comments_more_loading) {
+            if let (Some(Load::Ready(c)), true) = (&self.comments, comments_shown)
+                && let (Some(tok), false) = (c.continuation.clone(), self.comments_more_loading) {
                     self.comments_more_loading = true;
                     let t = tok.clone();
                     cx.defer_in_entity(move |this, cx| this.load_comments(t, true, cx));
                 }
-            }
             let has_rel = self.info.ready().map(|w| w.related_continuation.is_some()).unwrap_or(false);
             if has_rel && !self.related_more_loading {
                 self.related_more_loading = true;
@@ -2355,7 +2350,7 @@ pub(crate) fn play_in_mini_player(playback: Entity<Player>, video: VideoItem, cx
     let id = video.id.clone();
     cx.spawn(async move |cx| {
         let Ok(w) = blocking(move || innertube::watch_page(&id, None)).await else { return };
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             let next = autoplay_candidate(&w.related, &store::settings_snapshot());
             playback.update(cx, |p, cx| {
                 if p.video.as_ref().is_some_and(|v| v.id == w.id) {
@@ -2377,7 +2372,7 @@ fn vote_count(n: u64) -> String {
     let d = n.to_string();
     let mut out = String::new();
     for (i, c) in d.chars().enumerate() {
-        if i > 0 && (d.len() - i) % 3 == 0 {
+        if i > 0 && (d.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);
@@ -2401,7 +2396,7 @@ pub(crate) fn set_rating(id: &str, r: i8, cx: &mut App) {
         };
         cx.spawn(async move |cx| {
             if blocking(move || crate::api::auth::like(&id, kind)).await.is_err() {
-                let _ = cx.update(|cx| toast(cx, translate("Couldn't update the rating on your YouTube account")));
+                cx.update(|cx| toast(cx, translate("Couldn't update the rating on your YouTube account")));
             }
         })
         .detach();
@@ -2458,7 +2453,7 @@ pub(crate) fn reply_parents(list: &[Comment]) -> Vec<Option<usize>> {
         let parent = text
             .strip_prefix('@')
             .and_then(|t| t.split(|ch: char| ch.is_whitespace()).next())
-            .map(|name| name.trim_end_matches(|ch: char| matches!(ch, ',' | ':' | '.' | '!' | '?')).to_lowercase())
+            .map(|name| name.trim_end_matches([',', ':', '.', '!', '?']).to_lowercase())
             .filter(|name| !name.is_empty())
             .and_then(|name| (0..i).rev().find(|&j| norm(&list[j].author) == name && list[j].author != c.author));
         let parent = parent.map(|mut j| {
@@ -2634,18 +2629,18 @@ mod queue_merge_tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(labels(false), vec![
-            &*open_label,
-            &*translate("Copy channel name"),
-            &*translate("Copy channel link"),
-            &*translate("Open on YouTube"),
-            &*translate("Subscribe"),
+            open_label,
+            translate("Copy channel name"),
+            translate("Copy channel link"),
+            translate("Open on YouTube"),
+            translate("Subscribe"),
         ]);
         assert_eq!(labels(true), vec![
-            &*open_label,
-            &*translate("Copy channel name"),
-            &*translate("Copy channel link"),
-            &*translate("Open on YouTube"),
-            &*translate("Unsubscribe"),
+            open_label,
+            translate("Copy channel name"),
+            translate("Copy channel link"),
+            translate("Open on YouTube"),
+            translate("Unsubscribe"),
         ]);
         let nameless = ChannelItem { name: "Example".into(), ..Default::default() };
         assert_eq!(
@@ -2653,7 +2648,7 @@ mod queue_merge_tests {
                 .into_iter()
                 .map(|i| i.label.to_string())
                 .collect::<Vec<_>>(),
-            vec![&*translate("Copy channel name")],
+            vec![translate("Copy channel name")],
         );
     }
 }

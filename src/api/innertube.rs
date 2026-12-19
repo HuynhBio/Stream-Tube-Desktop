@@ -809,11 +809,10 @@ pub fn shorts_feed(token: Option<&str>, seed: Option<&str>) -> Result<(Vec<Video
     };
     let s = call("reel/reel_watch_sequence", json!({ "sequenceParams": seq }))?;
     for e in s.get("entries").and_then(Value::as_array).into_iter().flatten() {
-        if let Some(id) = e.pointer("/command/reelWatchEndpoint/videoId").and_then(Value::as_str) {
-            if !ids.iter().any(|x| x == id) {
+        if let Some(id) = e.pointer("/command/reelWatchEndpoint/videoId").and_then(Value::as_str)
+            && !ids.iter().any(|x| x == id) {
                 ids.push(id.to_string());
             }
-        }
     }
     let cont = s.pointer("/continuationEndpoint/continuationCommand/token").and_then(Value::as_str).map(str::to_string);
     let items = ids
@@ -1016,12 +1015,11 @@ pub fn channel(channel_id: &str, tab_params: Option<&str>) -> Result<ChannelPage
             let title = s(tr, "/title").unwrap_or_default();
             let selected = tr.get("selected").and_then(Value::as_bool).unwrap_or(false);
             let params = s(tr, "/endpoint/browseEndpoint/params");
-            if selected {
-                if let Some(content) = tr.get("content") {
+            if selected
+                && let Some(content) = tr.get("content") {
                     page = collect_items(content);
                     sort_chips = parse_sort_chips(content);
                 }
-            }
             if !title.is_empty() {
                 let kind = tab_kind(tr, &title);
                 tabs.push(ChannelTab { title, kind, params, selected });
@@ -1137,12 +1135,11 @@ pub fn playlist(playlist_id: &str) -> Result<PlaylistPage> {
                     if t.to_lowercase().contains("video") {
                         info.video_count_text = Some(t.to_string());
                     }
-                    if let Some(b) = find(p, "browseEndpoint").and_then(|b| b.get("browseId")).and_then(Value::as_str) {
-                        if b.starts_with("UC") {
+                    if let Some(b) = find(p, "browseEndpoint").and_then(|b| b.get("browseId")).and_then(Value::as_str)
+                        && b.starts_with("UC") {
                             info.channel_id = Some(b.to_string());
                             info.channel_name = Some(t.trim_start_matches("by ").to_string());
                         }
-                    }
                 }
             }
         }
@@ -1306,8 +1303,8 @@ fn description_links(attributed: &Value, text: &str) -> Vec<DescriptionLink> {
 /// YouTube's own related videos.)
 pub fn watch_page(video_id: &str, playlist_id: Option<&str>) -> Result<WatchInfo> {
     let mut w = watch_next(video_id, playlist_id)?;
-    if w.related.is_empty() && !w.channel.id.is_empty() {
-        if let Ok(uploads) = channel(&w.channel.id, Some(crate::feed::VIDEOS_TAB)) {
+    if w.related.is_empty() && !w.channel.id.is_empty()
+        && let Ok(uploads) = channel(&w.channel.id, Some(crate::feed::VIDEOS_TAB)) {
             w.related = uploads
                 .page
                 .items
@@ -1315,7 +1312,6 @@ pub fn watch_page(video_id: &str, playlist_id: Option<&str>) -> Result<WatchInfo
                 .filter(|item| matches!(item, Item::Video(v) if v.id != video_id))
                 .collect();
         }
-    }
     Ok(w)
 }
 
@@ -1357,11 +1353,10 @@ pub fn watch_next(video_id: &str, playlist_id: Option<&str>) -> Result<WatchInfo
             w.channel.avatar = o.get("thumbnail").and_then(best_thumb);
             w.channel.subscribers_text = opt_text(o.get("subscriberCountText"));
             // collaborations: "A and B", with the channels listed in a dialog
-            if w.channel.name.is_empty() {
-                if let Some(t) = o.pointer("/attributedTitle/content").and_then(Value::as_str) {
+            if w.channel.name.is_empty()
+                && let Some(t) = o.pointer("/attributedTitle/content").and_then(Value::as_str) {
                     w.channel.name = t.to_string();
                 }
-            }
             if w.channel.id.is_empty() || w.channel.avatar.is_none() {
                 let mut list = Vec::new();
                 find_all(o, "listItemViewModel", &mut list);
@@ -1411,8 +1406,8 @@ pub fn watch_next(video_id: &str, playlist_id: Option<&str>) -> Result<WatchInfo
             w.comments_token = sec.pointer("/contents/0/continuationItemRenderer").and_then(continuation_token);
         }
     }
-    if let Some(panels) = r.get("engagementPanels") {
-        if let Some(items) = find(panels, "sortFilterSubMenuRenderer").and_then(|m| m.get("subMenuItems")).and_then(Value::as_array) {
+    if let Some(panels) = r.get("engagementPanels")
+        && let Some(items) = find(panels, "sortFilterSubMenuRenderer").and_then(|m| m.get("subMenuItems")).and_then(Value::as_array) {
             let tok = |i: usize| {
                 items
                     .get(i)
@@ -1422,7 +1417,6 @@ pub fn watch_next(video_id: &str, playlist_id: Option<&str>) -> Result<WatchInfo
             };
             w.comments_sort = (tok(0), tok(1));
         }
-    }
     if let Some(lc) = find(&r, "liveChatRenderer").filter(|lc| !lc.get("isReplay").and_then(Value::as_bool).unwrap_or(false)) {
         // Only the main token works on its own; "Top chat" and "Live chat" differ
         // by one flag inside it (field 1 = 4 for top, 1 for everything).
@@ -1498,11 +1492,10 @@ pub fn watch_next(video_id: &str, playlist_id: Option<&str>) -> Result<WatchInfo
             }).collect(),
         });
     }
-    if crate::store::settings_snapshot().original_video_titles {
-        if let Ok(title) = original_video_title(video_id) {
+    if crate::store::settings_snapshot().original_video_titles
+        && let Ok(title) = original_video_title(video_id) {
             w.title = title;
         }
-    }
     crate::api::json::one_line(&mut w.title);
     crate::api::json::one_line(&mut w.channel.name);
     crate::ai_detect::record_from_watch(&w, r.get("engagementPanels").unwrap_or(&Value::Null));
@@ -1616,13 +1609,12 @@ pub fn comments(token: &str) -> Result<CommentPage> {
 }
 
 pub(crate) fn account_comments(token: &str) -> Result<CommentPage> {
-    if let Some(account) = super::web::session_identity() {
-        if let Ok(response) = super::web::web_call_for_session(&account, "next", json!({ "continuation": token })) {
+    if let Some(account) = super::web::session_identity()
+        && let Ok(response) = super::web::web_call_for_session(&account, "next", json!({ "continuation": token })) {
             let mut page = parse_comments(&response);
             page.account = Some(account);
             return Ok(page);
         }
-    }
     comments(token)
 }
 
@@ -2125,10 +2117,9 @@ fn chat_text(msg: Option<&Value>) -> String {
 fn chat_message(item: &Value) -> Option<ChatMessage> {
     let (r, paid) = if let Some(r) = item.get("liveChatTextMessageRenderer") {
         (r, None)
-    } else if let Some(r) = item.get("liveChatPaidMessageRenderer") {
-        (r, opt_text(r.get("purchaseAmountText")))
     } else {
-        return None;
+        let r = item.get("liveChatPaidMessageRenderer")?;
+        (r, opt_text(r.get("purchaseAmountText")))
     };
     let mut role = ChatRole::Viewer;
     let mut verified = false;

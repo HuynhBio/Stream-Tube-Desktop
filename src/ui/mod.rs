@@ -185,13 +185,16 @@ impl http_client::HttpClient for UreqHttp {
 
 // ───────────────────────── toasts ─────────────────────────
 
+pub type WindowAction = Arc<dyn Fn(&mut Window, &mut App)>;
+pub type ToastAction = (SharedString, WindowAction);
+
 #[derive(Clone)]
 pub struct Toast {
     pub id: u64,
     pub text: SharedString,
-    pub action: Option<(SharedString, Arc<dyn Fn(&mut Window, &mut App)>)>,
+    pub action: Option<ToastAction>,
     /// further buttons after `action`
-    pub extra: Vec<(SharedString, Arc<dyn Fn(&mut Window, &mut App)>)>,
+    pub extra: Vec<ToastAction>,
 }
 
 #[derive(Default)]
@@ -220,15 +223,11 @@ pub fn toast(cx: &mut App, text: impl Into<SharedString>) {
     toast_with_action(cx, text, None);
 }
 
-pub fn toast_with_action(
-    cx: &mut App,
-    text: impl Into<SharedString>,
-    action: Option<(SharedString, Arc<dyn Fn(&mut Window, &mut App)>)>,
-) {
+pub fn toast_with_action(cx: &mut App, text: impl Into<SharedString>, action: Option<ToastAction>) {
     toast_with_actions(cx, text, action.into_iter().collect());
 }
 
-pub fn toast_with_actions(cx: &mut App, text: impl Into<SharedString>, actions: Vec<(SharedString, Arc<dyn Fn(&mut Window, &mut App)>)>) {
+pub fn toast_with_actions(cx: &mut App, text: impl Into<SharedString>, actions: Vec<ToastAction>) {
     toast_with_actions_for(cx, text, actions, std::time::Duration::from_secs(4));
 }
 
@@ -237,7 +236,7 @@ pub fn toast_with_actions(cx: &mut App, text: impl Into<SharedString>, actions: 
 pub fn toast_with_actions_for(
     cx: &mut App,
     text: impl Into<SharedString>,
-    mut actions: Vec<(SharedString, Arc<dyn Fn(&mut Window, &mut App)>)>,
+    mut actions: Vec<ToastAction>,
     life: std::time::Duration,
 ) {
     let action = if actions.is_empty() { None } else { Some(actions.remove(0)) };
@@ -251,7 +250,7 @@ pub fn toast_with_actions_for(
     cx.refresh_windows();
     cx.spawn(async move |cx| {
         cx.background_executor().timer(life).await;
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             cx.default_global::<Toasts>().items.retain(|x| x.id != id);
             cx.refresh_windows();
         });

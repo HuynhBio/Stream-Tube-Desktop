@@ -21,6 +21,8 @@ struct ShortSlide {
     frame: Option<Arc<RenderImage>>,
 }
 
+type ReplyList = (Vec<Comment>, Option<String>);
+
 pub struct ShortsPage {
     player: Entity<Player>,
     list: Vec<VideoItem>,
@@ -46,7 +48,7 @@ pub struct ShortsPage {
     comments_for: String,
     comments_more: bool,
     /// opened reply threads, by comment id
-    replies: HashMap<String, Load<(Vec<Comment>, Option<String>)>>,
+    replies: HashMap<String, Load<ReplyList>>,
     /// a comment or reply being written, and the comments whose like is being sent
     comment_draft: Option<CommentDraft>,
     sending_reactions: HashSet<String>,
@@ -59,22 +61,19 @@ impl ShortsPage {
     pub fn new(start: Option<String>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         let playback = player(cx);
         let sub = cx.subscribe(&playback, |this: &mut Self, pl, ev: &PlayerEvent, cx| {
-            if matches!(ev, PlayerEvent::Loaded) {
-                if let Some(short) = this.list.get_mut(this.idx).filter(|v| v.title.trim().is_empty()) {
-                    if let Some(video) = pl.read(cx).video.as_ref().filter(|v| v.id == short.id && !v.title.trim().is_empty()) {
+            if matches!(ev, PlayerEvent::Loaded)
+                && let Some(short) = this.list.get_mut(this.idx).filter(|v| v.title.trim().is_empty())
+                    && let Some(video) = pl.read(cx).video.as_ref().filter(|v| v.id == short.id && !v.title.trim().is_empty()) {
                         short.title.clone_from(&video.title);
                         cx.notify();
                     }
-                }
-            }
             if matches!(ev, PlayerEvent::PlaybackReadyChanged) {
                 cx.notify();
             }
-            if matches!(ev, PlayerEvent::Ended) && store::settings_snapshot().shorts_autoadvance {
-                if this.list.get(this.idx).zip(pl.read(cx).video.as_ref()).is_some_and(|(short, playing)| short.id == playing.id) {
+            if matches!(ev, PlayerEvent::Ended) && store::settings_snapshot().shorts_autoadvance
+                && this.list.get(this.idx).zip(pl.read(cx).video.as_ref()).is_some_and(|(short, playing)| short.id == playing.id) {
                     this.step(1, cx);
                 }
-            }
         });
         cx.on_release(|this, cx| {
             this.clear_slide(None, cx);
@@ -138,11 +137,10 @@ impl ShortsPage {
                 });
                 let seeded = seed.as_deref().and_then(|s| innertube::shorts_feed(None, Some(s)).ok());
                 let feed = seeded.filter(|(i, _)| !i.is_empty()).or_else(|| innertube::shorts_feed(None, None).ok());
-                if let Some((items, cont)) = feed {
-                    if !items.is_empty() {
+                if let Some((items, cont)) = feed
+                    && !items.is_empty() {
                         return (items, cont, true);
                     }
-                }
                 // fallback: subscription shorts, then a shorts search
                 let (feed, _) = if crate::incognito::active() {
                     (Vec::new(), None)
@@ -236,8 +234,8 @@ impl ShortsPage {
     }
 
     fn load_more_if_needed(&mut self, cx: &mut Context<Self>) {
-        if self.idx + 3 >= self.list.len() {
-            if let Some(tok) = self.continuation.take() {
+        if self.idx + 3 >= self.list.len()
+            && let Some(tok) = self.continuation.take() {
                 let reel = self.reel_feed;
                 cx.spawn(async move |this, cx| {
                     let res = blocking(move || {
@@ -276,7 +274,6 @@ impl ShortsPage {
                 })
                 .detach();
             }
-        }
     }
 
     fn fetch_meta(&mut self, id: String, cx: &mut Context<Self>) {
@@ -707,7 +704,7 @@ impl ShortsPage {
             )
             .into_any_element();
         let Some(r) = self.replies.get(&c.id) else { return el };
-        let r: Option<Result<(Vec<Comment>, Option<String>), String>> = match r {
+        let r: Option<Result<ReplyList, String>> = match r {
             Load::Loading => None,
             Load::Error(e) => Some(Err(e.clone())),
             Load::Ready((l, c)) => Some(Ok((l.clone(), c.clone()))),
@@ -930,12 +927,11 @@ impl Render for ShortsPage {
                 }
             });
         }
-        if ready {
-            if let Some(id) = self.list.get(self.idx + 1).map(|v| &v.id).filter(|id| self.next_meta.as_ref() != Some(*id)).cloned() {
+        if ready
+            && let Some(id) = self.list.get(self.idx + 1).map(|v| &v.id).filter(|id| self.next_meta.as_ref() != Some(*id)).cloned() {
                 self.next_meta = Some(id.clone());
                 self.fetch_meta(id, cx);
             }
-        }
         if !self.initial_play || self.list.is_empty() {
             self.load_more_if_needed(cx);
         }

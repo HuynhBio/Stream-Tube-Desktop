@@ -159,11 +159,10 @@ fn dearrow_thumbnail_time(e: &Value) -> Option<f64> {
     let votes = |x: &Value| x.get("votes").and_then(Value::as_i64).unwrap_or(0);
     ranked.retain(|x| votes(x) >= 0 || locked(x));
     ranked.sort_by_key(|x| (std::cmp::Reverse(locked(x)), std::cmp::Reverse(votes(x))));
-    if let Some(best) = ranked.first() {
-        if best.get("original").and_then(Value::as_bool).unwrap_or(false) {
+    if let Some(best) = ranked.first()
+        && best.get("original").and_then(Value::as_bool).unwrap_or(false) {
             return None;
         }
-    }
     let usable = |t: f64| t.is_finite() && t >= 1.0;
     if let Some(t) = ranked
         .iter()

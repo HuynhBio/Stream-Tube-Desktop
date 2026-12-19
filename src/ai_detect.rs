@@ -78,16 +78,14 @@ pub fn record_from_watch(w: &WatchInfo, panels: &Value) {
 
 fn value_text(v: Option<&Value>) -> Option<String> {
     let v = v?;
-    if let Some(s) = v.get("content").and_then(Value::as_str) {
-        if !s.is_empty() {
+    if let Some(s) = v.get("content").and_then(Value::as_str)
+        && !s.is_empty() {
             return Some(s.to_string());
         }
-    }
-    if let Some(s) = v.get("simpleText").and_then(Value::as_str) {
-        if !s.is_empty() {
+    if let Some(s) = v.get("simpleText").and_then(Value::as_str)
+        && !s.is_empty() {
             return Some(s.to_string());
         }
-    }
     if let Some(runs) = v.get("runs").and_then(Value::as_array) {
         let joined: String = runs.iter().filter_map(|r| r.get("text").and_then(Value::as_str)).collect();
         if !joined.is_empty() {
@@ -99,16 +97,14 @@ fn value_text(v: Option<&Value>) -> Option<String> {
 
 /// Extracts description text from a `/next` payload.
 pub fn extract_description_from_next(root: &Value) -> String {
-    if let Some(sec) = find_key(root, "videoSecondaryInfoRenderer") {
-        if let Some(s) = value_text(sec.get("attributedDescription")).or_else(|| value_text(sec.get("description"))) {
+    if let Some(sec) = find_key(root, "videoSecondaryInfoRenderer")
+        && let Some(s) = value_text(sec.get("attributedDescription")).or_else(|| value_text(sec.get("description"))) {
             return s;
         }
-    }
-    if let Some(body) = find_key(root, "expandableVideoDescriptionBodyRenderer") {
-        if let Some(s) = value_text(body.get("attributedDescriptionBodyText")) {
+    if let Some(body) = find_key(root, "expandableVideoDescriptionBodyRenderer")
+        && let Some(s) = value_text(body.get("attributedDescriptionBodyText")) {
             return s;
         }
-    }
     if let Some(s) = value_text(find_key(root, "attributedDescription")) {
         return s;
     }

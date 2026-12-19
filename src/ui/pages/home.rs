@@ -134,7 +134,7 @@ fn recently_uploaded() -> anyhow::Result<Vec<Item>> {
     if recent.is_empty() {
         anyhow::bail!("{}", tf!("No videos from the last {0} days in your feed yet. Sign in or subscribe to some channels to fill this up.", RECENT_DAYS));
     }
-    recent.sort_by(|a, b| b.0.cmp(&a.0));
+    recent.sort_by_key(|a| std::cmp::Reverse(a.0));
     Ok(recent
         .into_iter()
         .take(120)
@@ -286,12 +286,11 @@ impl HomePage {
         }
         // at startup, show the last feed right away instead of a spinner
         let mut from_cache = false;
-        if chip == 0 && !crate::incognito::active() && !STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
-            if let Some(items) = cached_home() {
+        if chip == 0 && !crate::incognito::active() && !STARTED.swap(true, std::sync::atomic::Ordering::SeqCst)
+            && let Some(items) = cached_home() {
                 self.items = Load::Ready(Arc::new(items));
                 from_cache = true;
             }
-        }
         let shown_at = std::time::Instant::now();
         cx.spawn(async move |this, cx| {
             let res = blocking(move || -> anyhow::Result<(Vec<Item>, Option<String>)> {
@@ -311,13 +310,12 @@ impl HomePage {
                         std::thread::sleep(std::time::Duration::from_millis(400));
                         crate::api::auth::home().ok()
                     });
-                    if let Some(p) = home {
-                        if !p.items.is_empty() {
+                    if let Some(p) = home
+                        && !p.items.is_empty() {
                             // shown as soon as the first page is in; the next page loads
                             // when scrolling, instead of making the start wait for it
                             return Ok((freshen(p.items), p.continuation.map(|c| format!("{ACCOUNT}{c}"))));
                         }
-                    }
                 }
                 if chip == 0 && crate::recommend::available() {
                     // no account: videos related to what was watched and searched here,
@@ -375,11 +373,10 @@ impl HomePage {
                         for it in iters.iter_mut() {
                             if let Some(x) = it.next() {
                                 any = true;
-                                if let Item::Video(v) = &x {
-                                    if seen.insert(v.id.clone()) {
+                                if let Item::Video(v) = &x
+                                    && seen.insert(v.id.clone()) {
                                         out.push(x);
                                     }
-                                }
                             }
                         }
                         if !any {
@@ -390,11 +387,10 @@ impl HomePage {
                 } else {
                     if chip == MUSIC_CHIP && crate::api::auth::signed_in() {
                         // the account's own music picks, each opening as a mix
-                        if let Ok(p) = crate::api::auth::music() {
-                            if !p.items.is_empty() {
+                        if let Ok(p) = crate::api::auth::music()
+                            && !p.items.is_empty() {
                                 return Ok((p.items, p.continuation.map(|c| format!("{MUSIC}{c}"))));
                             }
-                        }
                     }
                     let p = innertube::explore(EXPLORE[chip - 1].1)?;
                     Ok((p.items, p.continuation))

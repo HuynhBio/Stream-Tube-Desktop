@@ -72,15 +72,13 @@ impl StreamTable {
             .by_key
             .get(mime)
             .and_then(|urls| urls.get(url).copied())
-        {
-            if let Some(entry) = self.streams.get_mut(&id) {
+            && let Some(entry) = self.streams.get_mut(&id) {
                 entry.last_used = used;
                 if entry.len.is_none() {
                     entry.len = len;
                 }
                 return id;
             }
-        }
         self.next += 1;
         let id = self.next;
         if self.streams.len() >= MAX_ENTRIES {
@@ -160,8 +158,8 @@ impl StreamTable {
     }
 
     fn remove(&mut self, id: u64) {
-        if let Some(entry) = self.streams.remove(&id) {
-            if let Some(urls) = self.by_key.get_mut(&entry.mime) {
+        if let Some(entry) = self.streams.remove(&id)
+            && let Some(urls) = self.by_key.get_mut(&entry.mime) {
                 if urls.get(&entry.url).copied() == Some(id) {
                     urls.remove(&entry.url);
                 }
@@ -169,7 +167,6 @@ impl StreamTable {
                     self.by_key.remove(&entry.mime);
                 }
             }
-        }
     }
 }
 
@@ -532,9 +529,9 @@ fn serve_playlist(conn: &mut TcpStream, p: &Proxy, url: &str, max_height: u32, a
         if attempt > 0 {
             std::thread::sleep(std::time::Duration::from_millis(200));
         }
-        if let Ok(mut r) = agent(url).get(url).header("User-Agent", crate::api::http::BROWSER_UA).call() {
-            if r.status().as_u16() < 400 {
-                if let Ok(body) = r.body_mut().with_config().limit(16 << 20).read_to_string() {
+        if let Ok(mut r) = agent(url).get(url).header("User-Agent", crate::api::http::BROWSER_UA).call()
+            && r.status().as_u16() < 400
+                && let Ok(body) = r.body_mut().with_config().limit(16 << 20).read_to_string() {
                     let body: Arc<str> = body.into();
                     if body.lines().any(|l| l.trim() == "#EXT-X-ENDLIST") {
                         remember_vod_playlist(url, body.clone());
@@ -542,8 +539,6 @@ fn serve_playlist(conn: &mut TcpStream, p: &Proxy, url: &str, max_height: u32, a
                     text = Some(body);
                     break;
                 }
-            }
-        }
     }
     let Some(text) = text else {
         // A DPI-shaped link can delay the TLS handshake past every retry. Let
@@ -565,8 +560,8 @@ fn serve_playlist(conn: &mut TcpStream, p: &Proxy, url: &str, max_height: u32, a
 
 /// Plain pass-through (HLS segments): forwards the request and streams the reply.
 fn serve_pass(conn: &mut TcpStream, url: &str, range: Option<(u64, Option<u64>)>, head_only: bool) -> std::io::Result<()> {
-    if matches!(range, None | Some((0, None))) && !head_only {
-        if let Some((body, mime)) = take_opening(url) {
+    if matches!(range, None | Some((0, None))) && !head_only
+        && let Some((body, mime)) = take_opening(url) {
             write!(conn, "HTTP/1.1 200 OK
 Content-Type: {mime}
 Content-Length: {}
@@ -576,7 +571,6 @@ Connection: close
             conn.write_all(&body)?;
             return conn.flush();
         }
-    }
     if let Some(media) = super::shorts_preload::cached(url) {
         let total = media.total;
         let (start, end) = range.unwrap_or((0, None));
@@ -749,14 +743,13 @@ fn serve(mut conn: TcpStream) -> std::io::Result<()> {
             break;
         }
         let lower = line.to_ascii_lowercase();
-        if let Some(v) = lower.strip_prefix("range:") {
-            if let Some(spec) = v.trim().strip_prefix("bytes=") {
+        if let Some(v) = lower.strip_prefix("range:")
+            && let Some(spec) = v.trim().strip_prefix("bytes=") {
                 let (a, b) = spec.split_once('-').unwrap_or((spec, ""));
                 if let Ok(a) = a.trim().parse::<u64>() {
                     range = Some((a, b.trim().parse::<u64>().ok()));
                 }
             }
-        }
     }
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or("");
@@ -1511,7 +1504,7 @@ mod live_proxy_tests {
     #[ignore = "network, ~45 s"]
     fn hls_segment_survives_a_paused_reader() {
         let (id, master) = hls_4k_master();
-        let variant = text(&master).lines().filter(|l| l.contains("/h/")).last().expect("variant").to_string();
+        let variant = text(&master).lines().rfind(|l| l.contains("/h/")).expect("variant").to_string();
         let seg = text(&variant).lines().filter(|l| l.contains("/p/")).nth(3).expect("segment").to_string();
         let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
         let full = agent.get(&seg).call().unwrap().body_mut().with_config().limit(256 << 20).read_to_vec().unwrap();

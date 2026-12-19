@@ -66,12 +66,11 @@ impl FeedPage {
     }
 
     fn load_cached(&mut self) {
-        if self.profile.is_none() {
-            if let Some(account_feed) = &self.account_feed {
+        if self.profile.is_none()
+            && let Some(account_feed) = &self.account_feed {
                 self.feed = account_feed.snapshot.clone();
                 return;
             }
-        }
         let f = self.filter();
         let (videos, updated_at) = crate::feed::cached_feed(f.as_deref());
         self.feed = FeedSnapshot { videos: videos.into(), updated_at };
@@ -145,16 +144,14 @@ impl FeedPage {
         cx.spawn(async move |this, cx| {
             let (videos, failed, from_account, continuation) = blocking(move || {
                 // signed in: the account's own subscriptions feed, one request instead of one per channel
-                if account {
-                    if let Ok((mut v, continuation)) = crate::api::auth::subscriptions_videos(4) {
-                        if !v.is_empty() || continuation.is_some() {
+                if account
+                    && let Ok((mut v, continuation)) = crate::api::auth::subscriptions_videos(4)
+                        && (!v.is_empty() || continuation.is_some()) {
                             // it isn't in date order, and the day headings repeat
                             // ("Yesterday", "This week", "Yesterday") unless it is
                             crate::feed::sort_feed(&mut v);
                             return (v, 0, true, continuation);
                         }
-                    }
-                }
                 let (videos, failed) = crate::feed::refresh(filter, move |d, t| {
                     prog.0.store(d, Ordering::SeqCst);
                     prog.1.store(t, Ordering::SeqCst);

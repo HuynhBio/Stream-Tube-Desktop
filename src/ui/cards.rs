@@ -74,7 +74,7 @@ pub fn branded(v: &VideoItem, cx: &mut App) -> (String, String) {
                     if !REDRAW_PENDING.swap(true, std::sync::atomic::Ordering::SeqCst) {
                         cx.background_executor().timer(std::time::Duration::from_millis(120)).await;
                         REDRAW_PENDING.store(false, std::sync::atomic::Ordering::SeqCst);
-                        let _ = cx.update(|cx| cx.refresh_windows());
+                        cx.update(|cx| cx.refresh_windows());
                     }
                 })
                 .detach();
@@ -89,11 +89,10 @@ pub fn branded(v: &VideoItem, cx: &mut App) -> (String, String) {
 pub fn meta_line(v: &VideoItem) -> String {
     let s = store::settings_snapshot();
     let mut parts = Vec::new();
-    if !s.hide_view_counts {
-        if let Some(vw) = &v.views_text {
+    if !s.hide_view_counts
+        && let Some(vw) = &v.views_text {
             parts.push(vw.clone());
         }
-    }
     if v.is_live {
         if parts.is_empty() {
             parts.push(t("LIVE").into());
@@ -267,7 +266,7 @@ fn ensure_ai_probed(v: &VideoItem, cx: &mut App) {
                     cx.spawn(async move |cx| {
                         cx.background_executor().timer(std::time::Duration::from_millis(120)).await;
                         AI_REDRAW_PENDING.store(false, std::sync::atomic::Ordering::SeqCst);
-                        let _ = cx.update(|cx| cx.refresh_windows());
+                        cx.update(|cx| cx.refresh_windows());
                     })
                     .detach();
                 }
@@ -390,7 +389,7 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
                 let saved_locally = local.is_some();
                 cx.spawn(async move |cx| {
                     let result = blocking(move || crate::api::auth::set_account_playlist_saved(&session, "WL", &id, true)).await;
-                    let _ = cx.update(|cx| match result {
+                    cx.update(|cx| match result {
                         Ok(()) => toast(cx, t("Saved to Watch later")),
                         Err(_) if saved_locally => toast(cx, t("Saved locally. Couldn't save to YouTube Watch later")),
                         Err(_) => toast(cx, t("Couldn't save to that YouTube playlist")),
@@ -480,7 +479,7 @@ fn hide_video(v: &VideoItem, cx: &mut App) {
         }
     });
     let undo_id = id.clone();
-    let undo: Arc<dyn Fn(&mut Window, &mut App)> = Arc::new(move |_window, cx| unhide_video(&undo_id, cx));
+    let undo: WindowAction = Arc::new(move |_window, cx| unhide_video(&undo_id, cx));
     toast_with_actions_for(cx, t("Video hidden"), vec![(t("Undo").into(), undo)], UNDO_TOAST);
     cx.refresh_windows();
 }
@@ -499,7 +498,7 @@ fn not_interested(v: &VideoItem, token: &str, cx: &mut App) {
     let (token, id, title) = (token.to_string(), v.id.clone(), v.title.clone());
     cx.spawn(async move |cx| {
         let result = blocking(move || account.feedback(&token)).await;
-        let _ = cx.update(|cx| match result {
+        cx.update(|cx| match result {
             Ok(()) => {
                 store::update_settings(|s| {
                     if !s.hidden_videos.iter().any(|(i, _)| *i == id) {
@@ -670,12 +669,11 @@ fn video_title(id: impl Into<ElementId>, title: String) -> Stateful<Div> {
 
 pub(crate) fn middle_click_tab(route: Route) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     move |event, window, cx| {
-        if let ClickEvent::Mouse(click) = event {
-            if click.down.button == MouseButton::Middle && click.up.button == MouseButton::Middle {
+        if let ClickEvent::Mouse(click) = event
+            && click.down.button == MouseButton::Middle && click.up.button == MouseButton::Middle {
                 cx.stop_propagation();
                 open_in_new_tab(route.clone(), false, window, cx);
             }
-        }
     }
 }
 
@@ -916,12 +914,12 @@ pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
 }
 
 /// Compact playlist or queue row with its own menu actions.
-pub fn compact_row_with(v: &VideoItem, active: bool, on_click: Option<Arc<dyn Fn(&mut Window, &mut App)>>, extra: impl Into<MenuExtra>, cx: &mut App) -> AnyElement {
+pub fn compact_row_with(v: &VideoItem, active: bool, on_click: Option<WindowAction>, extra: impl Into<MenuExtra>, cx: &mut App) -> AnyElement {
     compact_row(v, size(px(168.), px(94.)), active, on_click, extra, cx)
 }
 
 /// A compact row with its thumbnail at `thumb_size`; `extra` items go into the video's menu.
-pub fn compact_row(v: &VideoItem, thumb_size: Size<Pixels>, active: bool, on_click: Option<Arc<dyn Fn(&mut Window, &mut App)>>, extra: impl Into<MenuExtra>, cx: &mut App) -> AnyElement {
+pub fn compact_row(v: &VideoItem, thumb_size: Size<Pixels>, active: bool, on_click: Option<WindowAction>, extra: impl Into<MenuExtra>, cx: &mut App) -> AnyElement {
     let extra = extra.into();
     let p = pal(cx);
     let (title, thumb) = branded(v, cx);
@@ -1092,7 +1090,7 @@ pub fn sync_subscription(channel_id: String, on: bool, cx: &mut App) {
     cx.spawn(async move |cx| {
         let res = blocking(move || crate::api::auth::subscribe(&channel_id, on)).await;
         if res.is_err() {
-            let _ = cx.update(|cx| toast(cx, t("Couldn't update the subscription on your YouTube account")));
+            cx.update(|cx| toast(cx, t("Couldn't update the subscription on your YouTube account")));
         }
     })
     .detach();

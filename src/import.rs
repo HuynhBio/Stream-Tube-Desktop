@@ -86,11 +86,10 @@ pub fn freetube_blocked_channels(text: &str) -> Vec<(String, String)> {
 fn fill_legacy_names(channels: &mut [(String, String)], known: impl Iterator<Item = (String, String)>) {
     let known: std::collections::HashMap<String, String> = known.collect();
     for (id, name) in channels {
-        if name == id {
-            if let Some(subscribed) = known.get(id) {
+        if name == id
+            && let Some(subscribed) = known.get(id) {
                 *name = subscribed.clone();
             }
-        }
     }
 }
 
@@ -149,13 +148,12 @@ pub fn import_file(path: &Path) -> Result<ImportReport> {
                 let q = part[p..].find('"')?;
                 Some(part[p..p + q].replace("&amp;", "&"))
             };
-            if let Some(url) = get("xmlUrl") {
-                if let Some(id) = url.split("channel_id=").nth(1).map(|s| s.chars().take(24).collect::<String>()) {
+            if let Some(url) = get("xmlUrl")
+                && let Some(id) = url.split("channel_id=").nth(1).map(|s| s.chars().take(24).collect::<String>()) {
                     let name = get("title").or_else(|| get("text")).unwrap_or_else(|| id.clone());
                     store::subscribe(&id, &name, None);
                     rep.subscriptions += 1;
                 }
-            }
         }
         return Ok(rep);
     }
@@ -258,13 +256,12 @@ fn import_json_value(v: &Value, rep: &mut ImportReport) -> Result<()> {
                 store::set_profile_channel(pid, c, true);
             }
         }
-        if let Some(s) = v.get("settings") {
-            if s.is_object() {
+        if let Some(s) = v.get("settings")
+            && s.is_object() {
                 // a backup from another version keeps every setting that still fits
                 let st = store::settings_from_value(s.clone());
                 store::update_settings(|cur| *cur = st);
             }
-        }
         return Ok(());
     }
     // NewPipe subscriptions (entries carry a channel "url"; a one-line FreeTube
@@ -377,15 +374,14 @@ fn import_freetube_line(v: &Value, rep: &mut ImportReport) {
         return;
     }
     // history entry
-    if v.get("timeWatched").is_some() {
-        if let Some(mut vi) = freetube_video(v) {
+    if v.get("timeWatched").is_some()
+        && let Some(mut vi) = freetube_video(v) {
             vi.views_text = v["viewCount"].as_u64().map(|c| format!("{} views", crate::api::json::compact_number(c)));
             store::history_add(&vi);
             let progress = v["watchProgress"].as_f64().unwrap_or(0.0);
             store::history_progress(&vi.id, progress, vi.duration_secs.unwrap_or(0) as f64);
             rep.history += 1;
         }
-    }
 }
 
 pub fn export_backup(path: &Path) -> Result<()> {

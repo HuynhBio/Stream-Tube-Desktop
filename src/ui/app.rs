@@ -96,13 +96,11 @@ fn register_window(window: &Window, app: WeakEntity<AppView>, cx: &mut App) {
 
 pub(crate) fn app_for_window(window: &Window, cx: &App) -> Option<Entity<AppView>> {
     let id = window.window_handle().window_id();
-    if let Some(reg) = cx.try_global::<WindowRegistry>() {
-        if let Some((_, _, weak)) = reg.windows.iter().find(|(wid, _, _)| *wid == id) {
-            if let Some(app) = weak.upgrade() {
+    if let Some(reg) = cx.try_global::<WindowRegistry>()
+        && let Some((_, _, weak)) = reg.windows.iter().find(|(wid, _, _)| *wid == id)
+            && let Some(app) = weak.upgrade() {
                 return Some(app);
             }
-        }
-    }
     cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade())
 }
 
@@ -279,11 +277,13 @@ fn open_window_with_tab(transferred: TransferredTab, bounds: Option<WindowBounds
     }
 }
 
+type TabRectEntry = (Option<Bounds<Pixels>>, Vec<(u64, Bounds<Pixels>)>);
+type TabRectsMap = std::collections::HashMap<WindowId, TabRectEntry>;
+
 // Per-window recorded tab strip bounds and individual `(tab_id, bounds)` rects
 // for live tab reordering and pixel-accurate cross-window merge insertion.
 thread_local! {
-    static TAB_RECTS: std::cell::RefCell<std::collections::HashMap<WindowId, (Option<Bounds<Pixels>>, Vec<(u64, Bounds<Pixels>)>)>> =
-        Default::default();
+    static TAB_RECTS: std::cell::RefCell<TabRectsMap> = Default::default();
 }
 
 /// Current browser-style drag intent determined live from cursor position & window Z-order.
@@ -378,11 +378,10 @@ fn merge_target_for_window(wid: WindowId) -> Option<usize> {
 fn cancel_tab_drag(cx: &mut App) {
     let old = ACTIVE_TAB_DRAG.lock().take();
     if let Some(d) = old {
-        if let TabDragIntent::Merge { target_app, .. } = d.intent {
-            if let Some(app) = target_app.upgrade() {
+        if let TabDragIntent::Merge { target_app, .. } = d.intent
+            && let Some(app) = target_app.upgrade() {
                 app.update(cx, |_, cx| cx.notify());
             }
-        }
         if let Some(app) = d.source_app.upgrade() {
             app.update(cx, |_, cx| cx.notify());
         }
@@ -434,6 +433,8 @@ fn hwnd_of(window: &Window) -> Option<isize> {
     }
 }
 
+type TargetWindowHit = (WindowId, AnyWindowHandle, Entity<AppView>, Point<Pixels>);
+
 /// Finds the topmost other Stream Tube window directly under the mouse cursor, respecting
 /// real OS window Z-order, minimized state, and third-party windows in front.
 /// Returns `(logical_screen_pos, Option<(target_wid, target_handle, target_app, target_local_pos)>)`.
@@ -442,7 +443,7 @@ fn find_target_window_under_cursor(
     local_pos: Point<Pixels>,
     window: &Window,
     cx: &mut App,
-) -> (Point<Pixels>, Option<(WindowId, AnyWindowHandle, Entity<AppView>, Point<Pixels>)>) {
+) -> (Point<Pixels>, Option<TargetWindowHit>) {
     let screen_pos = window.window_bounds().get_bounds().origin + local_pos;
     let others: Vec<(WindowId, AnyWindowHandle, Entity<AppView>)> = cx
         .try_global::<WindowRegistry>()
@@ -692,14 +693,13 @@ pub(crate) fn return_to_player_tab(route: Route, player: &Entity<Player>, window
         let owns = |t: &Tab| t.player.as_ref() == Some(player) || video.as_ref().is_some_and(|v| matches!(&t.route, Route::Watch { id, .. } if id == v));
         let current_owns = a.tabs.get(a.active_tab).and_then(|t| t.player.as_ref()) == Some(player)
             || video.as_ref().is_some_and(|v| matches!(&a.route, Route::Watch { id, .. } if id == v));
-        if !current_owns {
-            if let Some(i) = (0..a.tabs.len()).find(|&i| i != a.active_tab && owns(&a.tabs[i])) {
+        if !current_owns
+            && let Some(i) = (0..a.tabs.len()).find(|&i| i != a.active_tab && owns(&a.tabs[i])) {
                 a.switch_tab(i, window, cx);
                 if a.route == route || video.as_ref().is_some_and(|v| matches!(&a.route, Route::Watch { id, .. } if id == v)) {
                     return;
                 }
             }
-        }
         a.go(route, window, cx);
     });
 }
@@ -913,7 +913,7 @@ pub fn play_previous(window: &mut Window, cx: &mut App) {
 pub struct MenuItem {
     pub icon: &'static str,
     pub label: SharedString,
-    pub action: Arc<dyn Fn(&mut Window, &mut App)>,
+    pub action: WindowAction,
     /// an on/off item: the player menu shows a checkbox at the end of the row
     pub checked: Option<bool>,
     /// a line above this item separates menu groups
@@ -983,13 +983,15 @@ fn menu_belongs_to(window: &Window, cx: &App) -> bool {
     }
 }
 
+type TextSubmitAction = Arc<dyn Fn(String, &mut Window, &mut App)>;
+
 pub enum Dialog {
     SignIn,
     /// signing in to youtube.com in a browser, so watches reach the account
     WebSignIn,
-    SaveToPlaylist(VideoItem),
-    TextPrompt { title: String, placeholder: String, on_submit: Arc<dyn Fn(String, &mut Window, &mut App)> },
-    Confirm { title: String, body: String, confirm: String, on_confirm: Arc<dyn Fn(&mut Window, &mut App)> },
+    SaveToPlaylist(Box<VideoItem>),
+    TextPrompt { title: String, placeholder: String, on_submit: TextSubmitAction },
+    Confirm { title: String, body: String, confirm: String, on_confirm: WindowAction },
     /// a newer version is on GitHub
     Update,
 }
@@ -1026,7 +1028,7 @@ pub fn import_web_cookies(cx: &mut App) {
         let Ok(Ok(Some(paths))) = rx.await else { return };
         let Some(path) = paths.into_iter().next() else { return };
         let res = blocking(move || crate::api::web::import_cookies_txt(&path)).await;
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
                 app.update(cx, |a, cx| {
                     if matches!(a.dialog, Some(Dialog::WebSignIn)) {
@@ -1101,7 +1103,7 @@ fn open_account_menu(pos: Point<Pixels>, window: &mut Window, cx: &mut App) {
             let url = format!("https://www.youtube.com/{}", if h.starts_with('@') { h } else { format!("@{h}") });
             cx.spawn(async move |cx| {
                 let res = blocking(move || innertube::resolve_url(&url)).await;
-                let _ = cx.update(|cx| match res {
+                cx.update(|cx| match res {
                     Ok(innertube::ResolvedUrl::Channel(id)) => {
                         if let Some(w) = cx.active_window() {
                             let _ = w.update(cx, |_, window, cx| navigate(Route::Channel(id), window, cx));
@@ -1119,7 +1121,7 @@ fn open_account_menu(pos: Point<Pixels>, window: &mut Window, cx: &mut App) {
         MenuItem::new("refresh-cw", t("Sync subscriptions"), |_, cx| {
             cx.spawn(async move |cx| {
                 let res = blocking(crate::api::auth::sync_subscriptions).await;
-                let _ = cx.update(|cx| {
+                cx.update(|cx| {
                     match res {
                         Ok((0, 0)) => toast(cx, t("Subscriptions are up to date")),
                         Ok((added, 0)) => toast(cx, tf!("Added {0} subscriptions", added)),
@@ -1157,7 +1159,7 @@ fn open_account_switcher(pos: Point<Pixels>, window: &mut Window, cx: &mut App) 
         items.push(if first { item.divider(true) } else { item });
         first = false;
     }
-    items.push(MenuItem::new("user-plus", t("Add account"), |window, cx| open_sign_in(window, cx)).divider(true));
+    items.push(MenuItem::new("user-plus", t("Add account"), open_sign_in).divider(true));
     items.push(MenuItem::new("log-out", t("Sign out"), |_, cx| sign_out(cx)));
     open_menu(pos, items, window, cx);
 }
@@ -1184,7 +1186,7 @@ fn after_account_change(cx: &mut App) {
         if res.is_ok() {
             let _ = blocking(|| crate::feed::refresh_channel_statuses(true)).await;
         }
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             if res.is_ok() {
                 store::kv_set("subs_synced_at", &crate::api::json::now().to_string());
                 if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
@@ -1204,7 +1206,7 @@ pub fn open_save_dialog(v: VideoItem, window: &mut Window, cx: &mut App) {
         toast(cx, t("Turn off Incognito to save videos to playlists"));
         return;
     }
-    open_dialog(Dialog::SaveToPlaylist(v), window, cx);
+    open_dialog(Dialog::SaveToPlaylist(Box::new(v)), window, cx);
 }
 
 /// The signed-in account's Favorites playlist id, once its playlists have loaded.
@@ -1373,7 +1375,7 @@ mod tab_playback_smoke {
                     });
                     wait_for_playback(&second, 0.5, cx).await?;
                     wait_for_playback(&first, first_time + 0.5, cx).await?;
-                    cx.update(|cx| anyhow::Result::<()>::Ok({
+                    cx.update(|cx| {
                         anyhow::ensure!(first != second, "tabs reused one player");
                         anyhow::ensure!(first.read(cx).mpv().and_then(|p| p.get_string("vid")).as_deref() == Some("no"), "background player still decodes video");
                         window.update(cx, |_, w, cx| app.update(cx, |app, cx| app.switch_tab(0, w, cx)))?;
@@ -1387,10 +1389,11 @@ mod tab_playback_smoke {
                         let engines = tab_players(cx).iter().filter(|p| p.read(cx).has_engine()).count();
                         anyhow::ensure!(engines == 3, "expected three live players, got {engines}");
                         anyhow::ensure!(!second.read(cx).has_engine(), "old background player was not released");
-                    }))?;
+                        anyhow::Result::<()>::Ok(())
+                    })?;
                     Ok(())
                 }.await;
-                let _ = cx.update(|cx| { *finished.borrow_mut() = result; cx.quit(); });
+                cx.update(|cx| { *finished.borrow_mut() = result; cx.quit(); });
             }).detach();
         });
         result.borrow_mut().as_mut().unwrap();
@@ -1428,7 +1431,7 @@ mod watch_page_live {
             }, cx, |window, cx| cx.new(|cx| AppView::new(window, cx))).unwrap();
             cx.spawn(async move |cx| {
                 let r = body(window, app, cx).await;
-                let _ = cx.update(|cx| { *finished.borrow_mut() = r; cx.quit(); });
+                cx.update(|cx| { *finished.borrow_mut() = r; cx.quit(); });
             }).detach();
         });
         result.borrow_mut().as_mut().unwrap();
@@ -1559,7 +1562,7 @@ mod watch_page_live {
                 cx.background_executor().timer(Duration::from_millis(150)).await;
                 if cx.update(|cx| p.read(cx).time > 5.5) { break; }
             }
-            cx.update(|cx| crate::ui::pip::open(cx));
+            cx.update(crate::ui::pip::open);
             cx.background_executor().timer(Duration::from_millis(800)).await;
             let pip = cx.update(|cx| crate::ui::pip::handle(cx)).ok_or_else(|| anyhow::anyhow!("no picture-in-picture window"))?;
             window.update(cx, |_, w, _| w.minimize_window())?;
@@ -1679,7 +1682,7 @@ mod watch_page_live {
                     let page = app.read(cx).page.clone().downcast::<crate::ui::pages::watch::WatchPage>().ok()?;
                     page.read(cx).chat_layout()
                 });
-                let Some((bounds, max, n, offset)) = layout else { continue };
+                let Some((bounds, max, n, _offset)) = layout else { continue };
                 // wait for a scrollable amount of messages and a laid-out frame
                 if n < 25 || bounds.size.height <= px(0.) {
                     eprintln!("waiting: {n} messages, list {:?}, can scroll {:?}", bounds.size, max);
@@ -1718,10 +1721,11 @@ struct SidebarData {
 // dropped out of the frame: the window couldn't be moved until something
 // redrew the page (#286). The top bar records where its regions are, and
 // `Shell`, which renders every frame, adds them again over it.
+type ControlRectEntry = (Vec<(WindowControlArea, Bounds<Pixels>)>, Vec<(WindowControlArea, Bounds<Pixels>)>);
+type ControlRectsMap = std::collections::HashMap<WindowId, ControlRectEntry>;
+
 thread_local! {
-    static CONTROL_RECTS: std::cell::RefCell<
-        std::collections::HashMap<WindowId, (Vec<(WindowControlArea, Bounds<Pixels>)>, Vec<(WindowControlArea, Bounds<Pixels>)>)>,
-    > = std::cell::RefCell::new(std::collections::HashMap::new());
+    static CONTROL_RECTS: std::cell::RefCell<ControlRectsMap> = std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
 /// Fills its parent and records it as a window-control region for `Shell`.
@@ -2099,11 +2103,10 @@ impl AppView {
         if p.read(cx).video.is_none() {
             return;
         }
-        if crate::ui::pip::owner(cx).as_ref() == Some(&p) {
-            if let Some(pip) = crate::ui::pip::handle(cx) {
+        if crate::ui::pip::owner(cx).as_ref() == Some(&p)
+            && let Some(pip) = crate::ui::pip::handle(cx) {
                 let _ = pip.update(cx, |_, window, cx| crate::ui::pip::close(window, cx));
             }
-        }
         p.update(cx, |p, cx| p.stop(cx));
         self.explicit_miniplayer = false;
     }
@@ -2172,11 +2175,10 @@ impl AppView {
     }
 
     fn current_player(&self, _cx: &App) -> Entity<Player> {
-        if self.independent_tab_playback {
-            if let Some(p) = self.tabs.get(self.active_tab).and_then(|t| t.player.clone()) {
+        if self.independent_tab_playback
+            && let Some(p) = self.tabs.get(self.active_tab).and_then(|t| t.player.clone()) {
                 return p;
             }
-        }
         self.window_player.clone()
     }
 
@@ -2247,11 +2249,10 @@ impl AppView {
         subs.push(cx.subscribe_in(&dialog_input, window, |this: &mut Self, state, ev: &InputEvent, window, cx| {
             if let InputEvent::PressEnter { .. } = ev {
                 let v = state.read(cx).value().to_string();
-                if let Some(Dialog::TextPrompt { on_submit, .. }) = this.dialog.take() {
-                    if !v.trim().is_empty() {
+                if let Some(Dialog::TextPrompt { on_submit, .. }) = this.dialog.take()
+                    && !v.trim().is_empty() {
                         on_submit(v.trim().to_string(), window, cx);
                     }
-                }
                 cx.notify();
             }
         }));
@@ -2356,10 +2357,7 @@ impl AppView {
         }));
         window.on_window_should_close(cx, |window, cx| {
             crate::save_window_bounds(window, cx);
-            if main_window_count(cx) <= 1 && hide_to_tray(window) {
-                return false;
-            }
-            true
+            !(main_window_count(cx) <= 1 && hide_to_tray(window))
         });
         let mini_view = cx.new(|cx| PlayerView::new(p.clone(), true, cx));
         if is_primary {
@@ -2615,7 +2613,7 @@ impl AppView {
                             return;
                         }
                         // bring the account's history and subscriptions to this device
-                        let _ = cx.update(|cx| super::history::refresh_current(cx, false));
+                        cx.update(|cx| super::history::refresh_current(cx, false));
                         let _ = blocking(auth::sync_search_history).await;
                         let res = blocking(auth::sync_subscriptions).await;
                         let _ = blocking(|| crate::feed::refresh_channel_statuses(true)).await;
@@ -2911,11 +2909,10 @@ impl AppView {
         let active_player = player(cx);
         let mut players: Vec<Entity<Player>> = vec![active_player];
         for tab in &self.tabs {
-            if let Some(p) = &tab.player {
-                if !players.contains(p) {
+            if let Some(p) = &tab.player
+                && !players.contains(p) {
                     players.push(p.clone());
                 }
-            }
         }
         for p in players {
             p.update(cx, |pl, cx| pl.stop(cx));
@@ -3239,19 +3236,18 @@ impl AppView {
         let playing = self.current_player(cx).read(cx).video.as_ref().map(|v| v.id.clone());
         let mut stale = matches!(&self.route, Route::Watch { id, .. } if playing.as_deref() != Some(id.as_str()));
         if self.independent_tab_playback {
-            if stale {
-                if let Some(id) = playing.as_ref() {
+            if stale
+                && let Some(id) = playing.as_ref() {
                     self.route = Route::Watch { id: id.clone(), playlist: None, start: None };
                 }
-            }
             stale |= matches!(&self.route, Route::Shorts(_)) && playing.is_none();
         }
         if stale {
             let cur_player = self.current_player(cx);
             // put back this tab's queue (the watch page keeps a queue its video is in)
             // and carry on where it left off
-            if let (Route::Watch { id, start, .. }, Some((vid, queue, pos, time))) = (&mut self.route, next.playback) {
-                if *id == vid {
+            if let (Route::Watch { id, start, .. }, Some((vid, queue, pos, time))) = (&mut self.route, next.playback)
+                && *id == vid {
                     if queue.iter().any(|v| v.id == vid) {
                         cur_player.update(cx, |p, _| p.replace_queue(queue, pos));
                     }
@@ -3259,18 +3255,16 @@ impl AppView {
                         *start = Some(time);
                     }
                 }
-            }
         }
         let reused_page = next.page.is_some() && !stale;
         self.page = match next.page {
             Some(p) if !stale => p,
             _ => build_page(&self.route.clone(), window, cx),
         };
-        if matches!(self.route, Route::Shorts(_)) {
-            if let Ok(page) = self.page.clone().downcast::<shorts::ShortsPage>() {
+        if matches!(self.route, Route::Shorts(_))
+            && let Ok(page) = self.page.clone().downcast::<shorts::ShortsPage>() {
                 page.update(cx, |page, cx| page.resume(cx));
             }
-        }
         crate::ui::slot::clear_slot(window, cx);
         if reused_page {
             // Invalidate the cached page so `player_slot` re-runs its prepaint canvas on this window.
@@ -3337,11 +3331,10 @@ impl AppView {
         let closed_video = tab.playback.as_ref().map(|(id, ..)| id.clone());
         let had_own_player = tab.player.is_some();
         if let Some(player) = tab.player {
-            if crate::ui::pip::owner(cx).as_ref() == Some(&player) {
-                if let Some(pip) = crate::ui::pip::handle(cx) {
+            if crate::ui::pip::owner(cx).as_ref() == Some(&player)
+                && let Some(pip) = crate::ui::pip::handle(cx) {
                     let _ = pip.update(cx, |_, window, cx| crate::ui::pip::close(window, cx));
                 }
-            }
             player.update(cx, |p, cx| p.release_tab_engine(cx));
         }
         // A shared player has no player on the tab: when the closed tab owned the
@@ -3650,8 +3643,8 @@ impl AppView {
                     .unwrap_or((px(0.), px(56. + TAB_BAR_HEIGHT + 38.)));
                 let in_band = pos.y >= top && pos.y <= bottom && pos.x >= px(-24.) && pos.x <= vp.width + px(24.);
                 let mut swap = None;
-                if in_band {
-                    if let Some(cur_idx) = self.tabs.iter().position(|t| t.id == drag.tab_id) {
+                if in_band
+                    && let Some(cur_idx) = self.tabs.iter().position(|t| t.id == drag.tab_id) {
                         for (other_id, b) in rects {
                             if *other_id == drag.tab_id {
                                 continue;
@@ -3668,7 +3661,6 @@ impl AppView {
                             }
                         }
                     }
-                }
                 (in_band, swap)
             });
 
@@ -3685,11 +3677,10 @@ impl AppView {
         }
 
         *ACTIVE_TAB_DRAG.lock() = Some(drag);
-        if let Some(prev) = prev_merge_app {
-            if next_merge_app.as_ref() != Some(&prev) {
+        if let Some(prev) = prev_merge_app
+            && next_merge_app.as_ref() != Some(&prev) {
                 prev.update(cx, |_, cx| cx.notify());
             }
-        }
         if let Some(next) = next_merge_app {
             next.update(cx, |_, cx| cx.notify());
         }
@@ -3705,11 +3696,10 @@ impl AppView {
         if drag.source_window != self.window_id {
             return;
         }
-        if let TabDragIntent::Merge { target_app, .. } = &drag.intent {
-            if let Some(app) = target_app.upgrade() {
+        if let TabDragIntent::Merge { target_app, .. } = &drag.intent
+            && let Some(app) = target_app.upgrade() {
                 app.update(cx, |_, cx| cx.notify());
             }
-        }
         window.refresh();
         cx.notify();
         if !drag.active {
@@ -3770,7 +3760,7 @@ impl AppView {
                     }
                 };
                 if still_pending.is_some() && can_detach {
-                    let _ = cx.update(|cx| {
+                    cx.update(|cx| {
                         let _ = src_handle.update(cx, |_, w, cx| {
                             if let Some(app) = src_app.upgrade() {
                                 app.update(cx, |a, cx| a.detach_tab_at(tab_id, None, w, cx));
@@ -4853,14 +4843,12 @@ impl AppView {
         if typing_other {
             return;
         }
-        if !m.control && !m.platform && !m.alt && matches!(self.route, Route::Shorts(_)) {
-            if let Some(page) = self.page.clone().downcast::<shorts::ShortsPage>().ok() {
-                if k == "down" || k == "up" {
+        if !m.control && !m.platform && !m.alt && matches!(self.route, Route::Shorts(_))
+            && let Ok(page) = self.page.clone().downcast::<shorts::ShortsPage>()
+                && (k == "down" || k == "up") {
                     page.update(cx, |s, cx| s.step(if k == "down" { 1 } else { -1 }, cx));
                     return;
                 }
-            }
-        }
         // scrolling from the keyboard: PageUp/PageDown everywhere; the arrows,
         // Home/End and Space too on pages without a big player (on the watch page
         // they seek, change the volume and pause)
@@ -5291,8 +5279,8 @@ impl AppView {
         };
         // tick the YouTube playlists that already hold the video, also when it was
         // added on youtube.com (#336)
-        if self.yt_playlists.is_some() && self.yt_membership_for.as_deref() != Some(video.id.as_str()) {
-            if let Some(session) = self.yt_playlist_session.clone() {
+        if self.yt_playlists.is_some() && self.yt_membership_for.as_deref() != Some(video.id.as_str())
+            && let Some(session) = self.yt_playlist_session.clone() {
                 let vid = video.id.clone();
                 self.yt_membership_for = Some(vid.clone());
                 cx.spawn(async move |this, cx| {
@@ -5311,7 +5299,6 @@ impl AppView {
                 })
                 .detach();
             }
-        }
         let Some(Dialog::SaveToPlaylist(video)) = &self.dialog else { return };
         let Some(playlist) = self.yt_playlists.as_deref().and_then(account_favorites) else { return };
         if self.favorite_membership.as_ref().is_none_or(|favorite| favorite.video != video.id || favorite.playlist != playlist.id) {
@@ -5392,12 +5379,11 @@ impl AppView {
 
     fn middle_click_new_tab(route: Route, cx: &mut Context<Self>) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         cx.listener(move |this, event: &ClickEvent, window, cx| {
-            if let ClickEvent::Mouse(click) = event {
-                if click.down.button == MouseButton::Middle && click.up.button == MouseButton::Middle {
+            if let ClickEvent::Mouse(click) = event
+                && click.down.button == MouseButton::Middle && click.up.button == MouseButton::Middle {
                     cx.stop_propagation();
                     this.new_tab(route.clone(), false, window, cx);
                 }
-            }
         })
     }
 
@@ -5899,7 +5885,7 @@ impl AppView {
                     let (right, bottom, w) = if d.resize {
                         // the edge moved furthest decides (the top edge in width units)
                         let delta = if dx.abs() >= (dy * 16.0 / 9.0).abs() { dx } else { dy * 16.0 / 9.0 };
-                        let w = (d.w - delta).clamp(MINI_MIN_W, (vw - d.right - 8.0).max(MINI_MIN_W).min(MINI_MAX_W));
+                        let w = (d.w - delta).clamp(MINI_MIN_W, (vw - d.right - 8.0).clamp(MINI_MIN_W, MINI_MAX_W));
                         (d.right, d.bottom, w)
                     } else {
                         (d.right - dx, d.bottom - dy, d.w)
@@ -6308,11 +6294,10 @@ impl AppView {
                     }))).child(
                         pill("dlg-ok", None, "Create", cx).bg(p.link).text_color(white()).on_click(cx.listener(|this, _, window, cx| {
                             let v = this.dialog_input.read(cx).value().to_string();
-                            if let Some(Dialog::TextPrompt { on_submit, .. }) = this.dialog.take() {
-                                if !v.trim().is_empty() {
+                            if let Some(Dialog::TextPrompt { on_submit, .. }) = this.dialog.take()
+                                && !v.trim().is_empty() {
                                     on_submit(v.trim().to_string(), window, cx);
                                 }
-                            }
                             cx.notify();
                         })),
                     ),
@@ -6478,17 +6463,15 @@ impl Render for AppView {
         }
         self.sync_account_playlists(cx);
         self.sync_favorite_membership(cx);
-        if let Some(id) = self.pending_watch_sync.take() {
-            if let Route::Watch { id: cur, playlist, .. } = &self.route {
-                if *cur != id {
+        if let Some(id) = self.pending_watch_sync.take()
+            && let Route::Watch { id: cur, playlist, .. } = &self.route
+                && *cur != id {
                     let r = Route::Watch { id, playlist: playlist.clone(), start: None };
                     let page = build_page(&r, window, cx);
                     let old = std::mem::replace(&mut self.route, r);
                     let old_page = std::mem::replace(&mut self.page, page);
                     self.history.push((old, old_page));
                 }
-            }
-        }
         let p = pal(cx);
         let is_watch = matches!(self.route, Route::Watch { .. });
         let is_shorts = matches!(self.route, Route::Shorts(_));
@@ -6696,12 +6679,11 @@ pub fn toggle_maximize(window: &mut Window) {
         unsafe extern "system" {
             fn ShowWindowAsync(hwnd: isize, cmd: i32) -> i32;
         }
-        if let Ok(h) = HasWindowHandle::window_handle(&*window) {
-            if let RawWindowHandle::Win32(w) = h.as_raw() {
+        if let Ok(h) = HasWindowHandle::window_handle(&*window)
+            && let RawWindowHandle::Win32(w) = h.as_raw() {
                 const SW_RESTORE: i32 = 9;
                 unsafe { ShowWindowAsync(w.hwnd.get(), SW_RESTORE) };
             }
-        }
     }
 }
 
@@ -6743,12 +6725,11 @@ pub fn restore_window(window: &mut Window) {
         unsafe extern "system" {
             fn ShowWindowAsync(hwnd: isize, cmd: i32) -> i32;
         }
-        if let Ok(h) = HasWindowHandle::window_handle(&*window) {
-            if let RawWindowHandle::Win32(w) = h.as_raw() {
+        if let Ok(h) = HasWindowHandle::window_handle(&*window)
+            && let RawWindowHandle::Win32(w) = h.as_raw() {
                 const SW_RESTORE: i32 = 9;
                 unsafe { ShowWindowAsync(w.hwnd.get(), SW_RESTORE) };
             }
-        }
     }
 }
 
@@ -6860,11 +6841,10 @@ pub fn reveal_in_folder(path: &str, cx: &mut App) {
         // GPUI's thread, so it runs on its own thread with its own COM apartment.
         let path = path.to_path_buf();
         let _ = std::thread::Builder::new().name("reveal-in-folder".into()).spawn(move || {
-            if !select_in_explorer(&path) {
-                if let Some(folder) = path.parent() {
+            if !select_in_explorer(&path)
+                && let Some(folder) = path.parent() {
                     let _ = open::that(folder);
                 }
-            }
         });
     }
     #[cfg(not(windows))]
@@ -6937,11 +6917,10 @@ fn window_minimized(window: &Window) -> bool {
         unsafe extern "system" {
             fn IsIconic(hwnd: isize) -> i32;
         }
-        if let Ok(h) = HasWindowHandle::window_handle(window) {
-            if let RawWindowHandle::Win32(w) = h.as_raw() {
+        if let Ok(h) = HasWindowHandle::window_handle(window)
+            && let RawWindowHandle::Win32(w) = h.as_raw() {
                 return unsafe { IsIconic(w.hwnd.get()) } != 0;
             }
-        }
         false
     }
     #[cfg(not(windows))]

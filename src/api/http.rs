@@ -96,11 +96,10 @@ impl NetworkAgent {
             return current.agent.clone();
         }
         let mut builder = configure(ureq::Agent::config_builder()).ip_family(family);
-        if !settings.proxy.trim().is_empty() {
-            if let Ok(proxy) = ureq::Proxy::new(&settings.proxy) {
+        if !settings.proxy.trim().is_empty()
+            && let Ok(proxy) = ureq::Proxy::new(&settings.proxy) {
                 builder = builder.proxy(Some(proxy));
             }
-        }
         let agent = builder.build().new_agent();
         cached.push(CachedAgent {
             family,
@@ -119,110 +118,6 @@ fn agent() -> ureq::Agent {
             .http_status_as_error(false)
             .user_agent(BROWSER_UA)
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{IpFamily, NetworkAgent};
-    use crate::store::Settings;
-
-    #[test]
-    fn changes_address_family_after_the_first_request() {
-        let cache = NetworkAgent::new();
-        let mut settings = Settings {
-            ipv4_only: true,
-            ..Settings::default()
-        };
-        let initial = cache.get(&settings, |builder| builder);
-        assert_eq!(initial.config().ip_family(), IpFamily::Ipv4Only);
-
-        settings.ipv4_only = false;
-        let updated = cache.get(&settings, |builder| builder);
-        assert_eq!(updated.config().ip_family(), IpFamily::Any);
-        assert_eq!(initial.config().ip_family(), IpFamily::Ipv4Only);
-
-        settings.ipv4_only = true;
-        let restored = cache.get(&settings, |builder| builder);
-        assert_eq!(restored.config().ip_family(), IpFamily::Ipv4Only);
-    }
-
-    #[test]
-    fn reads_the_address_family_a_stream_url_is_bound_to() {
-        use super::family_of_url;
-        assert_eq!(family_of_url("https://r1.googlevideo.com/videoplayback?expire=1&ip=90.231.8.221&id=x"), Some(IpFamily::Ipv4Only));
-        assert_eq!(family_of_url("https://r1.googlevideo.com/videoplayback?ip=2a02%3A1234%3A%3A1&id=x"), Some(IpFamily::Ipv6Only));
-        assert_eq!(family_of_url("https://manifest.googlevideo.com/api/manifest/hls_variant/expire/1/ip/2a02:1234::1/id/x/file/index.m3u8"), Some(IpFamily::Ipv6Only));
-        assert_eq!(family_of_url("https://manifest.googlevideo.com/api/manifest/hls_playlist/ip/90.231.8.221/itag/96/index.m3u8"), Some(IpFamily::Ipv4Only));
-        assert_eq!(family_of_url("https://www.youtube.com/api/timedtext?v=x&lang=en"), None);
-        assert_eq!(family_of_url("https://example.com/?skip=1"), None);
-    }
-
-    #[test]
-    #[ignore = "streams a local response for over 30 seconds"]
-    fn slow_download_can_keep_making_progress() {
-        use std::io::{BufRead, BufReader, Write};
-        use std::net::{Ipv4Addr, TcpListener};
-        use std::time::Duration;
-
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let url = format!("http://{}/download", listener.local_addr().unwrap());
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-            let mut request = BufReader::new(&mut stream);
-            let mut line = String::new();
-            loop {
-                line.clear();
-                assert!(request.read_line(&mut line).unwrap() > 0);
-                if line == "\r\n" {
-                    break;
-                }
-            }
-            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\ns").unwrap();
-            for byte in b"low!" {
-                std::thread::sleep(Duration::from_secs(8));
-                stream.write_all(&[*byte]).unwrap();
-            }
-        });
-        let mut bytes = Vec::new();
-        let mut progress = 0;
-        super::download_to(&url, &mut bytes, |done, total| {
-            assert_eq!(total, Some(5));
-            assert!(done > progress);
-            progress = done;
-            true
-        }).unwrap();
-        server.join().unwrap();
-        assert_eq!(bytes, b"slow!");
-        assert_eq!(progress, 5);
-    }
-
-    #[test]
-    fn tracking_requests_do_not_follow_redirects() {
-        use std::io::{BufRead, BufReader, Write};
-        use std::net::TcpListener;
-        use std::time::Duration;
-
-        let destination = TcpListener::bind("127.0.0.1:0").unwrap();
-        destination.set_nonblocking(true).unwrap();
-        let redirect = TcpListener::bind("127.0.0.1:0").unwrap();
-        let target = destination.local_addr().unwrap();
-        let url = format!("http://{}/stats", redirect.local_addr().unwrap());
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = redirect.accept().unwrap();
-            stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-            for line in BufReader::new(&stream).lines() {
-                if line.unwrap().is_empty() {
-                    break;
-                }
-            }
-            write!(stream, "HTTP/1.1 302 Found\r\nLocation: http://{target}/other\r\nContent-Length: 0\r\n\r\n").unwrap();
-        });
-        let status = super::tracking_status(&url, &[("Cookie", "test=synthetic")]).unwrap();
-        assert_eq!(status, 302);
-        server.join().unwrap();
-        assert_eq!(destination.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
-    }
 }
 
 pub fn get_bytes(url: &str, headers: &[(&str, &str)]) -> Result<Vec<u8>> {
@@ -397,4 +292,108 @@ pub fn urldecode(s: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{IpFamily, NetworkAgent};
+    use crate::store::Settings;
+
+    #[test]
+    fn changes_address_family_after_the_first_request() {
+        let cache = NetworkAgent::new();
+        let mut settings = Settings {
+            ipv4_only: true,
+            ..Settings::default()
+        };
+        let initial = cache.get(&settings, |builder| builder);
+        assert_eq!(initial.config().ip_family(), IpFamily::Ipv4Only);
+
+        settings.ipv4_only = false;
+        let updated = cache.get(&settings, |builder| builder);
+        assert_eq!(updated.config().ip_family(), IpFamily::Any);
+        assert_eq!(initial.config().ip_family(), IpFamily::Ipv4Only);
+
+        settings.ipv4_only = true;
+        let restored = cache.get(&settings, |builder| builder);
+        assert_eq!(restored.config().ip_family(), IpFamily::Ipv4Only);
+    }
+
+    #[test]
+    fn reads_the_address_family_a_stream_url_is_bound_to() {
+        use super::family_of_url;
+        assert_eq!(family_of_url("https://r1.googlevideo.com/videoplayback?expire=1&ip=90.231.8.221&id=x"), Some(IpFamily::Ipv4Only));
+        assert_eq!(family_of_url("https://r1.googlevideo.com/videoplayback?ip=2a02%3A1234%3A%3A1&id=x"), Some(IpFamily::Ipv6Only));
+        assert_eq!(family_of_url("https://manifest.googlevideo.com/api/manifest/hls_variant/expire/1/ip/2a02:1234::1/id/x/file/index.m3u8"), Some(IpFamily::Ipv6Only));
+        assert_eq!(family_of_url("https://manifest.googlevideo.com/api/manifest/hls_playlist/ip/90.231.8.221/itag/96/index.m3u8"), Some(IpFamily::Ipv4Only));
+        assert_eq!(family_of_url("https://www.youtube.com/api/timedtext?v=x&lang=en"), None);
+        assert_eq!(family_of_url("https://example.com/?skip=1"), None);
+    }
+
+    #[test]
+    #[ignore = "streams a local response for over 30 seconds"]
+    fn slow_download_can_keep_making_progress() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::{Ipv4Addr, TcpListener};
+        use std::time::Duration;
+
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let url = format!("http://{}/download", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            let mut request = BufReader::new(&mut stream);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                assert!(request.read_line(&mut line).unwrap() > 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\ns").unwrap();
+            for byte in b"low!" {
+                std::thread::sleep(Duration::from_secs(8));
+                stream.write_all(&[*byte]).unwrap();
+            }
+        });
+        let mut bytes = Vec::new();
+        let mut progress = 0;
+        super::download_to(&url, &mut bytes, |done, total| {
+            assert_eq!(total, Some(5));
+            assert!(done > progress);
+            progress = done;
+            true
+        }).unwrap();
+        server.join().unwrap();
+        assert_eq!(bytes, b"slow!");
+        assert_eq!(progress, 5);
+    }
+
+    #[test]
+    fn tracking_requests_do_not_follow_redirects() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let destination = TcpListener::bind("127.0.0.1:0").unwrap();
+        destination.set_nonblocking(true).unwrap();
+        let redirect = TcpListener::bind("127.0.0.1:0").unwrap();
+        let target = destination.local_addr().unwrap();
+        let url = format!("http://{}/stats", redirect.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = redirect.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            for line in BufReader::new(&stream).lines() {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            write!(stream, "HTTP/1.1 302 Found\r\nLocation: http://{target}/other\r\nContent-Length: 0\r\n\r\n").unwrap();
+        });
+        let status = super::tracking_status(&url, &[("Cookie", "test=synthetic")]).unwrap();
+        assert_eq!(status, 302);
+        server.join().unwrap();
+        assert_eq!(destination.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+    }
 }

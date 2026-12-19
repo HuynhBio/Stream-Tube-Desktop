@@ -96,8 +96,10 @@ pub fn bump_status_generation() {
     STATUS_GENERATION.fetch_add(1, Ordering::Relaxed);
 }
 
-fn observed_feed() -> &'static RwLock<HashMap<String, (Vec<VideoItem>, i64)>> {
-    static MAP: OnceLock<RwLock<HashMap<String, (Vec<VideoItem>, i64)>>> = OnceLock::new();
+type ObservedFeedMap = HashMap<String, (Vec<VideoItem>, i64)>;
+
+fn observed_feed() -> &'static RwLock<ObservedFeedMap> {
+    static MAP: OnceLock<RwLock<ObservedFeedMap>> = OnceLock::new();
     MAP.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
@@ -340,14 +342,13 @@ pub fn refresh_channel_statuses(force: bool) -> bool {
         LAST_STATUS_REFRESH.store(now, Ordering::Relaxed);
         // new uploads: the account's feed when signed in, else the local per-channel feed
         let mut from_account = false;
-        if crate::api::auth::signed_in() {
-            if let Ok((mut vids, _)) = crate::api::auth::subscriptions_videos(2) {
+        if crate::api::auth::signed_in()
+            && let Ok((mut vids, _)) = crate::api::auth::subscriptions_videos(2) {
                 sort_feed(&mut vids);
                 ingest_videos(&vids);
                 from_account = true;
                 updated = true;
             }
-        }
         if !from_account {
             let subs = store::subscriptions();
             let stale = subs.iter().any(|s| {
@@ -438,11 +439,10 @@ pub fn cached_feed(channel_filter: Option<&[String]>) -> (Vec<VideoItem>, Option
     let mut all = Vec::new();
     let mut oldest: Option<i64> = None;
     for s in subs {
-        if let Some(f) = channel_filter {
-            if !f.contains(&s.channel_id) {
+        if let Some(f) = channel_filter
+            && !f.contains(&s.channel_id) {
                 continue;
             }
-        }
         if let Some((vids, at)) = store::feed_cache_get(&s.channel_id) {
             oldest = Some(oldest.map_or(at, |o: i64| o.min(at)));
             all.extend(vids);
@@ -453,7 +453,7 @@ pub fn cached_feed(channel_filter: Option<&[String]>) -> (Vec<VideoItem>, Option
 }
 
 pub fn sort_feed(v: &mut Vec<VideoItem>) {
-    v.sort_by(|a, b| b.published_ts.unwrap_or(0).cmp(&a.published_ts.unwrap_or(0)));
+    v.sort_by_key(|a| std::cmp::Reverse(a.published_ts.unwrap_or(0)));
     let mut seen = std::collections::HashSet::new();
     v.retain(|x| seen.insert(x.id.clone()));
 }
@@ -461,8 +461,8 @@ pub fn sort_feed(v: &mut Vec<VideoItem>) {
 fn fetch_channel(sub: &Subscription, full: bool, shorts: bool, live: bool) -> Option<Vec<VideoItem>> {
     let mut out: Vec<VideoItem> = Vec::new();
     let mut ok = false;
-    if full {
-        if let Ok(p) = innertube::channel(&sub.channel_id, Some(VIDEOS_TAB)) {
+    if full
+        && let Ok(p) = innertube::channel(&sub.channel_id, Some(VIDEOS_TAB)) {
             ok = true;
             // refresh name/avatar in subscription list
             if !p.info.name.is_empty() {
@@ -475,8 +475,8 @@ fn fetch_channel(sub: &Subscription, full: bool, shorts: bool, live: bool) -> Op
                 _ => None,
             }));
             for (tab, flag) in [(SHORTS_TAB, shorts), (LIVE_TAB, live)] {
-                if flag {
-                    if let Ok(t) = innertube::channel(&sub.channel_id, Some(tab)) {
+                if flag
+                    && let Ok(t) = innertube::channel(&sub.channel_id, Some(tab)) {
                         if tab == LIVE_TAB {
                             // the channel's own Live tab: what it says is what's live now
                             let videos = t.page.items.iter().filter_map(|i| match i {
@@ -500,19 +500,16 @@ fn fetch_channel(sub: &Subscription, full: bool, shorts: bool, live: bool) -> Op
                             _ => None,
                         }));
                     }
-                }
             }
         }
-    }
-    if !ok {
-        if let Ok((_, vids)) = services::channel_rss(&sub.channel_id) {
+    if !ok
+        && let Ok((_, vids)) = services::channel_rss(&sub.channel_id) {
             ok = true;
             out = vids;
             if !shorts {
                 out.retain(|v| !v.is_short);
             }
         }
-    }
     if !ok {
         return None;
     }

@@ -36,11 +36,10 @@ static PLAYER: Mutex<Option<(Arc<Player>, Instant)>> = Mutex::new(None);
 
 /// The current player script, cached for an hour.
 pub fn player() -> Result<Arc<Player>> {
-    if let Some((p, t)) = PLAYER.lock().clone() {
-        if t.elapsed() < Duration::from_secs(3600) {
+    if let Some((p, t)) = PLAYER.lock().clone()
+        && t.elapsed() < Duration::from_secs(3600) {
             return Ok(p);
         }
-    }
     let api = http::get_text("https://www.youtube.com/iframe_api")?;
     let id = player_id(&api).ok_or_else(|| anyhow!("no player id in iframe_api"))?;
     let known = PLAYER.lock().clone().map(|(p, _)| p).filter(|p| p.id == id);
@@ -120,11 +119,10 @@ static RUNTIME: Mutex<Option<(Option<Runtime>, Instant)>> = Mutex::new(None);
 /// one is found, else the built-in engine. A miss is rechecked after a minute
 /// so installing one takes effect without a restart.
 pub fn runtime() -> Runtime {
-    if let Some((r, t)) = RUNTIME.lock().clone() {
-        if r.is_some() || t.elapsed() < Duration::from_secs(60) {
+    if let Some((r, t)) = RUNTIME.lock().clone()
+        && (r.is_some() || t.elapsed() < Duration::from_secs(60)) {
             return r.unwrap_or_else(Runtime::embedded);
         }
-    }
     let found = find_runtime();
     *RUNTIME.lock() = Some((found.clone(), Instant::now()));
     found.unwrap_or_else(Runtime::embedded)
@@ -220,11 +218,10 @@ static SCRIPTS: Mutex<Option<(Scripts, Instant)>> = Mutex::new(None);
 /// less than a week old, otherwise the latest release (the old copy is kept
 /// when the download fails).
 fn scripts() -> Result<Scripts> {
-    if let Some((s, t)) = SCRIPTS.lock().clone() {
-        if t.elapsed() < Duration::from_secs(24 * 3600) {
+    if let Some((s, t)) = SCRIPTS.lock().clone()
+        && t.elapsed() < Duration::from_secs(24 * 3600) {
             return Ok(s);
         }
-    }
     let dir = crate::store::data_dir().join("ejs");
     let _ = std::fs::create_dir_all(&dir);
     let load = |name: &str| -> Result<String> {
@@ -234,11 +231,10 @@ fn scripts() -> Result<Scripts> {
             .ok()
             .and_then(|m| m.elapsed().ok())
             .is_some_and(|age| age < SCRIPT_MAX_AGE);
-        if fresh {
-            if let Ok(s) = std::fs::read_to_string(&path) {
+        if fresh
+            && let Ok(s) = std::fs::read_to_string(&path) {
                 return Ok(s);
             }
-        }
         match http::get_text(&format!("{EJS_RELEASE}/{name}")) {
             Ok(code) if code.contains("jsc") || code.len() > 1000 => {
                 let _ = std::fs::write(&path, &code);

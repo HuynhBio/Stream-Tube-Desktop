@@ -102,11 +102,10 @@ pub(crate) fn flush_watch_history(cx: &mut App) {
     player::controller::player(cx).update(cx, |p, _| p.finish_playback_history());
     // The network worker does not depend on the UI thread. GPUI only allows
     // 200 ms for async quit handlers, so wait here with a bounded exit delay.
-    if let Some(pending) = api::web::pending_reports() {
-        if pending.recv_timeout(std::time::Duration::from_secs(2)).is_err() {
+    if let Some(pending) = api::web::pending_reports()
+        && pending.recv_timeout(std::time::Duration::from_secs(2)).is_err() {
             eprintln!("streamtube: YouTube watch reports did not finish before exit");
         }
-    }
 }
 
 fn main() {
@@ -186,7 +185,7 @@ fn main() {
                 cx.spawn(async move |cx| {
                     use futures::StreamExt;
                     while let Some(arg) = rx.next().await {
-                        let _ = cx.update(|cx| {
+                        cx.update(|cx| {
                             if arg == "--new-window" {
                                 ui::app::open_new_window(ui::app::Route::Home, false, None, cx);
                                 return;

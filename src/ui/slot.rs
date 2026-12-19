@@ -137,8 +137,7 @@ impl Element for SlotFollower {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        let mut style = Style::default();
-        style.position = Position::Absolute;
+        let mut style = Style { position: Position::Absolute, ..Default::default() };
         style.inset.top = px(0.).into();
         style.inset.left = px(0.).into();
         (window.request_layout(style, [], cx), ())

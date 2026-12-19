@@ -172,7 +172,7 @@ pub fn check_now(manual: bool, cx: &mut App) {
     cx.spawn(async move |cx| {
         let res = blocking(check).await;
         BUSY.store(false, Ordering::SeqCst);
-        let _ = cx.update(|cx| match res {
+        cx.update(|cx| match res {
             Ok(Some(rel)) => {
                 let skipped = store::kv_get("update_skip").as_deref() == Some(rel.tag.as_str());
                 set_status(Status::Available(rel.clone()), cx);
@@ -213,7 +213,7 @@ pub fn check_on_startup(cx: &mut App) {
     }
     cx.spawn(async move |cx| {
         cx.background_executor().timer(std::time::Duration::from_secs(6)).await;
-        let _ = cx.update(|cx| check_now(false, cx));
+        cx.update(|cx| check_now(false, cx));
     })
     .detach();
 }

@@ -101,10 +101,10 @@ impl PlaylistPage {
             .filter(|(_, v)| q.is_empty() || v.title.to_lowercase().contains(&q) || v.channel_name.to_lowercase().contains(&q))
             .collect();
         match self.sort {
-            1 => v.sort_by(|a, b| a.1.title.to_lowercase().cmp(&b.1.title.to_lowercase())),
-            2 => v.sort_by(|a, b| b.1.duration_secs.unwrap_or(0).cmp(&a.1.duration_secs.unwrap_or(0))),
+            1 => v.sort_by_key(|a| a.1.title.to_lowercase()),
+            2 => v.sort_by_key(|a| std::cmp::Reverse(a.1.duration_secs.unwrap_or(0))),
             3 => v.sort_by(|a, b| a.1.duration_secs.unwrap_or(u64::MAX).cmp(&b.1.duration_secs.unwrap_or(u64::MAX))),
-            4 => v.sort_by(|a, b| a.1.channel_name.to_lowercase().cmp(&b.1.channel_name.to_lowercase())),
+            4 => v.sort_by_key(|a| a.1.channel_name.to_lowercase()),
             _ => {}
         }
         v

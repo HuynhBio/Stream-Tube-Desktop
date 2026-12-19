@@ -200,27 +200,25 @@ impl HistoryPage {
             let id2 = id.clone();
             let res = blocking(move || account.remove(&id2, &token)).await;
             if res.is_ok() {
-                let _ = cx.update(|cx| {
+                cx.update(|cx| {
                     cx.default_global::<Watched>().0.remove(&id);
                     crate::ui::app::refresh_all_pages(cx);
                 });
             }
             let _ = this.update(cx, |t, cx| match res {
                 Ok(()) => {
-                    if t.account.as_ref().map(Account::key) == Some(key) {
-                        if let Some(Load::Ready(list)) = &mut t.yt {
+                    if t.account.as_ref().map(Account::key) == Some(key)
+                        && let Some(Load::Ready(list)) = &mut t.yt {
                             list.retain(|entry| entry.video.id != id);
                         }
-                    }
                     toast(cx, translate("Removed from watch history"));
                     cx.notify();
                 }
                 Err(e) => {
-                    if t.yt_revision == revision {
-                        if let Some(Load::Ready(list)) = &mut t.yt {
+                    if t.yt_revision == revision
+                        && let Some(Load::Ready(list)) = &mut t.yt {
                             list.insert(pos.min(list.len()), removed);
                         }
-                    }
                     toast(cx, tf!("Couldn't remove it from YouTube: {0}", crate::ui::friendly_error(&e.to_string())));
                     cx.notify();
                 }
