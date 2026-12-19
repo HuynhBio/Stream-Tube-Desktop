@@ -20,11 +20,28 @@ const RING_FRAMES: usize = 256;
 pub fn recognize_from_stream(streams: &StreamInfo, time_secs: f64) -> Result<Option<MusicTrack>> {
     let ffmpeg = crate::downloads::ffmpeg_path()
         .ok_or_else(|| anyhow!("FFmpeg is required for music recognition. Install it in Settings → Downloads."))?;
-    let url = pick_local_audio_url(streams)
-        .ok_or_else(|| anyhow!("No audio stream available to listen to"))?;
-    let pcm = capture_pcm_16k(&ffmpeg, &url, time_secs, streams.is_live)?;
+    let candidates = candidate_audio_urls(streams);
+    if candidates.is_empty() {
+        bail!("No audio stream available to listen to");
+    }
+    let mut pcm = Vec::new();
+    let mut last_err: Option<anyhow::Error> = None;
+    for url in candidates {
+        match capture_pcm_16k(&ffmpeg, &url, time_secs, streams.is_live) {
+            Ok(samples) if samples.len() >= (SAMPLE_RATE as usize) => {
+                pcm = samples;
+                break;
+            }
+            Ok(_) => {
+                last_err = Some(anyhow!("Captured audio sample was too short"));
+            }
+            Err(e) => {
+                last_err = Some(e);
+            }
+        }
+    }
     if pcm.len() < (SAMPLE_RATE as usize) {
-        bail!("Captured audio sample was too short");
+        return Err(last_err.unwrap_or_else(|| anyhow!("Captured audio sample was too short")));
     }
     let (sig_uri, band_counts) = generate_shazam_signature(&pcm)?;
     let peak_count: usize = band_counts.iter().sum();
@@ -35,34 +52,54 @@ pub fn recognize_from_stream(streams: &StreamInfo, time_secs: f64) -> Result<Opt
     query_shazam(&sig_uri, sample_ms)
 }
 
-/// Picks the lightest audio stream and wraps it in Stream Tube's local proxy so FFmpeg
-/// gets clean HTTP range reads without YouTube 403 / throttling.
-fn pick_local_audio_url(streams: &StreamInfo) -> Option<String> {
+/// Returns fallback audio URLs wrapped in Stream Tube's local proxy so if one
+/// googlevideo stream drops or returns 0 bytes (e.g. expired/throttled URL), FFmpeg
+/// automatically retries with an alternate audio/muxed/HLS stream.
+fn candidate_audio_urls(streams: &StreamInfo) -> Vec<String> {
+    let mut urls = Vec::new();
+    let mut push = |u: String| {
+        if !urls.contains(&u) {
+            urls.push(u);
+        }
+    };
     if !streams.is_live && !streams.hls_only {
-        if let Some(f) = streams.audio.iter().min_by_key(|f| f.bitrate) {
-            return Some(crate::player::proxy::local_url(&f.url, f.content_length, &f.mime));
+        // Prefer standard m4a/opus audio streams (ascending bitrate, skipping duplicates)
+        let mut audio: Vec<_> = streams.audio.iter().collect();
+        audio.sort_by_key(|f| f.bitrate);
+        for f in audio.into_iter().take(2) {
+            push(crate::player::proxy::local_url(&f.url, f.content_length, &f.mime));
         }
         if let Some(f) = streams.muxed.iter().min_by_key(|f| f.bitrate) {
-            return Some(crate::player::proxy::local_url(&f.url, f.content_length, &f.mime));
+            push(crate::player::proxy::local_url(&f.url, f.content_length, &f.mime));
         }
     }
-    streams
-        .hls_url
-        .as_deref()
-        .map(|u| crate::player::proxy::local_hls(u, 360, None))
-        .or_else(|| {
-            streams
-                .audio
-                .iter()
-                .min_by_key(|f| f.bitrate)
-                .map(|f| crate::player::proxy::local_url(&f.url, f.content_length, &f.mime))
-        })
+    if let Some(u) = streams.hls_url.as_deref() {
+        push(crate::player::proxy::local_hls(u, 360, None));
+    }
+    drop(push);
+    if urls.is_empty()
+        && let Some(f) = streams.audio.iter().min_by_key(|f| f.bitrate)
+    {
+        urls.push(crate::player::proxy::local_url(&f.url, f.content_length, &f.mime));
+    }
+    urls
 }
 
 /// Captures `CAPTURE_SECS` seconds of 16 kHz mono 16-bit signed LE PCM via FFmpeg.
 fn capture_pcm_16k(ffmpeg: &str, url: &str, time_secs: f64, is_live: bool) -> Result<Vec<i16>> {
     let mut cmd = Command::new(ffmpeg);
-    cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin"]);
+    cmd.args([
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-nostdin",
+        "-reconnect",
+        "1",
+        "-reconnect_streamed",
+        "1",
+        "-reconnect_delay_max",
+        "2",
+    ]);
     if !is_live && time_secs > 1.0 {
         let start = (time_secs - 1.0).max(0.0);
         cmd.args(["-ss", &format!("{start:.2}")]);

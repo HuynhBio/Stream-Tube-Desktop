@@ -1573,7 +1573,8 @@ pub fn chapters_from_description(desc: &str) -> Vec<Chapter> {
 }
 
 /// Extracts "Music in this video" tracks returned by YouTube Content ID in `/next`
-/// (supports both modern `videoAttributeViewModel` and classic `carouselLockupRenderer`).
+/// (supports `videoAttributeViewModel`, 2026 `cardViewModel` music/album hero cards,
+/// and classic `carouselLockupRenderer`).
 fn extract_music_tracks(r: &Value) -> Vec<MusicTrack> {
     let mut out: Vec<MusicTrack> = Vec::new();
     let mut seen = std::collections::HashSet::<(String, String)>::new();
@@ -1599,8 +1600,14 @@ fn extract_music_tracks(r: &Value) -> Vec<MusicTrack> {
     let mut attrs = Vec::new();
     find_all(r, "videoAttributeViewModel", &mut attrs);
     for a in attrs {
-        let title = a.get("title").and_then(Value::as_str).unwrap_or_default();
-        let artist = a.get("subtitle").and_then(Value::as_str).unwrap_or_default();
+        let title = a
+            .get("title")
+            .and_then(|v| v.as_str().or_else(|| v.get("content").and_then(Value::as_str)))
+            .unwrap_or_default();
+        let artist = a
+            .get("subtitle")
+            .and_then(|v| v.as_str().or_else(|| v.get("content").and_then(Value::as_str)))
+            .unwrap_or_default();
         if title.is_empty() || artist.is_empty() {
             continue;
         }
@@ -1627,6 +1634,61 @@ fn extract_music_tracks(r: &Value) -> Vec<MusicTrack> {
             thumbnail,
             video_id,
         });
+    }
+
+    // 2. 2026 structured description: `cardViewModel` music/album hero cards
+    let mut cards = Vec::new();
+    find_all(r, "cardViewModel", &mut cards);
+    for c in cards {
+        let a11y = c.get("accessibilityId").and_then(Value::as_str).unwrap_or_default();
+        let icon_name = c
+            .pointer("/bodyContent/heroCardBodyViewModel/topContent/thumbnailBadgeViewModel/icon/sources/0/clientResource/imageName")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let is_music = a11y.to_ascii_lowercase().contains("music")
+            || icon_name.contains("AUDIO")
+            || icon_name.contains("MUSIC");
+        if !is_music {
+            continue;
+        }
+        let mut meta_nodes = Vec::new();
+        find_all(c, "contentMetadataViewModel", &mut meta_nodes);
+        let rows: Vec<String> = meta_nodes
+            .into_iter()
+            .flat_map(|m| m.get("metadataRows").and_then(Value::as_array).into_iter().flatten())
+            .filter_map(|row| {
+                let parts: Vec<&str> = row
+                    .get("metadataParts")
+                    .and_then(Value::as_array)?
+                    .iter()
+                    .filter_map(|p| p.pointer("/text/content").and_then(Value::as_str))
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                (!parts.is_empty()).then(|| parts.join(" · "))
+            })
+            .collect();
+        let Some(title) = rows.first().cloned() else { continue };
+        let artist = rows.get(1).cloned().unwrap_or_default();
+        let badge = c
+            .pointer("/bodyContent/heroCardBodyViewModel/topContent/thumbnailBadgeViewModel/text")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let album = rows.get(2).cloned().or(badge);
+        let thumbnail = c
+            .pointer("/background/heroCardBackgroundViewModel/image/sources")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.last())
+            .and_then(|src| src.get("url"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let video_id = c
+            .pointer("/rendererContext/commandContext/onTap/innertubeCommand/watchEndpoint/videoId")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        push_unique(MusicTrack { title, artist, album, thumbnail, video_id });
     }
 
     // 2. Classic `carouselLockupRenderer` (Music in this video)
