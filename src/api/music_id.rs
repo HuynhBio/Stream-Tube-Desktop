@@ -9,14 +9,20 @@ use std::collections::BTreeMap;
 use std::process::{Command, Stdio};
 
 const SAMPLE_RATE: u32 = 16_000;
-const CAPTURE_SECS: u32 = 6;
+const CAPTURE_SECS: u32 = 12;
+const LIVE_CAPTURE_SECS: u32 = 8;
 const FFT_SIZE: usize = 2048;
 const HOP_SIZE: usize = 128;
 const RING_FRAMES: usize = 256;
 
-/// Recognizes the song playing at `time_secs` in `streams` by capturing ~6s of audio
+/// Recognizes the song playing at `time_secs` in `streams` by capturing up to 12s of audio
 /// with FFmpeg (through the app's local proxy so YouTube never returns 403), generating
 /// a Shazam v2 acoustic fingerprint in pure Rust, and querying Shazam's public endpoint.
+///
+/// Uses a multi-window strategy for higher accuracy:
+/// 1. Full captured window (up to 12s — matches SongRec's optimal window length)
+/// 2. If no match and >= 9s captured, retries on the second half (last 6s) and first half
+///    (first 6s) to handle song transitions, intros, or speech before/after the music.
 pub fn recognize_from_stream(streams: &StreamInfo, time_secs: f64) -> Result<Option<MusicTrack>> {
     let ffmpeg = crate::downloads::ffmpeg_path()
         .ok_or_else(|| anyhow!("FFmpeg is required for music recognition. Install it in Settings → Downloads."))?;
@@ -24,11 +30,12 @@ pub fn recognize_from_stream(streams: &StreamInfo, time_secs: f64) -> Result<Opt
     if candidates.is_empty() {
         bail!("No audio stream available to listen to");
     }
+    let capture_secs = if streams.is_live { LIVE_CAPTURE_SECS } else { CAPTURE_SECS };
     let mut pcm = Vec::new();
     let mut last_err: Option<anyhow::Error> = None;
     for url in candidates {
-        match capture_pcm_16k(&ffmpeg, &url, time_secs, streams.is_live) {
-            Ok(samples) if samples.len() >= (SAMPLE_RATE as usize) => {
+        match capture_pcm_16k(&ffmpeg, &url, time_secs, streams.is_live, capture_secs) {
+            Ok(samples) if samples.len() >= (SAMPLE_RATE as usize * 2) => {
                 pcm = samples;
                 break;
             }
@@ -40,12 +47,36 @@ pub fn recognize_from_stream(streams: &StreamInfo, time_secs: f64) -> Result<Opt
             }
         }
     }
-    if pcm.len() < (SAMPLE_RATE as usize) {
+    if pcm.len() < (SAMPLE_RATE as usize * 2) {
         return Err(last_err.unwrap_or_else(|| anyhow!("Captured audio sample was too short")));
     }
-    let (sig_uri, band_counts) = generate_shazam_signature(&pcm)?;
+
+    // 1. Try the full window (up to 12s) first — best accuracy in a single Shazam request.
+    if let Some(track) = recognize_window(&pcm)? {
+        return Ok(Some(track));
+    }
+
+    // 2. If the full window missed (e.g. song transition, remix cut, or quiet intro),
+    // try narrower 6s slices from the later half and earlier half of the same capture.
+    let six_secs = (SAMPLE_RATE as usize) * 6;
+    if pcm.len() >= (SAMPLE_RATE as usize) * 9 {
+        let tail = &pcm[pcm.len() - six_secs..];
+        if let Some(track) = recognize_window(tail)? {
+            return Ok(Some(track));
+        }
+        let head = &pcm[..six_secs];
+        if let Some(track) = recognize_window(head)? {
+            return Ok(Some(track));
+        }
+    }
+
+    Ok(None)
+}
+
+fn recognize_window(pcm: &[i16]) -> Result<Option<MusicTrack>> {
+    let (sig_uri, band_counts) = generate_shazam_signature(pcm)?;
     let peak_count: usize = band_counts.iter().sum();
-    if peak_count == 0 {
+    if peak_count < 8 {
         return Ok(None);
     }
     let sample_ms = ((pcm.len() as u64) * 1000) / (SAMPLE_RATE as u64);
@@ -63,9 +94,10 @@ fn candidate_audio_urls(streams: &StreamInfo) -> Vec<String> {
         }
     };
     if !streams.is_live && !streams.hls_only {
-        // Prefer standard m4a/opus audio streams (ascending bitrate, skipping duplicates)
+        // Prefer ~128–160 kbps audio streams (clean high frequencies for Shazam's 3.5–5.5 kHz band,
+        // still only ~200 KB for 12s) over heavily compressed 48 kbps streams.
         let mut audio: Vec<_> = streams.audio.iter().collect();
-        audio.sort_by_key(|f| f.bitrate);
+        audio.sort_by_key(|f| f.bitrate.abs_diff(130_000));
         for f in audio.into_iter().take(2) {
             push(crate::player::proxy::local_url(&f.url, f.content_length, &f.mime));
         }
@@ -78,17 +110,17 @@ fn candidate_audio_urls(streams: &StreamInfo) -> Vec<String> {
     }
     drop(push);
     if urls.is_empty()
-        && let Some(f) = streams.audio.iter().min_by_key(|f| f.bitrate)
+        && let Some(f) = streams.audio.iter().min_by_key(|f| f.bitrate.abs_diff(130_000))
     {
         urls.push(crate::player::proxy::local_url(&f.url, f.content_length, &f.mime));
     }
     urls
 }
 
-/// Captures `CAPTURE_SECS` seconds of 16 kHz mono 16-bit signed LE PCM via FFmpeg.
+/// Captures `capture_secs` seconds of 16 kHz mono 16-bit signed LE PCM via FFmpeg.
 /// Runs with 1 thread, low process priority, and a hard wall-clock timeout so it
 /// never starves mpv video decoding or hangs on a stalled stream.
-fn capture_pcm_16k(ffmpeg: &str, url: &str, time_secs: f64, is_live: bool) -> Result<Vec<i16>> {
+fn capture_pcm_16k(ffmpeg: &str, url: &str, time_secs: f64, is_live: bool, capture_secs: u32) -> Result<Vec<i16>> {
     let mut cmd = Command::new(ffmpeg);
     cmd.args([
         "-hide_banner",
@@ -106,15 +138,15 @@ fn capture_pcm_16k(ffmpeg: &str, url: &str, time_secs: f64, is_live: bool) -> Re
         "-reconnect_delay_max",
         "2",
     ]);
-    if !is_live && time_secs > 1.0 {
-        let start = (time_secs - 1.0).max(0.0);
+    if !is_live && time_secs > 2.0 {
+        let start = (time_secs - 2.0).max(0.0);
         cmd.args(["-ss", &format!("{start:.2}")]);
     }
     cmd.args([
         "-i",
         url,
         "-t",
-        &CAPTURE_SECS.to_string(),
+        &capture_secs.to_string(),
         "-vn",
         "-sn",
         "-dn",
@@ -138,7 +170,7 @@ fn capture_pcm_16k(ffmpeg: &str, url: &str, time_secs: f64, is_live: bool) -> Re
     let mut stdout = child.stdout.take().ok_or_else(|| anyhow!("FFmpeg stdout unavailable"))?;
     let mut stderr = child.stderr.take().ok_or_else(|| anyhow!("FFmpeg stderr unavailable"))?;
 
-    let max_bytes = (SAMPLE_RATE as usize) * (CAPTURE_SECS as usize) * 2;
+    let max_bytes = (SAMPLE_RATE as usize) * (capture_secs as usize) * 2;
     let out_reader = std::thread::spawn(move || {
         use std::io::Read;
         let mut buf = Vec::with_capacity(max_bytes);
@@ -152,7 +184,7 @@ fn capture_pcm_16k(ffmpeg: &str, url: &str, time_secs: f64, is_live: bool) -> Re
         buf
     });
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(if is_live { 14 } else { 12 });
     let status = loop {
         match child.try_wait() {
             Ok(Some(st)) => break Some(st),
