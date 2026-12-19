@@ -67,6 +67,8 @@ pub struct Settings {
     /// Linux: "auto", "x11" or "wayland" (see display.rs)
     pub display_server: String,
     pub ytdlp_path: String,
+    #[serde(default)]
+    pub ffmpeg_path: String,
     pub proxy: String,
     // Player
     pub theater_mode: bool,
@@ -265,6 +267,7 @@ impl Default for Settings {
             stream_backend: "auto".into(),
             display_server: "auto".into(),
             ytdlp_path: String::new(),
+            ffmpeg_path: String::new(),
             proxy: String::new(),
             theater_mode: false,
             theater_full_height: false,

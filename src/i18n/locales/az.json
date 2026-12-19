@@ -1136,5 +1136,9 @@
   "Unpinned {0} from favorite channels": "{0} sevimli kanallardan çıxarıldı",
   "Pinned": "Bərkidilib",
   "Favorite": "Sevimli",
-  "Portable mode — fixed folder": "Portativ rejim — sabit qovluq"
+  "Portable mode — fixed folder": "Portativ rejim — sabit qovluq",
+  "FFmpeg path": "FFmpeg yolu",
+  "ffmpeg (from PATH)": "ffmpeg (PATH-dən)",
+  "Detected FFmpeg (used for downloads above 360p and music recognition)": "FFmpeg tapıldı (360p-dən yuxarı yükləmə və musiqi tanıma üçün)",
+  "FFmpeg not found — needed for downloads above 360p and music recognition": "FFmpeg tapılmadı — 360p-dən yuxarı yükləmə və musiqi tanıma üçün lazımdır"
 }

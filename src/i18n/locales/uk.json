@@ -1136,5 +1136,9 @@
   "Unpinned {0} from favorite channels": "Канал {0} відкріплено з улюблених",
   "Pinned": "Закріплено",
   "Favorite": "Улюблений",
-  "Portable mode — fixed folder": "Портативний режим — фіксована папка"
+  "Portable mode — fixed folder": "Портативний режим — фіксована папка",
+  "FFmpeg path": "Шлях до FFmpeg",
+  "ffmpeg (from PATH)": "ffmpeg (з PATH)",
+  "Detected FFmpeg (used for downloads above 360p and music recognition)": "Знайдено FFmpeg (для завантажень вище 360p і розпізнавання музики)",
+  "FFmpeg not found — needed for downloads above 360p and music recognition": "FFmpeg не знайдено — потрібен для завантажень вище 360p і розпізнавання музики"
 }

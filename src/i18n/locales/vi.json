@@ -1136,5 +1136,9 @@
   "Unpinned {0} from favorite channels": "Đã bỏ ghim {0} khỏi kênh yêu thích",
   "Pinned": "Đã ghim",
   "Favorite": "Yêu thích",
-  "Portable mode — fixed folder": "Chế độ di động — thư mục cố định"
+  "Portable mode — fixed folder": "Chế độ di động — thư mục cố định",
+  "FFmpeg path": "Đường dẫn FFmpeg",
+  "ffmpeg (from PATH)": "ffmpeg (từ PATH)",
+  "Detected FFmpeg (used for downloads above 360p and music recognition)": "Đã tìm thấy FFmpeg (dùng cho tải trên 360p và nhận diện nhạc)",
+  "FFmpeg not found — needed for downloads above 360p and music recognition": "Không tìm thấy FFmpeg — cần thiết để tải trên 360p và nhận diện nhạc"
 }

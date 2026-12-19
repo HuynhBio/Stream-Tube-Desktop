@@ -1136,5 +1136,9 @@
   "Unpinned {0} from favorite channels": "已將 {0} 從最愛頻道取消釘選",
   "Pinned": "已釘選",
   "Favorite": "最愛",
-  "Portable mode — fixed folder": "可攜模式 — 固定資料夾"
+  "Portable mode — fixed folder": "可攜模式 — 固定資料夾",
+  "FFmpeg path": "FFmpeg 路徑",
+  "ffmpeg (from PATH)": "ffmpeg（來自 PATH）",
+  "Detected FFmpeg (used for downloads above 360p and music recognition)": "已偵測到 FFmpeg（用於 360p 以上下載與音樂辨識）",
+  "FFmpeg not found — needed for downloads above 360p and music recognition": "找不到 FFmpeg — 用於 360p 以上下載與音樂辨識"
 }

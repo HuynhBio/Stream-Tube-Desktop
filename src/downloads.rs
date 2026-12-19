@@ -1204,28 +1204,66 @@ fn download_github_asset_progress(
 }
 
 fn ffmpeg_dir() -> std::path::PathBuf {
+    if let Some(root) = store::portable_root_dir() {
+        return root.join("ffmpeg");
+    }
     store::data_dir().join("ffmpeg")
 }
 
-/// FFmpeg next to the app, in the app's data folder, or on PATH.
-pub fn ffmpeg_path() -> Option<String> {
-    let exe = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
-    let mut cands = vec![ffmpeg_dir().join(exe)];
-    if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) {
-        cands.push(d.join(exe));
-        cands.push(d.join("ffmpeg").join(exe));
+fn ytdlp_dir() -> std::path::PathBuf {
+    if let Some(root) = store::portable_root_dir() {
+        return root.join("yt-dlp");
     }
-    if let Some(p) = cands.into_iter().find(|p| p.is_file()) {
-        return Some(p.to_string_lossy().into_owned());
-    }
+    store::data_dir()
+}
+
+fn ffmpeg_on_system_path() -> bool {
     static ON_PATH: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let on_path = *ON_PATH.get_or_init(|| {
+    *ON_PATH.get_or_init(|| {
         let mut c = Command::new("ffmpeg");
         c.arg("-version").stdout(Stdio::null()).stderr(Stdio::null());
         hide_window(&mut c);
         c.status().map(|s| s.success()).unwrap_or(false)
-    });
-    on_path.then(|| "ffmpeg".to_string())
+    })
+}
+
+/// FFmpeg resolver:
+/// 1. Custom path from Settings (file or directory)
+/// 2. Portable mode: executable directory first, then data dir, then system PATH
+/// 3. Standard mode: system PATH first, then data dir, then executable directory
+pub fn ffmpeg_path() -> Option<String> {
+    let exe = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+    let custom = store::settings_snapshot().ffmpeg_path.clone();
+    let custom = custom.trim();
+    if !custom.is_empty() {
+        let p = std::path::Path::new(custom);
+        let cand = if p.is_dir() { p.join(exe) } else { p.to_path_buf() };
+        if cand.is_file() {
+            return Some(cand.to_string_lossy().into_owned());
+        }
+    }
+    let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf()));
+    let find_in_exe_dir = || -> Option<String> {
+        let d = exe_dir.as_ref()?;
+        [d.join("ffmpeg").join(exe), d.join(exe)]
+            .into_iter()
+            .find(|p| p.is_file())
+            .map(|p| p.to_string_lossy().into_owned())
+    };
+    let find_in_data_dir = || -> Option<String> {
+        let p = ffmpeg_dir().join(exe);
+        p.is_file().then(|| p.to_string_lossy().into_owned())
+    };
+    if store::is_portable() {
+        find_in_exe_dir()
+            .or_else(find_in_data_dir)
+            .or_else(|| ffmpeg_on_system_path().then(|| "ffmpeg".to_string()))
+    } else {
+        ffmpeg_on_system_path()
+            .then(|| "ffmpeg".to_string())
+            .or_else(find_in_data_dir)
+            .or_else(find_in_exe_dir)
+    }
 }
 
 /// Downloads FFmpeg into the data folder, then starts the downloads waiting for it.
@@ -1314,8 +1352,10 @@ pub fn fetch_ytdlp(cx: &mut App) {
     cx.spawn(async move |cx| {
         let res = crate::ui::blocking(|| -> anyhow::Result<()> {
             let name = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
-            let dest = store::data_dir().join(name);
-            let tmp = store::data_dir().join(format!("{name}.part"));
+            let dir = ytdlp_dir();
+            std::fs::create_dir_all(&dir)?;
+            let dest = dir.join(name);
+            let tmp = dir.join(format!("{name}.part"));
             download_github_asset_progress(YTDLP_ASSET, &tmp, Some(&YTDLP_PCT))?;
             #[cfg(unix)]
             {

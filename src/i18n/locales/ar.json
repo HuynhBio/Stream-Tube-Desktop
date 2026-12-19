@@ -1136,5 +1136,9 @@
   "Unpinned {0} from favorite channels": "تمت إزالة {0} من القنوات المفضلة",
   "Pinned": "مثبّتة",
   "Favorite": "مفضلة",
-  "Portable mode — fixed folder": "الوضع المحمول — مجلد ثابت"
+  "Portable mode — fixed folder": "الوضع المحمول — مجلد ثابت",
+  "FFmpeg path": "مسار FFmpeg",
+  "ffmpeg (from PATH)": "ffmpeg (من PATH)",
+  "Detected FFmpeg (used for downloads above 360p and music recognition)": "تم العثور على FFmpeg (يُستخدم للتنزيل فوق 360p والتعرف على الموسيقى)",
+  "FFmpeg not found — needed for downloads above 360p and music recognition": "لم يتم العثور على FFmpeg — مطلوب للتنزيل فوق 360p والتعرف على الموسيقى"
 }

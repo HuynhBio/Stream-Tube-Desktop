@@ -1136,5 +1136,9 @@
   "Unpinned {0} from favorite channels": "Se desfijó {0} de canales favoritos",
   "Pinned": "Fijado",
   "Favorite": "Favorito",
-  "Portable mode — fixed folder": "Modo portátil — carpeta fija"
+  "Portable mode — fixed folder": "Modo portátil — carpeta fija",
+  "FFmpeg path": "Ruta de FFmpeg",
+  "ffmpeg (from PATH)": "ffmpeg (desde PATH)",
+  "Detected FFmpeg (used for downloads above 360p and music recognition)": "FFmpeg detectado (usado para descargas superiores a 360p y reconocimiento de música)",
+  "FFmpeg not found — needed for downloads above 360p and music recognition": "No se encontró FFmpeg — necesario para descargas superiores a 360p y reconocimiento de música"
 }

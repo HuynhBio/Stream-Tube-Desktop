@@ -198,7 +198,8 @@ Nếu gặp lỗi, vui lòng [mở một issue](https://github.com/Avaneesh-Inam
      touch ./streamtube.portable
      ```
 3. Mở lại Stream Tube. Khi phát hiện file `streamtube.portable`:
-   - Toàn bộ file cấu hình, cơ sở dữ liệu và công cụ (`settings.json`, `streamtube.db`, `tools/`) được tổ chức gọn trong `<thư mục file thực thi>/config/` (không ghi vào `%APPDATA%` hay `~/.local/share`).
+   - Toàn bộ file cấu hình và cơ sở dữ liệu (`settings.json`, `streamtube.db`) được tổ chức gọn trong `<thư mục file thực thi>/config/` (không ghi vào `%APPDATA%` hay `~/.local/share`).
+   - `yt-dlp` và `FFmpeg` được lưu trong `<thư mục file thực thi>/yt-dlp/` và `<thư mục file thực thi>/ffmpeg/`.
    - Thư mục lưu video offline được cố định tại `<thư mục file thực thi>/offline/` (không thể thay đổi trong Cài đặt) và tự động nhận diện lại đường dẫn khi chép sang ổ đĩa hoặc máy tính khác.
    - Để tắt chế độ di động và quay về mặc định, chỉ cần xóa hoặc đổi tên file `streamtube.portable`.
 

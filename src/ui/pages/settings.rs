@@ -75,6 +75,7 @@ impl SettingsPage {
             ("language", s.language.clone(), "en", |s, v| s.language = v),
             ("sb_server", s.sponsorblock_server.clone(), "https://sponsor.ajay.app", |s, v| s.sponsorblock_server = v),
             ("ytdlp", s.ytdlp_path.clone(), "yt-dlp (from PATH)", |s, v| s.ytdlp_path = v),
+            ("ffmpeg", s.ffmpeg_path.clone(), "ffmpeg (from PATH)", |s, v| s.ffmpeg_path = v),
             ("proxy", s.proxy.clone(), "e.g. socks5://127.0.0.1:9050 or http://host:port", |s, v| s.proxy = v),
             ("external", s.external_player.clone(), "Automatic", |s, v| s.external_player = v),
             ("download_dir", s.download_dir.clone(), "Download folder", |s, v| s.download_dir = v),
@@ -104,6 +105,10 @@ impl SettingsPage {
                     let v = st.read(cx).value().trim().to_string();
                     let changed = key == "sb_user_id" && v != store::settings_snapshot().sb_user_id;
                     store::update_settings(|s| setter(s, v));
+                    if key == "ytdlp" || key == "ffmpeg" {
+                        crate::api::streams::reset_ytdlp_cache();
+                        this.check_tools(cx);
+                    }
                     if changed {
                         this.load_sb_stats(cx);
                     }
@@ -1537,7 +1542,72 @@ impl SettingsPage {
                     Some(v) => tf!("Detected yt-dlp {0}", v),
                     None => "yt-dlp not found — install it for downloads in all qualities and the fallback extractor".into(),
                 },
-                text_field(&self.input("ytdlp"), 320., cx),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(text_field(&self.input("ytdlp"), 280., cx))
+                    .child(icon_button("ytdlp-browse", "folder-open", cx).on_click(cx.listener(|this, _, window, cx| {
+                        let input = this.input("ytdlp");
+                        let win_handle = window.window_handle();
+                        let rx = cx.prompt_for_paths(PathPromptOptions {
+                            files: true,
+                            directories: false,
+                            multiple: false,
+                            prompt: Some(t("yt-dlp path").into()),
+                        });
+                        cx.spawn(async move |this, cx| {
+                            if let Ok(Ok(Some(paths))) = rx.await
+                                && let Some(p) = paths.into_iter().next()
+                            {
+                                let path_str = p.to_string_lossy().into_owned();
+                                store::update_settings(|s| s.ytdlp_path = path_str.clone());
+                                crate::api::streams::reset_ytdlp_cache();
+                                let _ = win_handle.update(cx, |_, window, cx| {
+                                    input.update(cx, |i, cx| i.set_value(path_str, window, cx));
+                                });
+                                let _ = this.update(cx, |this, cx| this.check_tools(cx));
+                            }
+                        })
+                        .detach();
+                    }))),
+                cx,
+            ))
+            .child(row(
+                "FFmpeg path",
+                match self.ffmpeg_found {
+                    Some(true) => "Detected FFmpeg (used for downloads above 360p and music recognition)",
+                    Some(false) => "FFmpeg not found — needed for downloads above 360p and music recognition",
+                    None => "",
+                },
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(text_field(&self.input("ffmpeg"), 280., cx))
+                    .child(icon_button("ffmpeg-browse", "folder-open", cx).on_click(cx.listener(|this, _, window, cx| {
+                        let input = this.input("ffmpeg");
+                        let win_handle = window.window_handle();
+                        let rx = cx.prompt_for_paths(PathPromptOptions {
+                            files: true,
+                            directories: false,
+                            multiple: false,
+                            prompt: Some(t("FFmpeg path").into()),
+                        });
+                        cx.spawn(async move |this, cx| {
+                            if let Ok(Ok(Some(paths))) = rx.await
+                                && let Some(p) = paths.into_iter().next()
+                            {
+                                let path_str = p.to_string_lossy().into_owned();
+                                store::update_settings(|s| s.ffmpeg_path = path_str.clone());
+                                let _ = win_handle.update(cx, |_, window, cx| {
+                                    input.update(cx, |i, cx| i.set_value(path_str, window, cx));
+                                });
+                                let _ = this.update(cx, |this, cx| this.check_tools(cx));
+                            }
+                        })
+                        .detach();
+                    }))),
                 cx,
             ))
             .child(row("Use IPv4 only", "Force IPv4 for new requests. Turn this off if YouTube flags your IPv4 connection.", switch("ipv4", s.ipv4_only, |s, v| s.ipv4_only = v, cx), cx))

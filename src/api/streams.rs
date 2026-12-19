@@ -1289,23 +1289,44 @@ pub fn ytdlp_path() -> Option<String> {
 }
 
 fn find_ytdlp(custom: &str) -> Option<String> {
-    let mut candidates: Vec<String> = Vec::new();
-    if !custom.is_empty() {
-        candidates.push(custom.to_string());
-    }
-    // bundled next to the app (installer) or kept in the data folder
     let exe = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
-    if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) {
-        let p = d.join(exe);
-        if p.is_file() {
-            candidates.push(p.to_string_lossy().into_owned());
+    let mut candidates: Vec<String> = Vec::new();
+    let custom = custom.trim();
+    if !custom.is_empty() {
+        let p = std::path::Path::new(custom);
+        if p.is_dir() {
+            candidates.push(p.join(exe).to_string_lossy().into_owned());
+        } else {
+            candidates.push(custom.to_string());
         }
     }
-    let p = crate::store::data_dir().join(exe);
-    if p.is_file() {
-        candidates.push(p.to_string_lossy().into_owned());
+    let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf()));
+    let push_exe_dir = |list: &mut Vec<String>| {
+        if let Some(d) = &exe_dir {
+            for p in [d.join("yt-dlp").join(exe), d.join(exe)] {
+                if p.is_file() {
+                    list.push(p.to_string_lossy().into_owned());
+                }
+            }
+        }
+    };
+    let push_data_dir = |list: &mut Vec<String>| {
+        let p = crate::store::data_dir().join(exe);
+        if p.is_file() {
+            list.push(p.to_string_lossy().into_owned());
+        }
+    };
+    if crate::store::is_portable() {
+        // Portable mode: prefer the executable directory first, then data dir, then system PATH.
+        push_exe_dir(&mut candidates);
+        push_data_dir(&mut candidates);
+        candidates.push("yt-dlp".into());
+    } else {
+        // Standard mode: prefer system PATH first, then app data dir, then executable directory.
+        candidates.push("yt-dlp".into());
+        push_data_dir(&mut candidates);
+        push_exe_dir(&mut candidates);
     }
-    candidates.push("yt-dlp".into());
     for c in candidates {
         let mut cmd = Command::new(&c);
         cmd.arg("--version");

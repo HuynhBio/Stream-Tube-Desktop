@@ -252,7 +252,8 @@ To run Stream Tube as a fully portable app (for example on a USB drive or across
      touch ./streamtube.portable
      ```
 3. Launch Stream Tube. When `streamtube.portable` is detected:
-   - Configuration, database, and helper tools (`settings.json`, `streamtube.db`, `tools/`) are stored cleanly in `<executable folder>/config/` instead of `%APPDATA%` or `~/.local/share`.
+   - Configuration and database files (`settings.json`, `streamtube.db`) are stored cleanly in `<executable folder>/config/` instead of `%APPDATA%` or `~/.local/share`.
+   - `yt-dlp` and `FFmpeg` are stored in `<executable folder>/yt-dlp/` and `<executable folder>/ffmpeg/`.
    - Offline videos are locked to `<executable folder>/offline/` (cannot be changed in Settings) and automatically relocate when moved to another drive or computer.
    - To return to normal mode, simply delete or rename `streamtube.portable`.
 

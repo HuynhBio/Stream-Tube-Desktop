@@ -1136,5 +1136,9 @@
   "Unpinned {0} from favorite channels": "已将 {0} 从收藏的频道取消置顶",
   "Pinned": "已置顶",
   "Favorite": "收藏",
-  "Portable mode — fixed folder": "便携模式 — 固定文件夹"
+  "Portable mode — fixed folder": "便携模式 — 固定文件夹",
+  "FFmpeg path": "FFmpeg 路径",
+  "ffmpeg (from PATH)": "ffmpeg（来自 PATH）",
+  "Detected FFmpeg (used for downloads above 360p and music recognition)": "已检测到 FFmpeg（用于 360p 以上下载和音乐识别）",
+  "FFmpeg not found — needed for downloads above 360p and music recognition": "未找到 FFmpeg — 用于 360p 以上下载和音乐识别"
 }

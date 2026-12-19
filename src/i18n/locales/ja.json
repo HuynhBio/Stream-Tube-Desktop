@@ -1136,5 +1136,9 @@
   "Unpinned {0} from favorite channels": "{0} をお気に入りチャンネルから解除しました",
   "Pinned": "ピン留め済み",
   "Favorite": "お気に入り",
-  "Portable mode — fixed folder": "ポータブルモード — 固定フォルダ"
+  "Portable mode — fixed folder": "ポータブルモード — 固定フォルダ",
+  "FFmpeg path": "FFmpeg のパス",
+  "ffmpeg (from PATH)": "ffmpeg (PATH から)",
+  "Detected FFmpeg (used for downloads above 360p and music recognition)": "FFmpeg を検出しました（360p 以上のダウンロードと音楽認識に使用）",
+  "FFmpeg not found — needed for downloads above 360p and music recognition": "FFmpeg が見つかりません — 360p 以上のダウンロードと音楽認識に必要です"
 }

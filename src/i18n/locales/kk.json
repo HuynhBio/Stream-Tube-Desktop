@@ -1136,5 +1136,9 @@
   "Unpinned {0} from favorite channels": "{0} таңдаулы арналардан босатылды",
   "Pinned": "Бекітілген",
   "Favorite": "Таңдаулы",
-  "Portable mode — fixed folder": "Портативті режим — бекітілген қалта"
+  "Portable mode — fixed folder": "Портативті режим — бекітілген қалта",
+  "FFmpeg path": "FFmpeg жолы",
+  "ffmpeg (from PATH)": "ffmpeg (PATH ішінен)",
+  "Detected FFmpeg (used for downloads above 360p and music recognition)": "FFmpeg табылды (360p жоғары жүктеу және музыканы тану үшін)",
+  "FFmpeg not found — needed for downloads above 360p and music recognition": "FFmpeg табылмады — 360p жоғары жүктеу және музыканы тану үшін қажет"
 }
