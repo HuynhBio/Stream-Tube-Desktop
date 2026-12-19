@@ -1097,6 +1097,104 @@ impl WatchPage {
             .into_any_element()
     }
 
+    fn render_music_tracks(&self, w: &WatchInfo, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if w.music_tracks.is_empty() {
+            return None;
+        }
+        let p = pal(cx);
+        let radius = rems(0.5 * thumbnail_corner_scale());
+        Some(
+            div()
+                .mt_3()
+                .p_3()
+                .rounded_xl()
+                .bg(p.surface)
+                .border_1()
+                .border_color(p.border)
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(icon("music").size_4().text_color(p.accent))
+                        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(translate("Music in this video")))
+                        .child(div().text_xs().text_color(p.text2).child(format!("({})", w.music_tracks.len()))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .children(w.music_tracks.iter().enumerate().map(|(i, track)| {
+                            let query = if track.artist.is_empty() {
+                                track.title.clone()
+                            } else {
+                                format!("{} - {}", track.title, track.artist)
+                            };
+                            let copy_text = query.clone();
+                            let open_vid = track.video_id.clone();
+                            let search_q = query.clone();
+                            let sub = match (&track.artist.is_empty(), &track.album) {
+                                (false, Some(alb)) => format!("{} · {alb}", track.artist),
+                                (false, None) => track.artist.clone(),
+                                (true, Some(alb)) => alb.clone(),
+                                (true, None) => String::new(),
+                            };
+                            div()
+                                .id(SharedString::from(format!("music-track-{i}")))
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .p_1p5()
+                                .rounded_lg()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(p.hover))
+                                .on_click(move |_, window, cx| {
+                                    if let Some(vid) = open_vid.clone() {
+                                        navigate(Route::Watch { id: vid, playlist: None, start: None }, window, cx);
+                                    } else {
+                                        navigate(Route::Search(search_q.clone()), window, cx);
+                                    }
+                                })
+                                .child(if let Some(th) = track.thumbnail.clone() {
+                                    img(SharedString::from(th)).size(px(40.)).rounded(radius).object_fit(ObjectFit::Cover).into_any_element()
+                                } else {
+                                    div()
+                                        .size(px(40.))
+                                        .rounded(radius)
+                                        .bg(p.chip)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(icon("music").size_4().text_color(p.text2))
+                                        .into_any_element()
+                                })
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.text).truncate().child(track.title.clone()))
+                                        .when(!sub.is_empty(), |d| d.child(div().text_xs().text_color(p.text2).truncate().child(sub))),
+                                )
+                                .child(
+                                    icon_button(SharedString::from(format!("music-copy-{i}")), "copy", cx)
+                                        .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(translate("Copy")).build(window, cx))
+                                        .on_click(move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            copy_to_clipboard(copy_text.clone(), cx);
+                                        }),
+                                )
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn comment_account(&self) -> Option<Arc<()>> {
         self.comments.as_ref()?.ready()?.account.as_ref()
             .filter(|account| crate::api::web::is_current_session(account)).cloned()
@@ -2225,8 +2323,9 @@ impl Render for WatchPage {
         let primary_info: AnyElement = match (&self.info, &info) {
             (_, Some(w)) => {
                 let i = self.render_info(w, cx);
+                let m = self.render_music_tracks(w, cx);
                 let c = if !two_col && !self.comments_open { self.render_comments_card(w, cx) } else { self.render_comments(w, cx) };
-                div().flex().flex_col().child(i).child(c).into_any_element()
+                div().flex().flex_col().child(i).children(m).child(c).into_any_element()
             }
             (Load::Error(e), _) => selectable_text("watch-err", tf!("Could not load video details: {0}", e)).py_4().text_color(p.text2).into_any_element(),
             _ => spinner(cx).into_any_element(),

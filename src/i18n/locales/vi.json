@@ -1061,5 +1061,12 @@
   "Muted": "Đã tắt tiếng",
   "Repeating {0} to {1}": "Đang lặp từ {0} đến {1}",
   "Switched to {0}": "Đã chuyển sang {0}",
-  "Last opened page": "Trang mở gần nhất"
+  "Last opened page": "Trang mở gần nhất",
+  "Music in this video": "Nhạc trong video này",
+  "Recognize music": "Nhận diện nhạc",
+  "Listening for music…": "Đang nghe để nhận diện nhạc…",
+  "No music recognized at this moment": "Không nhận diện được bài hát nào tại đoạn này",
+  "No audio stream available to listen to": "Không có luồng âm thanh để nhận diện",
+  "FFmpeg is required for music recognition": "Cần FFmpeg để nhận diện nhạc",
+  "Search": "Tìm kiếm"
 }

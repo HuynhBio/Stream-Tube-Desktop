@@ -1061,5 +1061,12 @@
   "Muted": "Muted",
   "Repeating {0} to {1}": "Repeating {0} to {1}",
   "Switched to {0}": "Switched to {0}",
-  "Last opened page": "آخر صفحة مفتوحة"
+  "Last opened page": "آخر صفحة مفتوحة",
+  "Music in this video": "الموسيقى في هذا الفيديو",
+  "Recognize music": "التعرف على الموسيقى",
+  "Listening for music…": "جارٍ الاستماع للموسيقى…",
+  "No music recognized at this moment": "لم يتم التعرف على أي موسيقى في هذه اللحظة",
+  "No audio stream available to listen to": "لا يوجد بث صوتي متاح للاستماع إليه",
+  "FFmpeg is required for music recognition": "يلزم FFmpeg للتعرف على الموسيقى",
+  "Search": "بحث"
 }

@@ -1061,5 +1061,12 @@
   "Muted": "Muted",
   "Repeating {0} to {1}": "Repeating {0} to {1}",
   "Switched to {0}": "Switched to {0}",
-  "Last opened page": "Son açılan səhifə"
+  "Last opened page": "Son açılan səhifə",
+  "Music in this video": "Bu videodakı musiqi",
+  "Recognize music": "Musiqini tanı",
+  "Listening for music…": "Musiqi dinlənilir…",
+  "No music recognized at this moment": "Bu anda heç bir musiqi tanınmadı",
+  "No audio stream available to listen to": "Dinləmək üçün audio axını yoxdur",
+  "FFmpeg is required for music recognition": "Musiqi tanımaq üçün FFmpeg tələb olunur",
+  "Search": "Axtar"
 }

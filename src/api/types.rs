@@ -82,6 +82,15 @@ pub struct Chapter {
     pub thumbnail: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MusicTrack {
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub thumbnail: Option<String>,
+    pub video_id: Option<String>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct WatchInfo {
     pub id: String,
@@ -106,6 +115,8 @@ pub struct WatchInfo {
     pub live_chat: Option<(String, String)>,
     /// When watching in a playlist context.
     pub playlist: Option<WatchPlaylist>,
+    /// Songs identified in the video by YouTube Content ID ("Music in this video").
+    pub music_tracks: Vec<MusicTrack>,
 }
 
 #[derive(Clone, Debug)]

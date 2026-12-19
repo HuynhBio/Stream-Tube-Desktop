@@ -1061,5 +1061,12 @@
   "Muted": "Muted",
   "Repeating {0} to {1}": "Repeating {0} to {1}",
   "Switched to {0}": "Switched to {0}",
-  "Last opened page": "Остання відкрита сторінка"
+  "Last opened page": "Остання відкрита сторінка",
+  "Music in this video": "Музика в цьому відео",
+  "Recognize music": "Розпізнати музику",
+  "Listening for music…": "Розпізнавання музики…",
+  "No music recognized at this moment": "Музику в цей момент не розпізнано",
+  "No audio stream available to listen to": "Немає доступного аудіопотоку",
+  "FFmpeg is required for music recognition": "Для розпізнавання музики потрібен FFmpeg",
+  "Search": "Пошук"
 }

@@ -445,6 +445,8 @@ pub struct PlayerView {
     hover_annotation: Option<String>,
     /// whether the controls were showing at the last render (see `render`)
     controls_shown: bool,
+    music_identifying: bool,
+    music_result: Option<crate::api::types::MusicTrack>,
     _sub: Subscription,
 }
 
@@ -484,8 +486,59 @@ impl PlayerView {
             area: Rc::new(Cell::new(Bounds::default())),
             hover_annotation: None,
             controls_shown: true,
+            music_identifying: false,
+            music_result: None,
             _sub: sub,
         }
+    }
+
+    fn recognize_music(&mut self, cx: &mut Context<Self>) {
+        if self.music_identifying {
+            return;
+        }
+        let (streams, time) = {
+            let pl = self.player.read(cx);
+            (pl.streams.clone(), pl.time)
+        };
+        let Some(streams) = streams else {
+            crate::ui::toast(cx, translate("No audio stream available to listen to"));
+            return;
+        };
+        if crate::downloads::ffmpeg_path().is_none() {
+            crate::ui::toast_with_action(
+                cx,
+                translate("FFmpeg is required for music recognition"),
+                Some((
+                    translate("Download").into(),
+                    std::sync::Arc::new(|_, cx| crate::downloads::fetch_ffmpeg(cx)),
+                )),
+            );
+            return;
+        }
+        self.music_identifying = true;
+        self.music_result = None;
+        crate::ui::toast(cx, translate("Listening for music…"));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let res = crate::ui::blocking(move || crate::api::music_id::recognize_from_stream(&streams, time)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.music_identifying = false;
+                match res {
+                    Ok(Some(track)) => {
+                        this.music_result = Some(track);
+                        this.poke(cx);
+                    }
+                    Ok(None) => {
+                        crate::ui::toast(cx, translate("No music recognized at this moment"));
+                    }
+                    Err(e) => {
+                        crate::ui::toast(cx, crate::ui::friendly_error(&e.to_string()));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn sync_download_selection(&mut self, cx: &Context<Self>) {
@@ -1163,6 +1216,136 @@ impl Render for PlayerView {
                         cx.stop_propagation();
                         open_menu(ev.position(), download_menu_items(&video, ev.position()), window, cx);
                     }),
+            );
+        }
+
+        if let Some(track) = self.music_result.clone() {
+            let query = if track.artist.is_empty() {
+                track.title.clone()
+            } else {
+                format!("{} - {}", track.title, track.artist)
+            };
+            let copy_q = query.clone();
+            let search_q = query.clone();
+            let sub = match (!track.artist.is_empty(), &track.album) {
+                (true, Some(alb)) => format!("{} · {alb}", track.artist),
+                (true, None) => track.artist.clone(),
+                (false, Some(alb)) => alb.clone(),
+                (false, None) => String::new(),
+            };
+            root = root.child(
+                div()
+                    .id("music-id-card")
+                    .occlude()
+                    .absolute()
+                    .top_3()
+                    .right_3()
+                    .max_w(px(340.))
+                    .p_3()
+                    .rounded_xl()
+                    .bg(hsla(0., 0., 0.08, 0.92))
+                    .border_1()
+                    .border_color(hsla(0., 0., 1., 0.16))
+                    .shadow_xl()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2p5()
+                            .child(if let Some(th) = track.thumbnail.clone() {
+                                img(SharedString::from(th)).size(px(44.)).rounded_lg().object_fit(ObjectFit::Cover).into_any_element()
+                            } else {
+                                div()
+                                    .size(px(44.))
+                                    .rounded_lg()
+                                    .bg(hsla(0., 0., 1., 0.12))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(icon("music").size_5().text_color(white()))
+                                    .into_any_element()
+                            })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(white()).truncate().child(track.title.clone()))
+                                    .when(!sub.is_empty(), |d| d.child(div().text_xs().text_color(hsla(0., 0., 0.8, 1.)).truncate().child(sub))),
+                            )
+                            .child(
+                                div()
+                                    .id("music-id-close")
+                                    .size_7()
+                                    .rounded_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(hsla(0., 0., 1., 0.15)))
+                                    .child(icon("x").size_4().text_color(white()))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.music_result = None;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("music-id-search")
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .px_3()
+                                    .py_1()
+                                    .rounded_full()
+                                    .bg(p.accent)
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(white())
+                                    .cursor_pointer()
+                                    .hover(|s| s.opacity(0.9))
+                                    .child(icon("search").size_3p5().text_color(white()))
+                                    .child(translate("Search"))
+                                    .on_click(move |_, window, cx| {
+                                        cx.stop_propagation();
+                                        navigate(Route::Search(search_q.clone()), window, cx);
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .id("music-id-copy")
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .px_3()
+                                    .py_1()
+                                    .rounded_full()
+                                    .bg(hsla(0., 0., 1., 0.14))
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(white())
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(hsla(0., 0., 1., 0.22)))
+                                    .child(icon("copy").size_3p5().text_color(white()))
+                                    .child(translate("Copy"))
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        crate::ui::copy_to_clipboard(copy_q.clone(), cx);
+                                    }),
+                            ),
+                    ),
             );
         }
 
@@ -2560,6 +2743,19 @@ impl PlayerView {
                                 p.cycle_rotation();
                                 cx.notify();
                             });
+                            this.poke(cx);
+                        })),
+                )
+            })
+            .when(!narrow, |d| {
+                let identifying = self.music_identifying;
+                let tip = if identifying { "Listening for music…" } else { "Recognize music" };
+                d.child(
+                    ctl_btn("c-music-id", if identifying { "loader-circle" } else { "music" })
+                        .when(identifying, |b| b.bg(p.accent.opacity(0.35)))
+                        .tooltip(move |window, cx| component::tooltip::Tooltip::new(translate(tip)).build(window, cx))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.recognize_music(cx);
                             this.poke(cx);
                         })),
                 )

@@ -1061,5 +1061,12 @@
   "Muted": "Muted",
   "Repeating {0} to {1}": "Repeating {0} to {1}",
   "Switched to {0}": "Switched to {0}",
-  "Last opened page": "上次開啟的頁面"
+  "Last opened page": "上次開啟的頁面",
+  "Music in this video": "此影片中的音樂",
+  "Recognize music": "辨識音樂",
+  "Listening for music…": "正在辨識音樂…",
+  "No music recognized at this moment": "目前片段未辨識到音樂",
+  "No audio stream available to listen to": "沒有可供辨識的音訊串流",
+  "FFmpeg is required for music recognition": "辨識音樂需要安裝 FFmpeg",
+  "Search": "搜尋"
 }

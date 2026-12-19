@@ -1061,5 +1061,12 @@
   "Muted": "Muted",
   "Repeating {0} to {1}": "Repeating {0} to {1}",
   "Switched to {0}": "Switched to {0}",
-  "Last opened page": "Dernière page ouverte"
+  "Last opened page": "Dernière page ouverte",
+  "Music in this video": "Musique dans cette vidéo",
+  "Recognize music": "Reconnaître la musique",
+  "Listening for music…": "Écoute en cours…",
+  "No music recognized at this moment": "Aucune musique reconnue à ce moment",
+  "No audio stream available to listen to": "Aucun flux audio disponible",
+  "FFmpeg is required for music recognition": "FFmpeg est requis pour reconnaître la musique",
+  "Search": "Rechercher"
 }

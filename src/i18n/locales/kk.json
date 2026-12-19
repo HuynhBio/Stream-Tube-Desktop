@@ -1061,5 +1061,12 @@
   "Muted": "Muted",
   "Repeating {0} to {1}": "Repeating {0} to {1}",
   "Switched to {0}": "Switched to {0}",
-  "Last opened page": "Соңғы ашылған бет"
+  "Last opened page": "Соңғы ашылған бет",
+  "Music in this video": "Осы бейнедегі музыка",
+  "Recognize music": "Музыканы анықтау",
+  "Listening for music…": "Музыка тыңдалуда…",
+  "No music recognized at this moment": "Бұл сәтте музыка анықталмады",
+  "No audio stream available to listen to": "Тыңдауға арналған аудио ағыны жоқ",
+  "FFmpeg is required for music recognition": "Музыканы анықтау үшін FFmpeg қажет",
+  "Search": "Іздеу"
 }

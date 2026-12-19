@@ -1463,6 +1463,7 @@ pub fn watch_next(video_id: &str, playlist_id: Option<&str>) -> Result<WatchInfo
         chapters = chapters_from_description(&w.description);
     }
     w.chapters = chapters;
+    w.music_tracks = extract_music_tracks(&r);
     // "Most replayed" heatmap
     let mut lists = Vec::new();
     find_all(&r, "macroMarkersListEntity", &mut lists);
@@ -1569,6 +1570,100 @@ pub fn chapters_from_description(desc: &str) -> Vec<Chapter> {
         }
     }
     if out.len() >= 3 && out[0].start == 0.0 { out } else { Vec::new() }
+}
+
+/// Extracts "Music in this video" tracks returned by YouTube Content ID in `/next`
+/// (supports both modern `videoAttributeViewModel` and classic `carouselLockupRenderer`).
+fn extract_music_tracks(r: &Value) -> Vec<MusicTrack> {
+    let mut out: Vec<MusicTrack> = Vec::new();
+    let mut seen = std::collections::HashSet::<(String, String)>::new();
+    let mut push_unique = |track: MusicTrack| {
+        let title = track.title.trim().to_string();
+        let artist = track.artist.trim().to_string();
+        if title.is_empty() {
+            return;
+        }
+        let key = (title.to_ascii_lowercase(), artist.to_ascii_lowercase());
+        if seen.insert(key) {
+            out.push(MusicTrack {
+                title,
+                artist,
+                album: track.album.map(|a| a.trim().to_string()).filter(|a| !a.is_empty()),
+                thumbnail: track.thumbnail.filter(|u| !u.is_empty()),
+                video_id: track.video_id.filter(|id| is_video_id(id)),
+            });
+        }
+    };
+
+    // 1. Modern structured description: `videoAttributeViewModel` cards
+    let mut attrs = Vec::new();
+    find_all(r, "videoAttributeViewModel", &mut attrs);
+    for a in attrs {
+        let title = a.get("title").and_then(Value::as_str).unwrap_or_default();
+        let artist = a.get("subtitle").and_then(Value::as_str).unwrap_or_default();
+        if title.is_empty() || artist.is_empty() {
+            continue;
+        }
+        let album = a
+            .pointer("/secondarySubtitle/content")
+            .and_then(Value::as_str)
+            .or_else(|| a.get("secondarySubtitle").and_then(Value::as_str))
+            .map(str::to_string);
+        let thumbnail = a
+            .pointer("/image/sources")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.last())
+            .and_then(|src| src.get("url"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let video_id = a
+            .pointer("/onTap/innertubeCommand/watchEndpoint/videoId")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        push_unique(MusicTrack {
+            title: title.to_string(),
+            artist: artist.to_string(),
+            album,
+            thumbnail,
+            video_id,
+        });
+    }
+
+    // 2. Classic `carouselLockupRenderer` (Music in this video)
+    let mut lockups = Vec::new();
+    find_all(r, "carouselLockupRenderer", &mut lockups);
+    for l in lockups {
+        let cv = l.pointer("/videoLockup/compactVideoRenderer");
+        let mut title = cv.and_then(|v| opt_text(v.get("title"))).unwrap_or_default();
+        let mut artist = cv.and_then(|v| opt_text(v.get("shortBylineText"))).unwrap_or_default();
+        let mut album = None;
+        let thumbnail = cv.and_then(|v| v.get("thumbnail")).and_then(best_thumb);
+        let video_id = cv.and_then(|v| v.get("videoId")).and_then(Value::as_str).map(str::to_string);
+        if let Some(rows) = l.get("infoRows").and_then(Value::as_array) {
+            for (idx, row) in rows.iter().enumerate() {
+                let Some(ir) = row.get("infoRowRenderer") else { continue };
+                let val = opt_text(ir.get("defaultMetadata"))
+                    .or_else(|| opt_text(ir.get("expandedMetadata")))
+                    .unwrap_or_default();
+                if val.is_empty() {
+                    continue;
+                }
+                let heading = opt_text(ir.get("title")).unwrap_or_default().to_ascii_lowercase();
+                if title.is_empty() && (idx == 0 || heading.contains("song")) {
+                    title = val;
+                } else if artist.is_empty() && (idx == 1 || heading.contains("artist")) {
+                    artist = val;
+                } else if album.is_none() && (idx == 2 || heading.contains("album")) {
+                    album = Some(val);
+                }
+            }
+        }
+        if !title.is_empty() {
+            push_unique(MusicTrack { title, artist, album, thumbnail, video_id });
+        }
+    }
+
+    out
 }
 
 // ───────────────────────── comments ─────────────────────────

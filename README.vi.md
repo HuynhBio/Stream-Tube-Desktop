@@ -70,6 +70,7 @@ Stream Tube là một ứng dụng gốc (native) duy nhất: giao diện đư�
 - Tùy chỉnh tỷ lệ khung hình cho màn hình siêu rộng (21:9, 18:9, 32:9, *Tự động* cắt viền đen, *Thu phóng* hoặc *Kéo giãn*, phím `Z`)
 - Nút **chụp ảnh màn hình** ngay trên thanh điều khiển trình phát
 - **Nút xoay video nhanh ngay trên thanh điều khiển**: bấm để xoay lần lượt `90° → 180° → 270° → 0°` (sử dụng bộ lọc video của mpv nên hoạt động ổn định trên cả Windows và Linux)
+- **Nhận diện nhạc trong video hoàn toàn miễn phí** (không cần API key): tự động hiển thị thẻ *Âm nhạc trong video này* từ metadata của YouTube ngay dưới phần mô tả khi có, kết hợp nút **Nhận diện nhạc** trực tiếp trên thanh điều khiển trình phát giúp ghi mẫu âm thanh 6 giây qua FFmpeg và tạo dấu vân tay âm thanh Shazam v2 thuần Rust để nhận diện bài hát đang phát, hiện thẻ nổi kèm ảnh bìa, tên album, nút tìm nhanh trên YouTube và sao chép tên bài hát
 - Tua từng khung hình bằng `,` / `.` khi đang tạm dừng
 - Bình luận sắp xếp theo Hàng đầu, Theo thời gian hoặc Mới nhất; hỗ trợ ảnh động GIF, nhãn dán, emoji kênh, trả lời theo nhánh, thích và đăng bình luận
 - **Dịch bình luận / Xem bản gốc**: dịch nhanh bất kỳ bình luận hoặc phản hồi nào (trên cả trang xem video và Shorts) sang ngôn ngữ giao diện hiện tại và chuyển qua lại với bản gốc tức thì, giữ nguyên mốc thời gian, liên kết và emoji kênh
@@ -199,7 +200,7 @@ Lịch sử và kênh đăng ký được lưu tại `%APPDATA%\StreamTube\strea
 
 ```
 src/
-  api/          Innertube client, trích xuất luồng phát, đăng nhập, SponsorBlock/DeArrow/RYD
+  api/          Innertube client, trích xuất luồng phát, đăng nhập, SponsorBlock/DeArrow/RYD, dịch bình luận, nhận diện nhạc
   player/       libmpv binding, bộ điều khiển phát, giao diện trình phát, proxy cục bộ
   ui/           khung ứng dụng, các trang (trang chủ, xem video, shorts, cài đặt, ...), thẻ, cửa sổ PiP
   i18n/         bản dịch giao diện, mỗi ngôn ngữ một file JSON trong locales/

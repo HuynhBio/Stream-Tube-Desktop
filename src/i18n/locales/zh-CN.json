@@ -1061,5 +1061,12 @@
   "Muted": "Muted",
   "Repeating {0} to {1}": "Repeating {0} to {1}",
   "Switched to {0}": "Switched to {0}",
-  "Last opened page": "上次打开的页面"
+  "Last opened page": "上次打开的页面",
+  "Music in this video": "此视频中的音乐",
+  "Recognize music": "识别音乐",
+  "Listening for music…": "正在识别音乐…",
+  "No music recognized at this moment": "当前片段未识别到音乐",
+  "No audio stream available to listen to": "没有可供识别的音频流",
+  "FFmpeg is required for music recognition": "识别音乐需要安装 FFmpeg",
+  "Search": "搜索"
 }

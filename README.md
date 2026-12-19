@@ -80,6 +80,7 @@ goes through libmpv, so it starts fast and scrolls smoothly even with big feeds.
 - Aspect ratio controls for ultrawide screens, like the Ultrawidify extension: *Auto* finds a film's black bars and crops them away so it fills a 21:9 or 32:9 monitor, or pick 21:9, 18:9 or 32:9, *Zoom to fill* or *Stretch*. Choose it from the player's gear menu or *Settings → Player*, or press *Z* to cycle
 - A screenshot button in the player bar
 - Quick video rotation button right on the player control bar: click to cycle through 90°, 180°, 270°, and 0° (powered by mpv video filters so rotation works reliably on both Windows and Linux)
+- **Free in-player music recognition** (no API key required): automatically displays YouTube's *Music in this video* metadata card below the description when available, plus a **Recognize music** button right on the player control bar that captures a 6-second audio sample via FFmpeg and identifies the currently playing song using pure-Rust Shazam v2 acoustic fingerprinting, showing a floating result card with cover art, album, quick YouTube search, and one-click copy
 - Step one frame at a time with `,` or `.` while paused, or with Previous frame and Next frame in the player's right-click menu
 - Comments sorted by Top, Timed or Newest. *Timed* works like youtube.com: comments that mention a moment of the video appear as playback reaches it
 - **Translate comments / Show original**: translate any comment or reply (on watch pages and Shorts) into your current app language in one click and toggle back to the original text instantly, preserving timestamps, links and channel emojis
@@ -290,7 +291,7 @@ over automatically on first launch.
 
 ```
 src/
-  api/       Innertube client, stream extraction, sign-in, SponsorBlock/DeArrow/RYD
+  api/       Innertube client, stream extraction, sign-in, SponsorBlock/DeArrow/RYD, translation, music recognition
   player/    libmpv binding, playback controller, player UI, local stream proxy
   ui/        app shell, pages (home, watch, shorts, settings, ...), cards, PiP window
   i18n/      interface translations, one JSON file per language in locales/
