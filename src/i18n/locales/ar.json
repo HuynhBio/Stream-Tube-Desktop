@@ -1036,5 +1036,8 @@
   "Close incognito tab": "إغلاق علامة التبويب المتخفية",
   "New window": "نافذة جديدة",
   "Move tab to new window": "نقل علامة التبويب إلى نافذة جديدة",
-  "Merge all windows": "دمج جميع النوافذ"
+  "Merge all windows": "دمج جميع النوافذ",
+  "Translate to {0}": "ترجمة إلى {0}",
+  "Translating…": "جارٍ الترجمة…",
+  "See original": "عرض النص الأصلي"
 }

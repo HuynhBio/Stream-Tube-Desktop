@@ -78,6 +78,7 @@ Stream Tube là một ứng dụng gốc (native) duy nhất: giao diện đư�
 - **Nút xoay video nhanh ngay trên thanh điều khiển**: bấm để xoay lần lượt `90° → 180° → 270° → 0°` (sử dụng bộ lọc video của mpv nên hoạt động ổn định trên cả Windows và Linux)
 - Tua từng khung hình bằng `,` / `.` khi đang tạm dừng
 - Bình luận sắp xếp theo Hàng đầu, Theo thời gian hoặc Mới nhất; hỗ trợ ảnh động GIF, nhãn dán, emoji kênh, trả lời theo nhánh, thích và đăng bình luận
+- **Dịch bình luận / Xem bản gốc**: dịch nhanh bất kỳ bình luận hoặc phản hồi nào (trên cả trang xem video và Shorts) sang ngôn ngữ giao diện hiện tại và chuyển qua lại với bản gốc tức thì, giữ nguyên mốc thời gian, liên kết và emoji kênh
 - **Tùy chỉnh phím tắt (*Cài đặt → Phím tắt*)**: cho phép đổi phím tắt cho phát/tạm dừng, tua, âm lượng, phụ đề, toàn màn hình, chế độ rạp, PiP, xoay video, lặp A-B, chọn ô tìm kiếm và hàng đợi, tự phát hiện trùng phím, đặt lại mặc định và tự cập nhật gợi ý phím tắt trên các nút điều khiển
 - Phản hồi trực quan ngay trên khung video khi bấm phím tắt
 - "Mở bằng trình phát ngoài" (VLC, mpv hoặc trình phát mặc định) và tiếp tục từ đúng vị trí đang xem

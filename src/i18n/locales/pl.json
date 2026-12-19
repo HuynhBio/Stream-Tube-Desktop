@@ -1036,5 +1036,8 @@
   "Close incognito tab": "Zamknij kartę incognito",
   "New window": "Nowe okno",
   "Move tab to new window": "Przenieś kartę do nowego okna",
-  "Merge all windows": "Połącz wszystkie okna"
+  "Merge all windows": "Połącz wszystkie okna",
+  "Translate to {0}": "Przetłumacz na {0}",
+  "Translating…": "Tłumaczenie…",
+  "See original": "Pokaż oryginał"
 }

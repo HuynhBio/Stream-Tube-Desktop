@@ -6782,6 +6782,15 @@ fn select_in_explorer(path: &std::path::Path) -> bool {
     }
 }
 
+/// Notifies the active page in `window` so cached views (WatchPage / ShortsPage) repaint immediately.
+pub(crate) fn notify_current_page(window: &Window, cx: &mut App) {
+    if let Some(app) = app_for_window(window, cx) {
+        let page_id = app.read(cx).page.entity_id();
+        cx.notify(page_id);
+        app.update(cx, |_, cx| cx.notify());
+    }
+}
+
 /// Redraws every built page (current, back and forward history). Pages are cached
 /// views, so a settings change (density, corners, columns, accent...) only shows
 /// after their entities are notified.

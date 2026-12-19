@@ -1036,5 +1036,8 @@
   "Close incognito tab": "Cerrar pestaña de incógnito",
   "New window": "Nueva ventana",
   "Move tab to new window": "Mover pestaña a una ventana nueva",
-  "Merge all windows": "Combinar todas las ventanas"
+  "Merge all windows": "Combinar todas las ventanas",
+  "Translate to {0}": "Traducir a {0}",
+  "Translating…": "Traduciendo…",
+  "See original": "Ver original"
 }

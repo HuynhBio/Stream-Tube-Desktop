@@ -7,5 +7,6 @@ pub mod jsc;
 pub mod json;
 pub mod services;
 pub mod streams;
+pub mod translate;
 pub mod types;
 pub mod web;

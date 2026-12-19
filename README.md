@@ -88,6 +88,7 @@ goes through libmpv, so it starts fast and scrolls smoothly even with big feeds.
 - Quick video rotation button right on the player control bar: click to cycle through 90°, 180°, 270°, and 0° (powered by mpv video filters so rotation works reliably on both Windows and Linux)
 - Step one frame at a time with `,` or `.` while paused, or with Previous frame and Next frame in the player's right-click menu
 - Comments sorted by Top, Timed or Newest. *Timed* works like youtube.com: comments that mention a moment of the video appear as playback reaches it
+- **Translate comments / Show original**: translate any comment or reply (on watch pages and Shorts) into your current app language in one click and toggle back to the original text instantly, preserving timestamps, links and channel emojis
 - Comments show animated GIFs, stickers and channel emojis, and replies are drawn as threads, with answers to a reply nested under it. Long comments and channel descriptions are shortened with *Read more* / *Show more*
 - Post comments and replies, and like comments, under videos and in Shorts. This uses a connected browser session: the *Connect to post comments* button in the comments sets one up
 - Customizable keyboard shortcuts in *Settings → Keyboard shortcuts* for playback, seek, volume, captions, fullscreen, theater, picture-in-picture, rotation, A-B repeat, search focus and the queue, with live tooltips on player buttons. Z changes the aspect ratio and Ctrl+←/→ changes chapters. Playback letter keys also work with the Russian layout.

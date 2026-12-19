@@ -1036,5 +1036,8 @@
   "Close incognito tab": "Fechar guia anônima",
   "New window": "Nova janela",
   "Move tab to new window": "Mover guia para nova janela",
-  "Merge all windows": "Mesclar todas as janelas"
+  "Merge all windows": "Mesclar todas as janelas",
+  "Translate to {0}": "Traduzir para {0}",
+  "Translating…": "Traduzindo…",
+  "See original": "Ver original"
 }

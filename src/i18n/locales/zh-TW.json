@@ -1036,5 +1036,8 @@
   "Close incognito tab": "關閉無痕分頁",
   "New window": "新增視窗",
   "Move tab to new window": "將分頁移至新視窗",
-  "Merge all windows": "合併所有視窗"
+  "Merge all windows": "合併所有視窗",
+  "Translate to {0}": "翻譯成{0}",
+  "Translating…": "正在翻譯…",
+  "See original": "查看原文"
 }

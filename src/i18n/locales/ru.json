@@ -1036,5 +1036,8 @@
   "Close incognito tab": "Закрыть вкладку инкогнито",
   "New window": "Новое окно",
   "Move tab to new window": "Перенести вкладку в новое окно",
-  "Merge all windows": "Объединить все окна"
+  "Merge all windows": "Объединить все окна",
+  "Translate to {0}": "Перевести на {0}",
+  "Translating…": "Перевод…",
+  "See original": "Показать оригинал"
 }

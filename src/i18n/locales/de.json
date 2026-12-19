@@ -1036,5 +1036,8 @@
   "Close incognito tab": "Inkognito-Tab schließen",
   "New window": "Neues Fenster",
   "Move tab to new window": "Tab in neues Fenster verschieben",
-  "Merge all windows": "Alle Fenster zusammenführen"
+  "Merge all windows": "Alle Fenster zusammenführen",
+  "Translate to {0}": "Auf {0} übersetzen",
+  "Translating…": "Wird übersetzt…",
+  "See original": "Original anzeigen"
 }

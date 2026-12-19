@@ -732,11 +732,22 @@ fn render_rich_text(
         .into_any_element()
 }
 
+#[derive(Clone, Default)]
+struct CommentTranslation {
+    loading: bool,
+    text: Option<String>,
+    showing: bool,
+}
+
 thread_local! {
     /// long comments the user opened with "Read more"
     static OPEN_COMMENTS: std::cell::RefCell<std::collections::HashSet<SharedString>> = Default::default();
+    /// translated comment cache keyed by (comment_element_id, target_lang_code)
+    static COMMENT_TRANSLATIONS: std::cell::RefCell<std::collections::HashMap<(SharedString, &'static str), CommentTranslation>> =
+        Default::default();
 }
 
+const MAX_TRANSLATION_CACHE: usize = 512;
 const CLAMP_LINES: usize = 5;
 const CLAMP_CHARS: usize = 400;
 
@@ -756,39 +767,153 @@ pub(crate) fn clamp_text(text: &str, max_lines: usize, max_chars: usize) -> Opti
 }
 
 /// A comment's text (with channel emojis) and the GIF or sticker posted with it.
-/// Long ones are cut to a few lines with "Read more".
+/// Long ones are cut to a few lines with "Read more", and comments with text can be
+/// translated to the app language or toggled back to the original text.
 pub fn comment_body(id: impl Into<SharedString>, c: &crate::api::types::Comment, cx: &App) -> AnyElement {
     let id: SharedString = id.into();
     let p = pal(cx);
+    let lang = crate::i18n::language();
+    let target_code = crate::api::translate::target_code(lang);
+    let target_name = crate::api::translate::target_name(lang);
+    let can_translate = crate::api::translate::is_translatable(&c.text);
+    let tr_state = COMMENT_TRANSLATIONS.with(|m| m.borrow().get(&(id.clone(), target_code)).cloned()).unwrap_or_default();
+    let showing_translated = tr_state.showing && tr_state.text.is_some();
+    let active_text = if showing_translated {
+        tr_state.text.as_deref().unwrap_or(&c.text)
+    } else {
+        c.text.as_str()
+    };
     let open = OPEN_COMMENTS.with(|o| o.borrow().contains(&id));
-    let short = clamp_text(&c.text, CLAMP_LINES, CLAMP_CHARS);
+    let short = clamp_text(active_text, CLAMP_LINES, CLAMP_CHARS);
     let long = short.is_some();
-    let text = if open { c.text.clone() } else { short.unwrap_or_else(|| c.text.clone()) };
+    let text = if open { active_text.to_string() } else { short.unwrap_or_else(|| active_text.to_string()) };
+    let text_el_id = if showing_translated {
+        SharedString::from(format!("{id}-tr-{target_code}"))
+    } else {
+        id.clone()
+    };
     let toggle_id = id.clone();
+    let tr_id = id.clone();
+    let src_text = c.text.clone();
+    let loading_tr = tr_state.loading;
     div()
         .flex()
         .flex_col()
         .gap_2()
-        .child(rich_text_with(id.clone(), text, &c.emojis, cx))
-        .when(long, |d| {
+        .child(rich_text_with(text_el_id, text, &c.emojis, cx))
+        .when(long || can_translate, |d| {
             d.child(
                 div()
-                    .id(SharedString::from(format!("{id}-more")))
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.text2)
-                    .cursor_pointer()
-                    .hover(move |s| s.text_color(p.text))
-                    .child(if open { t("Show less") } else { t("Read more") })
-                    .on_click(move |_, window, cx| {
-                        cx.stop_propagation();
-                        OPEN_COMMENTS.with(|o| {
-                            let mut o = o.borrow_mut();
-                            if !o.remove(&toggle_id) {
-                                o.insert(toggle_id.clone());
-                            }
-                        });
-                        window.refresh();
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_4()
+                    .when(long, |row| {
+                        row.child(
+                            div()
+                                .id(SharedString::from(format!("{id}-more")))
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.text2)
+                                .cursor_pointer()
+                                .hover(move |s| s.text_color(p.text))
+                                .child(if open { t("Show less") } else { t("Read more") })
+                                .on_click(move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    OPEN_COMMENTS.with(|o| {
+                                        let mut o = o.borrow_mut();
+                                        if !o.remove(&toggle_id) {
+                                            o.insert(toggle_id.clone());
+                                        }
+                                    });
+                                    crate::ui::app::notify_current_page(window, cx);
+                                    window.refresh();
+                                }),
+                        )
+                    })
+                    .when(can_translate, |row| {
+                        let label: SharedString = if loading_tr {
+                            t("Translating…").into()
+                        } else if showing_translated {
+                            t("See original").into()
+                        } else {
+                            tf!("Translate to {0}", target_name).into()
+                        };
+                        row.child(
+                            div()
+                                .id(SharedString::from(format!("{id}-translate")))
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(if showing_translated { p.link } else { p.text2 })
+                                .when(!loading_tr, |el| el.cursor_pointer().hover(move |s| s.text_color(p.text)))
+                                .child(label)
+                                .when(!loading_tr, |el| {
+                                    el.on_click(move |_, window, cx| {
+                                        cx.stop_propagation();
+                                        let key = (tr_id.clone(), target_code);
+                                        let needs_fetch = COMMENT_TRANSLATIONS.with(|m| {
+                                            let mut map = m.borrow_mut();
+                                            if let Some(entry) = map.get_mut(&key) {
+                                                if entry.loading {
+                                                    return false;
+                                                }
+                                                if entry.text.is_some() {
+                                                    entry.showing = !entry.showing;
+                                                    return false;
+                                                }
+                                            }
+                                            if map.len() >= MAX_TRANSLATION_CACHE {
+                                                map.clear();
+                                            }
+                                            map.insert(
+                                                key.clone(),
+                                                CommentTranslation { loading: true, text: None, showing: false },
+                                            );
+                                            true
+                                        });
+                                        crate::ui::app::notify_current_page(window, cx);
+                                        window.refresh();
+                                        if !needs_fetch {
+                                            return;
+                                        }
+                                        let win_handle = window.window_handle();
+                                        let text_to_translate = src_text.clone();
+                                        cx.spawn(async move |cx| {
+                                            let res = crate::ui::blocking(move || {
+                                                crate::api::translate::translate(&text_to_translate, target_code)
+                                            })
+                                            .await;
+                                            let _ = cx.update(|cx| {
+                                                match res {
+                                                    Ok(translated) => {
+                                                        COMMENT_TRANSLATIONS.with(|m| {
+                                                            m.borrow_mut().insert(
+                                                                key,
+                                                                CommentTranslation {
+                                                                    loading: false,
+                                                                    text: Some(translated),
+                                                                    showing: true,
+                                                                },
+                                                            );
+                                                        });
+                                                    }
+                                                    Err(err) => {
+                                                        COMMENT_TRANSLATIONS.with(|m| {
+                                                            m.borrow_mut().remove(&key);
+                                                        });
+                                                        crate::ui::toast(cx, crate::ui::friendly_error(&err.to_string()));
+                                                    }
+                                                }
+                                                let _ = win_handle.update(cx, |_, w, cx| {
+                                                    crate::ui::app::notify_current_page(w, cx);
+                                                    w.refresh();
+                                                });
+                                            });
+                                        })
+                                        .detach();
+                                    })
+                                }),
+                        )
                     }),
             )
         })

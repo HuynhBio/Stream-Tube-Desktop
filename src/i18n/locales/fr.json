@@ -1036,5 +1036,8 @@
   "Close incognito tab": "Fermer l'onglet privé",
   "New window": "Nouvelle fenêtre",
   "Move tab to new window": "Déplacer l'onglet vers une nouvelle fenêtre",
-  "Merge all windows": "Fusionner toutes les fenêtres"
+  "Merge all windows": "Fusionner toutes les fenêtres",
+  "Translate to {0}": "Traduire en {0}",
+  "Translating…": "Traduction…",
+  "See original": "Afficher l'original"
 }

@@ -1036,5 +1036,8 @@
   "Close incognito tab": "シークレットタブを閉じる",
   "New window": "新しいウィンドウ",
   "Move tab to new window": "タブを新しいウィンドウに移動",
-  "Merge all windows": "すべてのウィンドウを統合"
+  "Merge all windows": "すべてのウィンドウを統合",
+  "Translate to {0}": "{0}に翻訳",
+  "Translating…": "翻訳中…",
+  "See original": "原文を表示"
 }

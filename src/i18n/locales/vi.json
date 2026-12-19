@@ -1036,5 +1036,8 @@
   "Close incognito tab": "Đóng tab ẩn danh",
   "New window": "Cửa sổ mới",
   "Move tab to new window": "Tách tab sang cửa sổ mới",
-  "Merge all windows": "Gộp tất cả cửa sổ"
+  "Merge all windows": "Gộp tất cả cửa sổ",
+  "Translate to {0}": "Dịch sang {0}",
+  "Translating…": "Đang dịch…",
+  "See original": "Xem bản gốc"
 }

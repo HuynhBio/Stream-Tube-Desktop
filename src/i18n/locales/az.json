@@ -1036,5 +1036,8 @@
   "Close incognito tab": "Gizli vərəqi bağla",
   "New window": "Yeni pəncərə",
   "Move tab to new window": "Vərəqi yeni pəncərəyə köçür",
-  "Merge all windows": "Bütün pəncərələri birləşdir"
+  "Merge all windows": "Bütün pəncərələri birləşdir",
+  "Translate to {0}": "{0} dilinə tərcümə et",
+  "Translating…": "Tərcümə edilir…",
+  "See original": "Orijinalı göstər"
 }
