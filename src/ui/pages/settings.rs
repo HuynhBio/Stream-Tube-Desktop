@@ -1059,6 +1059,24 @@ impl SettingsPage {
             .child(row("Region", "Trending, Explore and search results", self.dropdown("dd-region", crate::locale::REGIONS, s.region.clone(), |s, v| s.region = v, cx), cx))
             .child(row("YouTube language", "Titles, dates and YouTube's text", self.dropdown("dd-lang", crate::locale::LANGUAGES, s.language.clone(), |s, v| s.language = v, cx), cx))
             .child(row(
+                "Translation language",
+                "Target language for translating comments and video descriptions",
+                self.dropdown("dd-trans-lang", crate::locale::translation_languages(), s.translate_lang.clone(), |s, v| s.translate_lang = v, cx),
+                cx,
+            ))
+            .child(row(
+                "Translation engine",
+                "Automatic fallback to the other engine if one fails",
+                self.choice(
+                    "tr-engine",
+                    &crate::api::translate::ENGINES.iter().map(|&(k, l)| (k.to_string(), l)).collect::<Vec<_>>(),
+                    s.translate_engine.clone(),
+                    |s, v| s.translate_engine = v,
+                    cx,
+                ),
+                cx,
+            ))
+            .child(row(
                 "Original video titles",
                 "Use the creator's title when you open a video",
                 switch("original-video-titles", s.original_video_titles, |s, v| s.original_video_titles = v, cx),

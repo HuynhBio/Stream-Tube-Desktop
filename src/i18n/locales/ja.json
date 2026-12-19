@@ -1140,5 +1140,10 @@
   "FFmpeg path": "FFmpeg のパス",
   "ffmpeg (from PATH)": "ffmpeg (PATH から)",
   "Detected FFmpeg (used for downloads above 360p and music recognition)": "FFmpeg を検出しました（360p 以上のダウンロードと音楽認識に使用）",
-  "FFmpeg not found — needed for downloads above 360p and music recognition": "FFmpeg が見つかりません — 360p 以上のダウンロードと音楽認識に必要です"
+  "FFmpeg not found — needed for downloads above 360p and music recognition": "FFmpeg が見つかりません — 360p 以上のダウンロードと音楽認識に必要です",
+  "Translation language": "翻訳先の言語",
+  "Target language for translating comments and video descriptions": "コメントや動画の説明を翻訳するときの言語",
+  "Follow app language": "アプリの言語に合わせる",
+  "Translation engine": "翻訳エンジン",
+  "Automatic fallback to the other engine if one fails": "片方が失敗した場合、自動的にもう一方に切り替えます"
 }

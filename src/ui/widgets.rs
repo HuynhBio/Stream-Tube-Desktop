@@ -635,6 +635,26 @@ pub fn has_text_selection(window: &mut Window, cx: &mut App) -> bool {
     !gpui_kit::base::TextSelection::selected_text(window, cx).is_empty()
 }
 
+/// Appends a "Translate to …" item when the user has a translatable text selection
+/// and the app is online.
+fn push_translate_selection(items: &mut Vec<crate::ui::app::MenuItem>, selected: &str) {
+    if selected.is_empty()
+        || crate::offline::is_network_offline()
+        || !crate::api::translate::is_translatable(selected)
+    {
+        return;
+    }
+    let (_, raw_name) = crate::api::translate::configured_target();
+    let target_name = t(raw_name);
+    let tr_str = selected.to_string();
+    items.push(
+        crate::ui::app::MenuItem::new("globe", tf!("Translate to {0}", target_name), move |window, cx| {
+            crate::ui::app::translate_selection(tr_str.clone(), window, cx);
+        })
+        .divider(true),
+    );
+}
+
 /// Plain text that can be dragged to select and copied with Ctrl+C.
 /// Right-click opens a menu to copy the selection or the full text.
 pub fn selectable_text(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Div {
@@ -649,14 +669,16 @@ pub fn selectable_text(id: impl Into<ElementId>, text: impl Into<SharedString>) 
             let all = copy_all.to_string();
             let mut items = Vec::new();
             if !selected.is_empty() && selected != all {
+                let copy_sel = selected.clone();
                 items.push(crate::ui::app::MenuItem::new("copy", t("Copy"), move |_, cx| {
-                    crate::ui::copy_text_to_clipboard(selected.clone(), cx);
+                    crate::ui::copy_text_to_clipboard(copy_sel.clone(), cx);
                 }));
             }
             let label = if items.is_empty() { t("Copy") } else { t("Copy all text") };
             items.push(crate::ui::app::MenuItem::new("copy", label, move |_, cx| {
                 crate::ui::copy_text_to_clipboard(all.clone(), cx);
             }));
+            push_translate_selection(&mut items, &selected);
             crate::ui::app::open_menu(ev.position, items, window, cx);
         })
 }
@@ -714,13 +736,15 @@ fn render_rich_text(
             let text = copy_text.clone();
             let mut items = Vec::new();
             if !selected.is_empty() && selected != text {
+                let copy_sel = selected.clone();
                 items.push(crate::ui::app::MenuItem::new("copy", t("Copy"), move |_, cx| {
-                    crate::ui::copy_text_to_clipboard(selected.clone(), cx);
+                    crate::ui::copy_text_to_clipboard(copy_sel.clone(), cx);
                 }));
             }
             items.push(crate::ui::app::MenuItem::new("copy", t("Copy all text"), move |_, cx| {
                 crate::ui::copy_text_to_clipboard(text.clone(), cx);
             }));
+            push_translate_selection(&mut items, &selected);
             for u in urls.iter().take(3) {
                 let u2 = u.clone();
                 let label = if u.chars().count() > 40 { tf!("Copy link {0}…", u.chars().take(40).collect::<String>()) } else { tf!("Copy link {0}", u) };
@@ -771,9 +795,8 @@ pub(crate) fn clamp_text(text: &str, max_lines: usize, max_chars: usize) -> Opti
 pub fn comment_body(id: impl Into<SharedString>, c: &crate::api::types::Comment, cx: &App) -> AnyElement {
     let id: SharedString = id.into();
     let p = pal(cx);
-    let lang = crate::i18n::language();
-    let target_code = crate::api::translate::target_code(lang);
-    let target_name = crate::api::translate::target_name(lang);
+    let (target_code, raw_target_name) = crate::api::translate::configured_target();
+    let target_name = t(raw_target_name);
     let can_translate = crate::api::translate::is_translatable(&c.text);
     let tr_state = COMMENT_TRANSLATIONS.with(|m| m.borrow().get(&(id.clone(), target_code)).cloned()).unwrap_or_default();
     let showing_translated = tr_state.showing && tr_state.text.is_some();

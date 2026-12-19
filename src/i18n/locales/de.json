@@ -1140,5 +1140,10 @@
   "FFmpeg path": "FFmpeg-Pfad",
   "ffmpeg (from PATH)": "ffmpeg (aus PATH)",
   "Detected FFmpeg (used for downloads above 360p and music recognition)": "FFmpeg erkannt (für Downloads über 360p und Musikerkennung)",
-  "FFmpeg not found — needed for downloads above 360p and music recognition": "FFmpeg nicht gefunden — erforderlich für Downloads über 360p und Musikerkennung"
+  "FFmpeg not found — needed for downloads above 360p and music recognition": "FFmpeg nicht gefunden — erforderlich für Downloads über 360p und Musikerkennung",
+  "Translation language": "Übersetzungssprache",
+  "Target language for translating comments and video descriptions": "Zielsprache zum Übersetzen von Kommentaren und Videobeschreibungen",
+  "Follow app language": "App-Sprache verwenden",
+  "Translation engine": "Übersetzungsdienst",
+  "Automatic fallback to the other engine if one fails": "Bei Fehler automatisch auf den anderen Dienst ausweichen"
 }

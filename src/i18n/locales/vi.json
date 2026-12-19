@@ -1140,5 +1140,10 @@
   "FFmpeg path": "Đường dẫn FFmpeg",
   "ffmpeg (from PATH)": "ffmpeg (từ PATH)",
   "Detected FFmpeg (used for downloads above 360p and music recognition)": "Đã tìm thấy FFmpeg (dùng cho tải trên 360p và nhận diện nhạc)",
-  "FFmpeg not found — needed for downloads above 360p and music recognition": "Không tìm thấy FFmpeg — cần thiết để tải trên 360p và nhận diện nhạc"
+  "FFmpeg not found — needed for downloads above 360p and music recognition": "Không tìm thấy FFmpeg — cần thiết để tải trên 360p và nhận diện nhạc",
+  "Translation language": "Ngôn ngữ dịch",
+  "Target language for translating comments and video descriptions": "Ngôn ngữ đích khi dịch bình luận và mô tả video",
+  "Follow app language": "Theo ngôn ngữ ứng dụng",
+  "Translation engine": "Bộ dịch",
+  "Automatic fallback to the other engine if one fails": "Tự động chuyển sang bộ dịch còn lại nếu một bộ bị lỗi"
 }

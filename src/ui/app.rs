@@ -1941,6 +1941,27 @@ fn control_overlays(window: &Window) -> Vec<AnyElement> {
     })
 }
 
+struct SelectionTranslatePopup {
+    source: String,
+    target_name: String,
+    loading: bool,
+    translated: Option<String>,
+    error: Option<String>,
+    serial: u64,
+}
+
+/// Translates highlighted/selected text and displays the result in a floating
+/// popup at the top-right corner of the active window.
+pub fn translate_selection(text: String, window: &mut Window, cx: &mut App) {
+    let trimmed = text.trim().to_string();
+    if trimmed.is_empty() {
+        return;
+    }
+    if let Some(app) = app_for_window(window, cx) {
+        app.update(cx, |a, cx| a.start_selection_translate(trimmed, cx));
+    }
+}
+
 /// The window's root. GPUI renders the root view on every frame it draws, and a
 /// view that notifies dirties all views above it, so the players live here, beside
 /// the (cached) `AppView` instead of inside it: a video frame re-renders this thin
@@ -2201,6 +2222,8 @@ pub struct AppView {
     subs_expanded: bool,
     /// downloads dropdown under the topbar button
     dl_panel: bool,
+    translate_popup: Option<SelectionTranslatePopup>,
+    translate_serial: u64,
     _subs: Vec<Subscription>,
     had_mini_video: bool,
 }
@@ -2748,6 +2771,8 @@ impl AppView {
             drawer_open: false,
             subs_expanded: false,
             dl_panel: false,
+            translate_popup: None,
+            translate_serial: 0,
             space_down: false,
             _subs: subs,
         }
@@ -5049,6 +5074,11 @@ impl AppView {
             cx.notify();
             return;
         }
+        if k == "escape" && self.translate_popup.is_some() {
+            self.translate_popup = None;
+            cx.notify();
+            return;
+        }
         if k == "escape" {
             if self.dialog.is_some() {
                 self.dialog = None;
@@ -5581,6 +5611,59 @@ impl AppView {
                         )
                     })
                     .child(self.render_dl_button(cx))
+                    .child({
+                        let (_, raw_name) = crate::api::translate::configured_target();
+                        let cur_engine = store::settings_snapshot().translate_engine.clone();
+                        let engine_label = crate::api::translate::ENGINES
+                            .iter()
+                            .find(|&&(k, _)| k == cur_engine)
+                            .map(|&(_, label)| label)
+                            .unwrap_or("Google Translate");
+                        let tip = format!("{}: {} · {}", t("Translation language"), t(raw_name), engine_label);
+                        icon_button("quick-translate-lang", "globe", cx)
+                            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                            .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
+                                let settings = store::settings_snapshot();
+                                let cur_cfg = settings.translate_lang.clone();
+                                let cur_eng = settings.translate_engine.clone();
+                                let popup_src = this.translate_popup.as_ref().map(|p| p.source.clone());
+                                let mut items: Vec<MenuItem> = crate::api::translate::ENGINES
+                                    .iter()
+                                    .map(|&(code, label)| {
+                                        let active = cur_eng == code || (cur_eng.is_empty() && code == "google");
+                                        let popup_src = popup_src.clone();
+                                        MenuItem::new(
+                                            if active { "check" } else { "settings" },
+                                            label,
+                                            move |window, cx| {
+                                                store::update_settings(|s| s.translate_engine = code.to_string());
+                                                if let Some(src) = popup_src.as_ref().filter(|s| !s.is_empty()) {
+                                                    translate_selection(src.clone(), window, cx);
+                                                }
+                                                refresh_all_pages(cx);
+                                            },
+                                        )
+                                    })
+                                    .collect();
+                                for (i, &(code, name)) in crate::locale::translation_languages().iter().enumerate() {
+                                    let active = cur_cfg == code || (cur_cfg.is_empty() && code == crate::locale::AUTO_TRANSLATE_LANG);
+                                    let popup_src = popup_src.clone();
+                                    let item = MenuItem::new(
+                                        if active { "check" } else { "globe" },
+                                        t(name),
+                                        move |window, cx| {
+                                            store::update_settings(|s| s.translate_lang = code.to_string());
+                                            if let Some(src) = popup_src.as_ref().filter(|s| !s.is_empty()) {
+                                                translate_selection(src.clone(), window, cx);
+                                            }
+                                            refresh_all_pages(cx);
+                                        },
+                                    );
+                                    items.push(if i == 0 { item.divider(true) } else { item });
+                                }
+                                open_menu(ev.position(), items, window, cx);
+                            }))
+                    })
                     .child(icon_button("settings", "settings", cx).on_click(cx.listener(|this, _, window, cx| this.go(Route::Settings, window, cx))))
                     .child(self.account_button(!wide, cx))
                     .child(drag_gap("drag-c").w_3())
@@ -6881,6 +6964,223 @@ impl AppView {
         )
     }
 
+    fn start_selection_translate(&mut self, text: String, cx: &mut Context<Self>) {
+        let (target_code, raw_target_name) = crate::api::translate::configured_target();
+        let target_name = t(raw_target_name).to_string();
+        self.translate_serial += 1;
+        let serial = self.translate_serial;
+        self.translate_popup = Some(SelectionTranslatePopup {
+            source: text.clone(),
+            target_name,
+            loading: true,
+            translated: None,
+            error: None,
+            serial,
+        });
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let res = blocking(move || crate::api::translate::translate(&text, target_code)).await;
+            let _ = this.update(cx, |a, cx| {
+                if let Some(p) = a.translate_popup.as_mut().filter(|p| p.serial == serial) {
+                    p.loading = false;
+                    match res {
+                        Ok(tr) => p.translated = Some(tr),
+                        Err(e) => p.error = Some(crate::ui::friendly_error(&e.to_string())),
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn render_translate_popup(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let popup = self.translate_popup.as_ref()?;
+        let p = pal(cx);
+        let copy_text = popup.translated.clone();
+        let serial = popup.serial;
+        Some(
+            deferred(
+                div()
+                    .id("selection-translate-popup")
+                    .occlude()
+                    .absolute()
+                    .top(px(64.))
+                    .right_4()
+                    .w(px(380.))
+                    .max_h(px(420.))
+                    .flex()
+                    .flex_col()
+                    .rounded_xl()
+                    .bg(p.surface2)
+                    .border_1()
+                    .border_color(p.border)
+                    .shadow_2xl()
+                    .overflow_hidden()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        if cx.try_global::<OpenMenu>().and_then(|m| m.0.as_ref()).is_some() {
+                            return;
+                        }
+                        this.translate_popup = None;
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .px_3()
+                            .py_2()
+                            .border_b_1()
+                            .border_color(p.border)
+                            .bg(p.surface)
+                            .child(
+                                div()
+                                    .id("sel-tr-lang")
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .min_w_0()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(p.hover))
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.text)
+                                    .child(icon("globe").size_4().text_color(p.link))
+                                    .child(div().truncate().child(tf!("Translate to {0}", popup.target_name)))
+                                    .child(icon("chevron-down").size_3p5().text_color(p.text2))
+                                    .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
+                                        cx.stop_propagation();
+                                        let cur_cfg = store::settings_snapshot().translate_lang.clone();
+                                        let src = this.translate_popup.as_ref().map(|p| p.source.clone()).unwrap_or_default();
+                                        let items: Vec<MenuItem> = crate::locale::translation_languages()
+                                            .iter()
+                                            .map(|&(code, name)| {
+                                                let active = cur_cfg == code || (cur_cfg.is_empty() && code == crate::locale::AUTO_TRANSLATE_LANG);
+                                                let src = src.clone();
+                                                MenuItem::new(
+                                                    if active { "check" } else { "globe" },
+                                                    t(name),
+                                                    move |window, cx| {
+                                                        store::update_settings(|s| s.translate_lang = code.to_string());
+                                                        if !src.is_empty() {
+                                                            translate_selection(src.clone(), window, cx);
+                                                        }
+                                                        cx.refresh_windows();
+                                                    },
+                                                )
+                                            })
+                                            .collect();
+                                        open_menu(ev.position(), items, window, cx);
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child({
+                                        let is_bing = store::settings_snapshot().translate_engine == "bing";
+                                        let src = popup.source.clone();
+                                        div()
+                                            .id("sel-tr-engine")
+                                            .px_2()
+                                            .py_0p5()
+                                            .rounded_md()
+                                            .bg(p.chip)
+                                            .cursor_pointer()
+                                            .hover(move |s| s.bg(p.hover))
+                                            .text_size(px(11.))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(p.text2)
+                                            .child(if is_bing { "Bing" } else { "Google" })
+                                            .on_click(move |_, window, cx| {
+                                                cx.stop_propagation();
+                                                let next = if is_bing { "google" } else { "bing" };
+                                                store::update_settings(|s| s.translate_engine = next.to_string());
+                                                translate_selection(src.clone(), window, cx);
+                                                cx.refresh_windows();
+                                            })
+                                    })
+                                    .when_some(copy_text, |d, tr| {
+                                        d.child(
+                                            icon_button("sel-tr-copy", "copy", cx)
+                                                .size_7()
+                                                .tooltip(|window, cx| Tooltip::new(t("Copy")).build(window, cx))
+                                                .on_click(move |_, _, cx| copy_text_to_clipboard(tr.clone(), cx)),
+                                        )
+                                    })
+                                    .child(
+                                        icon_button("sel-tr-close", "x", cx)
+                                            .size_7()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.translate_popup = None;
+                                                cx.notify();
+                                            })),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("sel-tr-body")
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .p_3()
+                            .overflow_y_scroll()
+                            .child(
+                                div()
+                                    .p_2()
+                                    .rounded_lg()
+                                    .bg(p.bg)
+                                    .text_xs()
+                                    .text_color(p.text2)
+                                    .child(crate::ui::widgets::selectable_text(
+                                        SharedString::from(format!("sel-tr-src-{serial}")),
+                                        popup.source.clone(),
+                                    )),
+                            )
+                            .child(if popup.loading {
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .py_2()
+                                    .text_sm()
+                                    .text_color(p.text2)
+                                    .child(spinner(cx))
+                                    .child(t("Translating…"))
+                                    .into_any_element()
+                            } else if let Some(err) = &popup.error {
+                                div()
+                                    .text_sm()
+                                    .text_color(rgb(0xff4e45))
+                                    .child(err.clone())
+                                    .into_any_element()
+                            } else if let Some(tr) = &popup.translated {
+                                div()
+                                    .text_sm()
+                                    .text_color(p.text)
+                                    .child(crate::ui::widgets::selectable_text(
+                                        SharedString::from(format!("sel-tr-out-{serial}")),
+                                        tr.clone(),
+                                    ))
+                                    .into_any_element()
+                            } else {
+                                div().into_any_element()
+                            }),
+                    ),
+            )
+            .with_priority(2)
+            .into_any_element(),
+        )
+    }
+
     fn render_toasts(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let toasts = cx.try_global::<Toasts>().map(|t| t.items.clone()).unwrap_or_default();
         div()
@@ -7035,7 +7335,26 @@ impl Render for AppView {
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Forward),
                 cx.listener(|this, _, window, cx| this.forward(window, cx)),
-            );
+            )
+            .on_mouse_down(MouseButton::Right, |ev, window, cx| {
+                let selected = gpui_kit::base::TextSelection::selected_text(window, cx).trim().to_string();
+                if selected.is_empty() {
+                    return;
+                }
+                let copy_str = selected.clone();
+                let mut items = vec![MenuItem::new("copy", t("Copy"), move |_, cx| {
+                    copy_text_to_clipboard(copy_str.clone(), cx);
+                })];
+                if !crate::offline::is_network_offline() && crate::api::translate::is_translatable(&selected) {
+                    let (_, raw_name) = crate::api::translate::configured_target();
+                    let target_name = t(raw_name);
+                    let tr_str = selected;
+                    items.push(MenuItem::new("globe", tf!("Translate to {0}", target_name), move |window, cx| {
+                        translate_selection(tr_str.clone(), window, cx);
+                    }));
+                }
+                open_menu(ev.position, items, window, cx);
+            });
         if !is_shorts {
             crate::player::shorts_preload::clear();
         }
@@ -7181,7 +7500,7 @@ impl Render for AppView {
             // deferred: drawn above the player, which `Shell` draws over this view
             root = root.children(self.render_drawer(window, cx).map(deferred));
         }
-        root = root.children(self.render_dl_panel(cx));
+        root = root.children(self.render_dl_panel(cx)).children(self.render_translate_popup(cx));
         root = root.children(self.render_menu(window, cx)).children(self.render_dialog(cx)).child(deferred(self.render_toasts(cx)).with_priority(5));
         root
     }

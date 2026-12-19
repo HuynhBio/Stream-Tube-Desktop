@@ -1140,5 +1140,10 @@
   "FFmpeg path": "FFmpeg жолы",
   "ffmpeg (from PATH)": "ffmpeg (PATH ішінен)",
   "Detected FFmpeg (used for downloads above 360p and music recognition)": "FFmpeg табылды (360p жоғары жүктеу және музыканы тану үшін)",
-  "FFmpeg not found — needed for downloads above 360p and music recognition": "FFmpeg табылмады — 360p жоғары жүктеу және музыканы тану үшін қажет"
+  "FFmpeg not found — needed for downloads above 360p and music recognition": "FFmpeg табылмады — 360p жоғары жүктеу және музыканы тану үшін қажет",
+  "Translation language": "Аударма тілі",
+  "Target language for translating comments and video descriptions": "Пікірлер мен бейне сипаттамаларын аударуға арналған мақсатты тіл",
+  "Follow app language": "Қолданба тілімен бірдей",
+  "Translation engine": "Аударма қозғалтқышы",
+  "Automatic fallback to the other engine if one fails": "Біреуі сәтсіз болса, автоматты түрде екіншісіне ауысу"
 }

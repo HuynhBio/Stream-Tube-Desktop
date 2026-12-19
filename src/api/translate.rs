@@ -1,12 +1,21 @@
-//! Free comment translation via Google Translate's public `gtx` endpoint,
+//! Free translation via Google Translate (`gtx`) and Microsoft / Bing Translator (Edge endpoint),
 //! routed through `crate::api::http` so proxy and IPv4-only settings apply.
 use crate::api::http;
 use crate::i18n::AppLanguage;
 use anyhow::{Result, anyhow};
-use serde_json::Value;
+use parking_lot::Mutex;
+use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 
-/// Maximum characters per single HTTP GET query to stay well under URL length limits.
+pub const ENGINES: &[(&str, &str)] = &[
+    ("google", "Google Translate"),
+    ("bing", "Microsoft / Bing"),
+];
+
+/// Maximum characters per single HTTP GET query for Google Translate.
 const MAX_CHUNK_CHARS: usize = 1600;
+/// Maximum characters per POST request for Microsoft / Bing Translator.
+const MAX_BING_CHUNK_CHARS: usize = 4000;
 
 /// Normalizes `AppLanguage` to a Google Translate `tl` language code.
 pub fn target_code(lang: AppLanguage) -> &'static str {
@@ -23,6 +32,32 @@ pub fn target_name(lang: AppLanguage) -> &'static str {
         .find(|(l, _)| *l == lang)
         .map(|(_, name)| *name)
         .unwrap_or("English")
+}
+
+/// Normalizes a `locale::LANGUAGES` code to a Google Translate `tl` code.
+fn normalize_gt_code(code: &'static str) -> &'static str {
+    match code {
+        "en-GB" | "en-IN" => "en",
+        "es-419" => "es",
+        "fr-CA" => "fr",
+        "pt-PT" => "pt",
+        "zh-HK" => "zh-TW",
+        other => other,
+    }
+}
+
+/// Returns `(gt_code, display_name)` for the user's configured translation target language.
+/// Falls back to the current app language when set to `"auto"`.
+pub fn configured_target() -> (&'static str, &'static str) {
+    let cfg = crate::store::settings_snapshot().translate_lang.clone();
+    let cfg = cfg.trim();
+    if !cfg.is_empty() && cfg != crate::locale::AUTO_TRANSLATE_LANG {
+        if let Some(&(code, name)) = crate::locale::LANGUAGES.iter().find(|&&(c, _)| c == cfg) {
+            return (normalize_gt_code(code), name);
+        }
+    }
+    let lang = crate::i18n::language();
+    (target_code(lang), target_name(lang))
 }
 
 /// Returns true if `text` contains at least one alphabetic character worth translating.
@@ -83,12 +118,8 @@ fn parse_gtx_response(value: &Value) -> Result<String> {
     Ok(out)
 }
 
-/// Translates `text` into `target_lang` (auto-detecting the source language).
-pub fn translate(text: &str, target_lang: &str) -> Result<String> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return Ok(String::new());
-    }
+/// Translates `text` into `target_lang` via Google Translate (`gtx`).
+fn translate_google(text: &str, target_lang: &str) -> Result<String> {
     let mut result = String::new();
     for chunk in split_chunks(text, MAX_CHUNK_CHARS) {
         if chunk.trim().is_empty() {
@@ -105,6 +136,91 @@ pub fn translate(text: &str, target_lang: &str) -> Result<String> {
         result.push_str(&translated);
     }
     Ok(result)
+}
+
+fn normalize_bing_code(code: &str) -> &str {
+    match code {
+        "zh-CN" => "zh-Hans",
+        "zh-TW" | "zh-HK" => "zh-Hant",
+        "iw" => "he",
+        "no" => "nb",
+        other => other,
+    }
+}
+
+fn edge_auth_token(force_refresh: bool) -> Result<String> {
+    static CACHE: std::sync::LazyLock<Mutex<Option<(String, Instant)>>> = std::sync::LazyLock::new(Default::default);
+    if !force_refresh {
+        let g = CACHE.lock();
+        if let Some((tok, at)) = g.as_ref()
+            && at.elapsed() < Duration::from_secs(8 * 60)
+        {
+            return Ok(tok.clone());
+        }
+    }
+    let tok = http::get_text("https://edge.microsoft.com/translate/auth")?.trim().to_string();
+    if tok.is_empty() {
+        return Err(anyhow!("Empty Edge translation auth token"));
+    }
+    *CACHE.lock() = Some((tok.clone(), Instant::now()));
+    Ok(tok)
+}
+
+fn parse_bing_response(value: &Value) -> Result<String> {
+    let translated = value
+        .get(0)
+        .and_then(|v| v.get("translations"))
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first())
+        .and_then(|t| t.get("text"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("Unexpected Bing translation response"))?;
+    Ok(translated.to_string())
+}
+
+/// Translates `text` into `target_lang` via Microsoft / Bing Translator (Edge endpoint).
+fn translate_bing(text: &str, target_lang: &str) -> Result<String> {
+    let bing_to = normalize_bing_code(target_lang);
+    let url = format!(
+        "https://api-edge.cognitive.microsofttranslator.com/translate?from=&to={}&api-version=3.0",
+        http::urlencode(bing_to),
+    );
+    let mut token = edge_auth_token(false)?;
+    let mut result = String::new();
+    for chunk in split_chunks(text, MAX_BING_CHUNK_CHARS) {
+        if chunk.trim().is_empty() {
+            result.push_str(chunk);
+            continue;
+        }
+        let body = json!([{ "Text": chunk }]);
+        let auth = format!("Bearer {token}");
+        let resp = match http::post_json(&url, &body, &[("Authorization", &auth)]) {
+            Ok(v) => v,
+            Err(_) => {
+                // Token may have expired early; refresh once and retry.
+                token = edge_auth_token(true)?;
+                let auth2 = format!("Bearer {token}");
+                http::post_json(&url, &body, &[("Authorization", &auth2)])?
+            }
+        };
+        result.push_str(&parse_bing_response(&resp)?);
+    }
+    Ok(result)
+}
+
+/// Translates `text` into `target_lang` using the user's configured engine,
+/// automatically falling back to the other engine if the primary fails.
+pub fn translate(text: &str, target_lang: &str) -> Result<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    let engine = crate::store::settings_snapshot().translate_engine.clone();
+    if engine == "bing" {
+        translate_bing(text, target_lang).or_else(|_| translate_google(text, target_lang))
+    } else {
+        translate_google(text, target_lang).or_else(|_| translate_bing(text, target_lang))
+    }
 }
 
 #[cfg(test)]

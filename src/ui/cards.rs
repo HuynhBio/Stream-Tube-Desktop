@@ -855,15 +855,25 @@ fn right_click_menu(v: &VideoItem, extra: MenuExtra) -> impl Fn(&MouseDownEvent,
     }
 }
 
-/// "Copy" for text selected in the window: it leads a card's right-click menu.
+/// "Copy" and "Translate" for text selected in the window: they lead a card's right-click menu.
 fn selected_text_item(window: &mut Window, cx: &mut App) -> Vec<MenuItem> {
     let selected = gpui_kit::base::TextSelection::selected_text(window, cx).trim().to_string();
     if selected.is_empty() {
         return Vec::new();
     }
-    vec![MenuItem::new("copy", t("Copy"), move |_, cx| {
-        copy_text_to_clipboard(selected.clone(), cx);
-    })]
+    let copy_str = selected.clone();
+    let mut items = vec![MenuItem::new("copy", t("Copy"), move |_, cx| {
+        copy_text_to_clipboard(copy_str.clone(), cx);
+    })];
+    if !crate::offline::is_network_offline() && crate::api::translate::is_translatable(&selected) {
+        let (_, raw_name) = crate::api::translate::configured_target();
+        let target_name = t(raw_name);
+        let tr_str = selected;
+        items.push(MenuItem::new("globe", tf!("Translate to {0}", target_name), move |window, cx| {
+            crate::ui::app::translate_selection(tr_str.clone(), window, cx);
+        }));
+    }
+    items
 }
 
 /// The lighter rounded background that appears behind a card under the pointer. It

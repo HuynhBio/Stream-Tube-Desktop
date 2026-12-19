@@ -1140,5 +1140,10 @@
   "FFmpeg path": "FFmpeg 路径",
   "ffmpeg (from PATH)": "ffmpeg（来自 PATH）",
   "Detected FFmpeg (used for downloads above 360p and music recognition)": "已检测到 FFmpeg（用于 360p 以上下载和音乐识别）",
-  "FFmpeg not found — needed for downloads above 360p and music recognition": "未找到 FFmpeg — 用于 360p 以上下载和音乐识别"
+  "FFmpeg not found — needed for downloads above 360p and music recognition": "未找到 FFmpeg — 用于 360p 以上下载和音乐识别",
+  "Translation language": "翻译目标语言",
+  "Target language for translating comments and video descriptions": "翻译评论和视频简介时使用的目标语言",
+  "Follow app language": "跟随应用语言",
+  "Translation engine": "翻译引擎",
+  "Automatic fallback to the other engine if one fails": "当一个引擎失败时自动切换为另一个"
 }

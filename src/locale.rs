@@ -3,6 +3,20 @@
 /// Special `captions_lang` value meaning "follow the video's original language".
 pub const ORIGINAL_CAPTION_LANG: &str = "original";
 
+/// Special `translate_lang` value meaning "follow the app interface language".
+pub const AUTO_TRANSLATE_LANG: &str = "auto";
+
+/// Options for *Settings -> General -> Translation language* (`Follow app language` first).
+pub fn translation_languages() -> &'static [(&'static str, &'static str)] {
+    static LIST: std::sync::OnceLock<Vec<(&'static str, &'static str)>> = std::sync::OnceLock::new();
+    LIST.get_or_init(|| {
+        let mut out = Vec::with_capacity(LANGUAGES.len() + 1);
+        out.push((AUTO_TRANSLATE_LANG, "Follow app language"));
+        out.extend_from_slice(LANGUAGES);
+        out
+    })
+}
+
 /// Options for *Settings -> Player -> Caption language* (`Original language` first).
 pub const CAPTION_LANGUAGES: &[(&str, &str)] = &[
     (ORIGINAL_CAPTION_LANG, "Original language"),

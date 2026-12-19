@@ -1140,5 +1140,10 @@
   "FFmpeg path": "Шлях до FFmpeg",
   "ffmpeg (from PATH)": "ffmpeg (з PATH)",
   "Detected FFmpeg (used for downloads above 360p and music recognition)": "Знайдено FFmpeg (для завантажень вище 360p і розпізнавання музики)",
-  "FFmpeg not found — needed for downloads above 360p and music recognition": "FFmpeg не знайдено — потрібен для завантажень вище 360p і розпізнавання музики"
+  "FFmpeg not found — needed for downloads above 360p and music recognition": "FFmpeg не знайдено — потрібен для завантажень вище 360p і розпізнавання музики",
+  "Translation language": "Мова перекладу",
+  "Target language for translating comments and video descriptions": "Цільова мова для перекладу коментарів та описів відео",
+  "Follow app language": "Як у застосунку",
+  "Translation engine": "Рушій перекладу",
+  "Automatic fallback to the other engine if one fails": "Автоматично перемикатися на інший рушій у разі збою"
 }

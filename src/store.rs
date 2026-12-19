@@ -61,6 +61,12 @@ pub struct Settings {
     // Region
     pub region: String,
     pub language: String,
+    /// target language for translating comments & descriptions ("auto" = follow app language)
+    #[serde(default = "default_translate_lang")]
+    pub translate_lang: String,
+    /// translation engine: "google" (Google Translate) | "bing" (Microsoft / Bing Edge)
+    #[serde(default = "default_translate_engine")]
+    pub translate_engine: String,
     pub original_video_titles: bool,
     // Backend
     pub stream_backend: String,
@@ -242,6 +248,14 @@ pub struct Settings {
     pub favorite_channels: Vec<FavoriteChannel>,
 }
 
+fn default_translate_lang() -> String {
+    crate::locale::AUTO_TRANSLATE_LANG.into()
+}
+
+fn default_translate_engine() -> String {
+    "google".into()
+}
+
 impl Default for Settings {
     fn default() -> Self {
         let mut sb = HashMap::new();
@@ -263,6 +277,8 @@ impl Default for Settings {
             up_next_thumbnail_width: DEFAULT_UP_NEXT_THUMBNAIL_WIDTH,
             region: "US".into(),
             language: "en".into(),
+            translate_lang: crate::locale::AUTO_TRANSLATE_LANG.into(),
+            translate_engine: "google".into(),
             original_video_titles: false,
             stream_backend: "auto".into(),
             display_server: "auto".into(),

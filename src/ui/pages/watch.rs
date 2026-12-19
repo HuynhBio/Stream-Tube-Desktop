@@ -53,6 +53,9 @@ pub struct WatchPage {
     /// the like or dislike just clicked and a count of clicks, for its animation
     rating_pop: (i8, u64),
     desc_expanded: bool,
+    desc_translated: Option<(&'static str, String)>,
+    desc_translating: bool,
+    desc_show_translated: bool,
     comments: Option<Load<CommentPage>>,
     comments_more_loading: bool,
     comments_generation: u64,
@@ -205,6 +208,9 @@ impl WatchPage {
             counted_rating: 0,
             rating_pop: (0, 0),
             desc_expanded: false,
+            desc_translated: None,
+            desc_translating: false,
+            desc_show_translated: false,
             comments: None,
             comments_more_loading: false,
             comments_generation: 0,
@@ -1072,12 +1078,34 @@ impl WatchPage {
         let expanded = self.desc_expanded;
         let s = store::settings_snapshot();
         let views = if s.hide_view_counts { String::new() } else { w.views_text.clone() };
-        let desc = if expanded {
-            w.description.clone()
+        let (target_code, raw_target_name) = crate::api::translate::configured_target();
+        let target_name = translate(raw_target_name);
+        let translated_for_target = self
+            .desc_translated
+            .as_ref()
+            .filter(|(code, _)| *code == target_code)
+            .map(|(_, txt)| txt.as_str());
+        let showing_translated = self.desc_show_translated && translated_for_target.is_some();
+        let full_text: &str = if showing_translated {
+            translated_for_target.unwrap_or(&w.description)
         } else {
-            let end = w.description.match_indices('\n').nth(2).map_or(w.description.len(), |(end, _)| end);
-            w.description[..end].trim_end_matches('\r').to_string()
+            &w.description
         };
+        let desc = if expanded {
+            full_text.to_string()
+        } else {
+            let end = full_text.match_indices('\n').nth(2).map_or(full_text.len(), |(end, _)| end);
+            full_text[..end].trim_end_matches('\r').to_string()
+        };
+        let can_translate = !crate::offline::is_network_offline() && crate::api::translate::is_translatable(&w.description);
+        let translate_label = if self.desc_translating {
+            translate("Translating…").to_string()
+        } else if showing_translated {
+            translate("See original").to_string()
+        } else {
+            tf!("Translate to {0}", target_name)
+        };
+        let src_desc = w.description.clone();
         let chapters = w.chapters.clone();
         div()
             .id("desc")
@@ -1098,7 +1126,11 @@ impl WatchPage {
                 }
             }))
             .child(selectable_text(SharedString::from(format!("watch-meta-{}", w.id)), format!("{views}  {}", w.date_text)).text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text))
-            .child(div().text_sm().text_color(p.text).child(rich_text_with_links("desc-text", desc, &w.description_links)))
+            .child(div().text_sm().text_color(p.text).child(if showing_translated {
+                rich_text("desc-text", desc, cx)
+            } else {
+                rich_text_with_links("desc-text", desc, &w.description_links)
+            }))
             .when(expanded && !chapters.is_empty() && !s.hide_chapters, |d| {
                 let radius = rems(0.375 * thumbnail_corner_scale());
                 d.child(
@@ -1158,17 +1190,70 @@ impl WatchPage {
             })
             .child(
                 div()
-                    .id("desc-toggle")
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.text)
-                    .cursor_pointer()
-                    .child(translate(if expanded { "Show less" } else { "...more" }))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.desc_expanded ^= true;
-                        cx.notify();
-                    })),
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .child(
+                        div()
+                            .id("desc-toggle")
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text)
+                            .cursor_pointer()
+                            .child(translate(if expanded { "Show less" } else { "...more" }))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.desc_expanded ^= true;
+                                cx.notify();
+                            })),
+                    )
+                    .when(can_translate, |d| {
+                        let translating = self.desc_translating;
+                        d.child(
+                            div()
+                                .id("desc-translate")
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(p.link)
+                                .when(!translating, |b| b.cursor_pointer().hover(move |s| s.underline()))
+                                .child(translate_label)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    if this.desc_translating {
+                                        return;
+                                    }
+                                    if this.desc_translated.as_ref().is_some_and(|(code, _)| *code == target_code) {
+                                        this.desc_show_translated ^= true;
+                                        cx.notify();
+                                        return;
+                                    }
+                                    this.desc_translating = true;
+                                    this.desc_expanded = true;
+                                    cx.notify();
+                                    let text = src_desc.clone();
+                                    cx.spawn(async move |this, cx| {
+                                        let res = blocking(move || crate::api::translate::translate(&text, target_code)).await;
+                                        let _ = this.update(cx, |this, cx| {
+                                            this.desc_translating = false;
+                                            match res {
+                                                Ok(translated) => {
+                                                    this.desc_translated = Some((target_code, translated));
+                                                    this.desc_show_translated = true;
+                                                }
+                                                Err(e) => {
+                                                    toast(cx, crate::ui::friendly_error(&e.to_string()));
+                                                }
+                                            }
+                                            cx.notify();
+                                        });
+                                    })
+                                    .detach();
+                                })),
+                        )
+                    }),
             )
             .into_any_element()
     }
