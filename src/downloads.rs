@@ -527,6 +527,51 @@ fn mp4_format(height: u16, audio_kbps: Option<u32>) -> String {
     }
 }
 
+/// Downloads a video into `dir` using the given quality format (`"360"`, `"720"`, `"1080"`,
+/// `"best"`, etc.). Shared by the dedicated Offline library (`crate::offline`) so it reuses
+/// yt-dlp + iOS/Android + native fallback without coupling to the user's Downloads list.
+pub(crate) fn download_media_to_dir(
+    video: &VideoItem,
+    format: &str,
+    dir: &std::path::Path,
+    cancel: &AtomicBool,
+    progress: &dyn Fn(f32, &str),
+) -> anyhow::Result<String> {
+    let s = store::settings_snapshot();
+    std::fs::create_dir_all(dir)?;
+    let job = Job {
+        id: 0,
+        video: video.clone(),
+        format: format.to_string(),
+        status: JobStatus::Running,
+        progress: 0.0,
+        detail: String::new(),
+        cancel: Arc::new(AtomicBool::new(false)),
+    };
+    let url = format!("https://www.youtube.com/watch?v={}", video.id);
+    let path = if let Some(bin) = streams::ytdlp_path() {
+        let fmt = ytdlp_format(format);
+        let res = ytdlp_download(&bin, dir, &url, &fmt, &job, &s, None, None, cancel, progress);
+        match res {
+            Err(e) if (streams::needs_sign_in(&e.to_string()) || e.to_string().contains("bot check")) && !cancel.load(Ordering::SeqCst) => {
+                match crate::api::web::write_cookies_file() {
+                    Some(cookies) => {
+                        progress(0.0, translate("Retrying…"));
+                        let res = ytdlp_download(&bin, dir, &url, &fmt, &job, &s, None, Some(&cookies), cancel, progress);
+                        let _ = std::fs::remove_file(&cookies);
+                        res
+                    }
+                    None => Err(e),
+                }
+            }
+            other => other,
+        }?
+    } else {
+        native_download(&job, dir, None, cancel, progress)?
+    };
+    Ok(resolve_output(&path, &video.id).unwrap_or(path))
+}
+
 fn run_job(job: &Job, track: Option<&CaptionTrack>, cancel: &AtomicBool, progress: &dyn Fn(f32, &str)) -> anyhow::Result<String> {
     let s = store::settings_snapshot();
     // yt-dlp reads % in the output name as a template

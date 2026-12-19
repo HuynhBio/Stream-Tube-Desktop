@@ -154,6 +154,8 @@ pub struct Player {
     recovering_picture: bool,
     pub channel_id: Option<String>,
     pub audio_track: Option<String>,
+    /// Local file path when playing a downloaded copy offline (no network).
+    pub offline_path: Option<String>,
     /// "Stats for nerds" overlay
     pub show_stats: bool,
 }
@@ -364,6 +366,7 @@ impl Player {
             recovering_picture: false,
             channel_id: None,
             audio_track: None,
+            offline_path: None,
             show_stats: false,
         }
         .with_cx(cx)
@@ -880,7 +883,13 @@ impl Player {
         if let Some(v) = self.queue.get(idx).cloned() {
             self.queue_pos = Some(idx);
             let id = v.id.clone();
-            self.play(v, None, cx);
+            if self.offline_path.is_some()
+                && let Some((path, saved)) = crate::offline::local_media_for(&id, cx)
+            {
+                self.play_offline(saved, path, false, None, cx);
+            } else {
+                self.play(v, None, cx);
+            }
             if self.foreground {
                 let source = cx.entity_id();
                 cx.defer(move |cx| {
@@ -1279,6 +1288,7 @@ impl Player {
         self.auto_crop = Default::default();
         self.channel_id = video.channel_id.clone();
         self.audio_track = None;
+        self.offline_path = None;
         if let Some(old) = self.frame.take() {
             cx.drop_image(old, None);
         }
@@ -1340,6 +1350,7 @@ impl Player {
                 }
                 match res {
                     Ok(info) => {
+                        crate::offline::set_network_offline(false);
                         let info = Arc::new(info);
                         if p.duration <= 0.0 {
                             p.duration = info.length_secs as f64;
@@ -1387,6 +1398,14 @@ impl Player {
                         p.load_current(resume, false, cx);
                     }
                     Err(e) => {
+                        if store::settings_snapshot().offline_enabled
+                            && let Some((path, saved)) = crate::offline::local_media_for(&id, cx)
+                        {
+                            crate::offline::set_network_offline(true);
+                            toast(cx, translate("Playing saved offline copy"));
+                            p.play_offline(saved, path, false, start, cx);
+                            return;
+                        }
                         p.loading = false;
                         p.error = Some(e.to_string());
                     }
@@ -1396,6 +1415,117 @@ impl Player {
             });
         })
         .detach();
+    }
+
+    /// Plays a locally downloaded video/audio file directly in libmpv with zero
+    /// network requests, resuming saved progress and loading sidecar `.srt`/`.vtt` subtitles.
+    pub fn play_offline(
+        &mut self,
+        video: VideoItem,
+        path: String,
+        audio_only: bool,
+        start: Option<f64>,
+        cx: &mut Context<Self>,
+    ) {
+        if !std::path::Path::new(&path).is_file() {
+            self.error = Some(translate("Downloaded file no longer exists").into());
+            self.loading = false;
+            cx.notify();
+            return;
+        }
+        self.rotation = rotation_for_video(self.video.as_ref().map(|current| current.id.as_str()), &video.id, self.rotation);
+        self.remember_played(&video);
+        self.autoplay_next = None;
+        self.playback_timing = None;
+        self.keyboard_feedback = None;
+        self.preloaded_until = 0.0;
+        self.set_playback_ready(false, cx);
+        self.save_progress(true);
+        self.finish_playback_history();
+        let Some(mpv) = self.ensure_mpv(cx) else {
+            self.video = Some(video);
+            self.sync_idle(cx);
+            cx.notify();
+            return;
+        };
+        self.load_serial += 1;
+        self.fallback_tried = false;
+        self.live_rejoins = 0;
+        self.streams_fetched_at = None;
+        self.paused_since = None;
+        self.stale_recovery_tried = false;
+        self.recovering_picture = false;
+        self.frame_progress = None;
+        self.video = Some(video.clone());
+        self.loading = true;
+        self.error = None;
+        self.time = 0.0;
+        self.last_progress_save = 0.0;
+        self.duration = video.duration_secs.unwrap_or(0) as f64;
+        self.eof = false;
+        self.ab_a = None;
+        self.ab_b = None;
+        self.segments.clear();
+        self.skipped.clear();
+        self.sb_prompt = None;
+        self.streams = None;
+        self.storyboard = None;
+        self.chapters.clear();
+        self.heatmap.clear();
+        self.annotations = Arc::new(Vec::new());
+        self.endscreen = Arc::new(Vec::new());
+        self.ambient = None;
+        self.auto_crop = Default::default();
+        self.channel_id = video.channel_id.clone();
+        self.audio_track = None;
+        self.caption = None;
+        self.offline_path = Some(path.clone());
+        self.audio_only = audio_only || store::settings_snapshot().audio_only;
+        if let Some(old) = self.frame.take() {
+            cx.drop_image(old, None);
+        }
+        let _ = mpv.command(&["stop"]);
+        self.apply_ab_loop();
+        self.hold_picture = Some(mpv.presented_frames());
+        store::history_add(&video);
+
+        let s = store::settings_snapshot();
+        let speed = self
+            .channel_id
+            .as_deref()
+            .filter(|_| s.remember_speed_per_channel)
+            .and_then(store::channel_speed)
+            .or_else(|| s.last_speed.filter(|_| s.remember_speed))
+            .unwrap_or(s.default_speed);
+        self.speed = speed;
+        let resume = start.or_else(|| s.resume_playback.then(|| store::resume_position(&video.id)).flatten());
+
+        mpv.set("af", &audio_filter(&s.eq_preset, s.normalize_volume, None));
+        mpv.set("vf", rotation_filter(self.rotation));
+        mpv.set("vid", if self.audio_only || !self.video_visible() { "no" } else { "auto" });
+        self.apply_caption_style();
+
+        let mut opts = vec![format!("speed={}", self.speed), "pause=no".into()];
+        if let Some(t) = resume.filter(|t| *t > 0.0) {
+            opts.push(format!("start={t}"));
+        }
+        opts.push(mpv_media_title_option(&video.title));
+        let joined = opts.join(",");
+        let res = mpv
+            .command(&["loadfile", &path, "replace", "-1", &joined])
+            .or_else(|_| mpv.command(&["loadfile", &path, "replace", &joined]));
+        if let Err(e) = res {
+            self.loading = false;
+            self.error = Some(e.to_string());
+        } else {
+            let subs = crate::offline::local_subtitles_for(&path);
+            for (idx, sub_path) in subs.into_iter().enumerate() {
+                let flag = if idx == 0 && s.captions_enabled { "select" } else { "auto" };
+                let _ = mpv.command(&["sub-add", &sub_path, flag]);
+            }
+        }
+        self.sync_idle(cx);
+        cx.notify();
     }
 
     /// Fetches end-screen cards for the current video (#334).

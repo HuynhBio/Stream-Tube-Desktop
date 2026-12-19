@@ -28,6 +28,7 @@ pub enum Route {
     Watch { id: String, playlist: Option<String>, start: Option<f64> },
     Settings,
     Downloads,
+    Offline,
 }
 
 impl Route {
@@ -46,6 +47,7 @@ impl Route {
             Route::Watch { .. } => t("Watch").into(),
             Route::Settings => t("Settings").into(),
             Route::Downloads => t("Downloads").into(),
+            Route::Offline => t("Offline videos").into(),
         }
     }
 }
@@ -229,6 +231,19 @@ impl TransferredTab {
 /// Opens a new Stream Tube window at `route` (optionally incognito).
 pub fn open_new_window(route: Route, incognito: bool, bounds: Option<WindowBounds>, cx: &mut App) {
     open_window_with_tab(TransferredTab::fresh(route, incognito), bounds, cx);
+}
+
+/// Opens a new Stream Tube window playing a saved offline video directly.
+pub fn open_new_window_offline(video: VideoItem, path: String, cx: &mut App) {
+    let id = video.id.clone();
+    let p = new_tab_player(cx);
+    p.update(cx, |pl, cx| {
+        pl.reset_queue();
+        pl.play_offline(video, path, false, None, cx);
+    });
+    let mut transferred = TransferredTab::fresh(Route::Watch { id, playlist: None, start: None }, false);
+    transferred.player = Some(p);
+    open_window_with_tab(transferred, None, cx);
 }
 
 /// Opens a new Stream Tube window carrying a live `TransferredTab` without reloading it.
@@ -843,6 +858,39 @@ pub fn open_in_incognito_tab(route: Route, switch: bool, window: &mut Window, cx
     }
 }
 
+/// Opens a saved offline video in a new normal or incognito tab and plays it offline immediately.
+pub fn open_in_new_tab_offline(video: VideoItem, path: String, incognito: bool, window: &mut Window, cx: &mut App) {
+    let Some(app) = app_for_window(window, cx) else { return };
+    let id = video.id.clone();
+    let route = Route::Watch { id, playlist: None, start: None };
+    app.update(cx, |a, cx| {
+        cx.set_global(OpenMenu(None));
+        if a.tabs.len() >= MAX_TABS {
+            toast(cx, tf!("You can have up to {0} tabs open", MAX_TABS));
+            return;
+        }
+        let tab_id = a.next_tab_id;
+        a.next_tab_id += 1;
+        let at = a.active_tab + 1;
+        let prev_incog = a.tabs.get(a.active_tab).is_some_and(|t| t.incognito);
+        let is_incog = incognito || prev_incog;
+        let tab = if is_incog { Tab::new_incognito(tab_id, route) } else { Tab::new(tab_id, route, false) };
+        a.tabs.insert(at, tab);
+        if is_incog && !prev_incog {
+            crate::incognito::set_tab(true);
+        }
+        let p = new_tab_player(cx);
+        p.update(cx, |pl, cx| {
+            pl.reset_queue();
+            pl.play_offline(video, path, false, None, cx);
+        });
+        if is_incog && !prev_incog {
+            crate::incognito::set_tab(false);
+        }
+        a.switch_tab_with_player(at, Some(p), window, cx);
+    });
+}
+
 pub fn go_back(window: &mut Window, cx: &mut App) {
     if let Some(app) = app_for_window(window, cx) {
         app.update(cx, |a, cx| a.back(window, cx));
@@ -969,15 +1017,23 @@ pub struct MenuItem {
     pub divider: bool,
     /// opens another menu: drawn with a chevron at the end
     pub submenu: bool,
+    /// cascading submenu shown automatically on hover
+    pub submenu_items: Option<Vec<MenuItem>>,
 }
 
 impl MenuItem {
     pub fn new(icon: &'static str, label: impl Into<SharedString>, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Self { icon, label: label.into(), action: Arc::new(f), checked: None, divider: false, submenu: false }
+        Self { icon, label: label.into(), action: Arc::new(f), checked: None, divider: false, submenu: false, submenu_items: None }
     }
 
     pub fn submenu(mut self) -> Self {
         self.submenu = true;
+        self
+    }
+
+    pub fn with_submenu(mut self, items: Vec<MenuItem>) -> Self {
+        self.submenu = true;
+        self.submenu_items = Some(items);
         self
     }
 
@@ -1004,6 +1060,14 @@ pub enum MenuContent {
 pub struct OpenMenu(pub Option<(Point<Pixels>, MenuContent)>);
 impl Global for OpenMenu {}
 
+#[derive(Default)]
+pub struct OpenSubmenu(pub Option<(usize, Point<Pixels>, Vec<MenuItem>)>);
+impl Global for OpenSubmenu {}
+
+thread_local! {
+    static MENU_ROW_BOUNDS: std::cell::RefCell<std::collections::HashMap<usize, Bounds<Pixels>>> = Default::default();
+}
+
 /// The window a menu was opened in: the floating picture-in-picture window draws
 /// its own menus, at the pointer, instead of the main window drawing them (#280).
 #[derive(Default)]
@@ -1011,6 +1075,8 @@ pub struct MenuWindow(pub Option<AnyWindowHandle>);
 impl Global for MenuWindow {}
 
 pub fn open_menu(pos: Point<Pixels>, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) {
+    MENU_ROW_BOUNDS.with(|m| m.borrow_mut().clear());
+    cx.set_global(OpenSubmenu(None));
     cx.set_global(MenuWindow(Some(window.window_handle())));
     cx.set_global(OpenMenu(Some((pos, MenuContent::Items(items)))));
     cx.refresh_windows();
@@ -1018,6 +1084,8 @@ pub fn open_menu(pos: Point<Pixels>, items: Vec<MenuItem>, window: &mut Window, 
 
 /// Opens the video's right-click menu, styled like youtube.com's player menu.
 pub fn open_player_menu(pos: Point<Pixels>, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) {
+    MENU_ROW_BOUNDS.with(|m| m.borrow_mut().clear());
+    cx.set_global(OpenSubmenu(None));
     cx.set_global(MenuWindow(Some(window.window_handle())));
     cx.set_global(OpenMenu(Some((pos, MenuContent::Player(items)))));
     cx.refresh_windows();
@@ -2360,7 +2428,9 @@ impl AppView {
             let sidebar_open = store::kv_get("sidebar_open").and_then(|s| s.parse().ok()).unwrap_or(true);
             cx.set_global(UiState { sidebar_open, ..Default::default() });
             cx.set_global(OpenMenu::default());
+            cx.set_global(OpenSubmenu::default());
             crate::downloads::load_history(cx);
+            crate::offline::load_library(cx);
             cx.set_global(crate::ui::cards::Watched(store::progress_map()));
         }
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("Search or paste a YouTube link")));
@@ -2434,8 +2504,10 @@ impl AppView {
         subs.push(cx.observe_global::<Pal>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<UiState>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<OpenMenu>(|_, cx| cx.notify()));
+        subs.push(cx.observe_global::<OpenSubmenu>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<Toasts>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<crate::downloads::Downloads>(|_, cx| cx.notify()));
+        subs.push(cx.observe_global::<crate::offline::OfflineLibrary>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<crate::updater::Updates>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<crate::ui::pip::PipWindow>(|_, cx| cx.notify()));
         subs.push(cx.observe_window_bounds(window, |this: &mut Self, window, cx| {
@@ -4080,6 +4152,7 @@ impl AppView {
             Route::Watch { .. } => "play",
             Route::Settings => "settings",
             Route::Downloads => "download",
+            Route::Offline => "database",
         }
     }
 
@@ -5720,6 +5793,9 @@ impl AppView {
                 .when(!s.hide_shorts, |d| d.child(rail("r-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), None, cx)))
                 .child(rail("r-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, subs_dot, cx))
                 .child(rail("r-you", "circle-user", "You", Route::Library, route == Route::Library, None, cx))
+                .when(s.offline_enabled, |d| {
+                    d.child(rail("r-offline", "database", "Offline", Route::Offline, route == Route::Offline, None, cx))
+                })
                 .child(rail("r-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, None, cx))
                 .into_any_element();
         }
@@ -5813,6 +5889,9 @@ impl AppView {
             let liked = Route::Playlist("LL".into());
             let active = route == liked;
             col = col.child(entry("s-account-liked", "thumbs-up", "Liked videos", liked, active, cx));
+        }
+        if s.offline_enabled {
+            col = col.child(entry("s-offline", "database", "Offline videos", Route::Offline, route == Route::Offline, cx));
         }
         col = col.child(entry("s-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, cx));
 
@@ -7032,6 +7111,7 @@ fn build_page(route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
         }
         Route::Settings => cx.new(|cx| settings::SettingsPage::new(window, cx)).into(),
         Route::Downloads => cx.new(|cx| downloads::DownloadsPage::new(window, cx)).into(),
+        Route::Offline => cx.new(|cx| offline::OfflinePage::new(window, cx)).into(),
     }
 }
 
@@ -7180,6 +7260,22 @@ fn load_mini_geom() -> (f32, f32, f32) {
 /// 24 px icon, and a switch-like checkbox at the end of on/off rows.
 /// The open menu, drawn in the window it was opened in. A long menu scrolls
 /// rather than running off a small window (the picture-in-picture one).
+fn submenu_anchor_for_row(i: usize, window: &Window) -> Point<Pixels> {
+    let vw = window.viewport_size().width;
+    MENU_ROW_BOUNDS.with(|m| {
+        if let Some(b) = m.borrow().get(&i).copied() {
+            let x = if b.right() + px(220.) <= vw {
+                b.right() - px(4.)
+            } else {
+                (b.left() - px(220.)).max(px(8.))
+            };
+            point(x, (b.top() - px(8.)).max(px(8.)))
+        } else {
+            window.mouse_position()
+        }
+    })
+}
+
 pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
     if !menu_belongs_to(window, cx) {
         return None;
@@ -7187,9 +7283,11 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
     let p = pal(cx);
     let max_h = (window.viewport_size().height - px(16.)).max(px(80.));
     let (pos, content) = cx.global::<OpenMenu>().0.clone()?;
+    let open_sub = cx.try_global::<OpenSubmenu>().and_then(|s| s.0.clone());
     if let MenuContent::Player(items) = content {
-        return Some(player_menu(pos, items, max_h));
+        return Some(player_menu(pos, items, open_sub, max_h));
     }
+    let open_sub_idx = open_sub.as_ref().map(|(idx, _, _)| *idx);
     let body = match content {
         MenuContent::View(view) => view.into_any_element(),
         MenuContent::Player(_) => unreachable!(),
@@ -7200,39 +7298,74 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
                     elements.push(div().mx_2().my_1().h(px(1.)).bg(p.border).into_any_element());
                 }
                 let act = it.action.clone();
-                elements.push(
-                    div()
-                        .id(SharedString::from(format!("mi-{i}")))
-                        .flex()
-                        .items_center()
-                        .gap_4()
-                        .px_4()
-                        .h_9()
-                        .cursor_pointer()
-                        .text_sm()
-                        .text_color(p.text)
-                        .hover(move |s| s.bg(p.hover))
-                        .child(icon(it.icon).size_5().text_color(p.text))
-                        .child(div().flex_1().child(it.label.clone()))
-                        .when(it.submenu, |d| d.child(icon("chevron-right").size_4().text_color(p.text2)))
-                        .on_click(move |_, window, cx| {
-                            cx.set_global(OpenMenu(None));
-                            act(window, cx);
+                let sub_items = it.submenu_items.clone();
+                let has_hover_sub = sub_items.is_some();
+                let active_sub = open_sub_idx == Some(i);
+                let mut row = div()
+                    .id(SharedString::from(format!("mi-{i}")))
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .px_4()
+                    .h_9()
+                    .cursor_pointer()
+                    .text_sm()
+                    .text_color(p.text)
+                    .when(active_sub, |d| d.bg(p.hover))
+                    .hover(move |s| s.bg(p.hover))
+                    .child(icon(it.icon).size_5().text_color(p.text))
+                    .child(div().flex_1().child(it.label.clone()))
+                    .when(it.submenu, |d| d.child(icon("chevron-right").size_4().text_color(p.text2)));
+                if let Some(sub) = sub_items {
+                    row = row
+                        .child(
+                            canvas(
+                                move |bounds, _, _| {
+                                    MENU_ROW_BOUNDS.with(|m| {
+                                        m.borrow_mut().insert(i, bounds);
+                                    });
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .inset_0(),
+                        )
+                        .on_hover(move |hovered, window, cx| {
+                            if *hovered {
+                                let anchor = submenu_anchor_for_row(i, window);
+                                cx.set_global(OpenSubmenu(Some((i, anchor, sub.clone()))));
+                                cx.refresh_windows();
+                            }
+                        });
+                } else {
+                    row = row.on_hover(|hovered, _, cx| {
+                        if *hovered && cx.try_global::<OpenSubmenu>().and_then(|s| s.0.as_ref()).is_some() {
+                            cx.set_global(OpenSubmenu(None));
                             cx.refresh_windows();
-                        })
-                        .into_any_element(),
-                );
+                        }
+                    });
+                }
+                if !has_hover_sub {
+                    row = row.on_click(move |_, window, cx| {
+                        cx.set_global(OpenMenu(None));
+                        cx.set_global(OpenSubmenu(None));
+                        act(window, cx);
+                        cx.refresh_windows();
+                    });
+                }
+                elements.push(row.into_any_element());
                 elements
             }))
             .into_any_element(),
     };
-    Some(
+    let sub_el = open_sub.map(|(_, sub_pos, sub_items)| {
         deferred(
-            anchored().position(pos).snap_to_window_with_margin(px(8.)).child(
+            anchored().position(sub_pos).snap_to_window_with_margin(px(8.)).child(
                 div()
-                    .id("ctx-menu")
+                    .id("ctx-submenu")
                     .occlude()
-                    .min_w(px(240.))
+                    .min_w(px(210.))
                     .max_h(max_h)
                     .overflow_y_scroll()
                     .py_2()
@@ -7241,67 +7374,203 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
                     .border_1()
                     .border_color(p.border)
                     .shadow_xl()
-                    .on_mouse_down_out(|_, _, cx| {
-                        cx.set_global(OpenMenu(None));
-                        cx.refresh_windows();
-                    })
-                    .child(body),
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .children(sub_items.into_iter().enumerate().map(|(si, sit)| {
+                        let act = sit.action.clone();
+                        div()
+                            .id(SharedString::from(format!("smi-{si}")))
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .px_4()
+                            .h_9()
+                            .cursor_pointer()
+                            .text_sm()
+                            .text_color(p.text)
+                            .hover(move |s| s.bg(p.hover))
+                            .child(icon(sit.icon).size_4().text_color(p.text))
+                            .child(div().flex_1().child(sit.label.clone()))
+                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                cx.stop_propagation();
+                                cx.set_global(OpenMenu(None));
+                                cx.set_global(OpenSubmenu(None));
+                                act(window, cx);
+                                cx.refresh_windows();
+                            })
+                    })),
             ),
         )
-        .with_priority(3)
-        .into_any_element(),
+        .with_priority(4)
+    });
+    Some(
+        div()
+            .child(
+                deferred(
+                    anchored().position(pos).snap_to_window_with_margin(px(8.)).child(
+                        div()
+                            .id("ctx-menu")
+                            .occlude()
+                            .min_w(px(240.))
+                            .max_h(max_h)
+                            .overflow_y_scroll()
+                            .py_2()
+                            .rounded_xl()
+                            .bg(p.surface2)
+                            .border_1()
+                            .border_color(p.border)
+                            .shadow_xl()
+                            .on_mouse_down_out(|_, _, cx| {
+                                cx.set_global(OpenMenu(None));
+                                cx.set_global(OpenSubmenu(None));
+                                cx.refresh_windows();
+                            })
+                            .child(body),
+                    ),
+                )
+                .with_priority(3),
+            )
+            .children(sub_el)
+            .into_any_element(),
     )
 }
 
-fn player_menu(pos: Point<Pixels>, items: Vec<MenuItem>, max_h: Pixels) -> AnyElement {
+fn player_menu(
+    pos: Point<Pixels>,
+    items: Vec<MenuItem>,
+    open_sub: Option<(usize, Point<Pixels>, Vec<MenuItem>)>,
+    max_h: Pixels,
+) -> AnyElement {
     let text = hsla(0., 0., 0.933, 1.);
+    let open_sub_idx = open_sub.as_ref().map(|(idx, _, _)| *idx);
     let rows = items.into_iter().enumerate().map(move |(i, it)| {
         let act = it.action.clone();
+        let sub_items = it.submenu_items.clone();
+        let has_hover_sub = sub_items.is_some();
+        let active_sub = open_sub_idx == Some(i);
+        let mut row = div()
+            .id(SharedString::from(format!("pm-{i}")))
+            .relative()
+            .flex()
+            .items_center()
+            .h(px(40.))
+            .pr(px(15.))
+            .cursor_pointer()
+            .text_size(px(13.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(text)
+            .when(active_sub, |d| d.bg(hsla(0., 0., 1., 0.1)))
+            .hover(|s| s.bg(hsla(0., 0., 1., 0.1)))
+            .child(div().w(px(44.)).flex_none().flex().justify_center().child(icon(it.icon).size(px(20.)).text_color(text)))
+            .child(div().flex_1().pr_4().child(it.label.clone()))
+            .when(it.submenu, |d| d.child(icon("chevron-right").size_4().text_color(text)))
+            .when_some(it.checked, |d, on| d.child(menu_checkbox(on)));
+        if let Some(sub) = sub_items {
+            row = row
+                .child(
+                    canvas(
+                        move |bounds, _, _| {
+                            MENU_ROW_BOUNDS.with(|m| {
+                                m.borrow_mut().insert(i, bounds);
+                            });
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+                .on_hover(move |hovered, window, cx| {
+                    if *hovered {
+                        let anchor = submenu_anchor_for_row(i, window);
+                        cx.set_global(OpenSubmenu(Some((i, anchor, sub.clone()))));
+                        cx.refresh_windows();
+                    }
+                });
+        } else {
+            row = row.on_hover(|hovered, _, cx| {
+                if *hovered && cx.try_global::<OpenSubmenu>().and_then(|s| s.0.as_ref()).is_some() {
+                    cx.set_global(OpenSubmenu(None));
+                    cx.refresh_windows();
+                }
+            });
+        }
+        if !has_hover_sub {
+            row = row.on_click(move |_, window, cx| {
+                cx.set_global(OpenMenu(None));
+                cx.set_global(OpenSubmenu(None));
+                act(window, cx);
+                cx.refresh_windows();
+            });
+        }
         div()
             .when(it.divider, |d| d.child(div().mx_0().my_1().h(px(1.)).bg(hsla(0., 0., 1., 0.2))))
-            .child(
-                div()
-                    .id(SharedString::from(format!("pm-{i}")))
-                    .flex()
-                    .items_center()
-                    .h(px(40.))
-                    .pr(px(15.))
-                    .cursor_pointer()
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(text)
-                    .hover(|s| s.bg(hsla(0., 0., 1., 0.1)))
-                    .child(div().w(px(44.)).flex_none().flex().justify_center().child(icon(it.icon).size(px(20.)).text_color(text)))
-                    .child(div().flex_1().pr_4().child(it.label.clone()))
-                    .when_some(it.checked, |d, on| d.child(menu_checkbox(on)))
-                    .on_click(move |_, window, cx| {
-                        cx.set_global(OpenMenu(None));
-                        act(window, cx);
-                        cx.refresh_windows();
-                    }),
-            )
+            .child(row)
     });
-    deferred(
-        anchored().position(pos).snap_to_window_with_margin(px(8.)).child(
-            div()
-                .id("ctx-menu")
-                .occlude()
-                .w(px(270.))
-                .max_h(max_h)
-                .overflow_y_scroll()
-                .py_2()
-                .rounded(px(12.))
-                // youtube.com blurs what's behind its 60% black; without a blur, a darker fill keeps it readable
-                .bg(hsla(0., 0., 0.08, 0.9))
-                .on_mouse_down_out(|_, _, cx| {
-                    cx.set_global(OpenMenu(None));
-                    cx.refresh_windows();
-                })
-                .children(rows),
-        ),
-    )
-    .with_priority(3)
-    .into_any_element()
+    let sub_el = open_sub.map(|(_, sub_pos, sub_items)| {
+        deferred(
+            anchored().position(sub_pos).snap_to_window_with_margin(px(8.)).child(
+                div()
+                    .id("ctx-player-submenu")
+                    .occlude()
+                    .min_w(px(210.))
+                    .max_h(max_h)
+                    .overflow_y_scroll()
+                    .py_2()
+                    .rounded(px(12.))
+                    .bg(hsla(0., 0., 0.08, 0.94))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .children(sub_items.into_iter().enumerate().map(move |(si, sit)| {
+                        let act = sit.action.clone();
+                        div()
+                            .id(SharedString::from(format!("psmi-{si}")))
+                            .flex()
+                            .items_center()
+                            .h(px(38.))
+                            .pr(px(15.))
+                            .cursor_pointer()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(text)
+                            .hover(|s| s.bg(hsla(0., 0., 1., 0.1)))
+                            .child(div().w(px(40.)).flex_none().flex().justify_center().child(icon(sit.icon).size(px(18.)).text_color(text)))
+                            .child(div().flex_1().child(sit.label.clone()))
+                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                cx.stop_propagation();
+                                cx.set_global(OpenMenu(None));
+                                cx.set_global(OpenSubmenu(None));
+                                act(window, cx);
+                                cx.refresh_windows();
+                            })
+                    })),
+            ),
+        )
+        .with_priority(4)
+    });
+    div()
+        .child(
+            deferred(
+                anchored().position(pos).snap_to_window_with_margin(px(8.)).child(
+                    div()
+                        .id("ctx-menu")
+                        .occlude()
+                        .w(px(270.))
+                        .max_h(max_h)
+                        .overflow_y_scroll()
+                        .py_2()
+                        .rounded(px(12.))
+                        // youtube.com blurs what's behind its 60% black; without a blur, a darker fill keeps it readable
+                        .bg(hsla(0., 0., 0.08, 0.9))
+                        .on_mouse_down_out(|_, _, cx| {
+                            cx.set_global(OpenMenu(None));
+                            cx.set_global(OpenSubmenu(None));
+                            cx.refresh_windows();
+                        })
+                        .children(rows),
+                ),
+            )
+            .with_priority(3),
+        )
+        .children(sub_el)
+        .into_any_element()
 }
 
 /// youtube.com's on/off checkbox in its menus: a small pill with a knob.

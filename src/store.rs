@@ -216,6 +216,11 @@ pub struct Settings {
     /// custom keyboard shortcut overrides: action id -> canonical binding ("" = unassigned)
     #[serde(default)]
     pub shortcuts: HashMap<String, String>,
+    // Offline viewing (separate from Downloads)
+    pub offline_enabled: bool,
+    pub offline_dir: String,
+    /// "low" (360p) | "medium" (720p) | "high" (1080p) | "max" (best/4K)
+    pub offline_quality: String,
 }
 
 impl Default for Settings {
@@ -313,6 +318,9 @@ impl Default for Settings {
             download_dir: dirs::download_dir()
                 .map(|d| d.join("Stream Tube").to_string_lossy().into_owned())
                 .unwrap_or_default(),
+            offline_enabled: true,
+            offline_dir: data_dir().join("offline").to_string_lossy().into_owned(),
+            offline_quality: "high".into(),
             download_dir_chosen: false,
             download_format: "1080".into(),
             download_name: String::new(),

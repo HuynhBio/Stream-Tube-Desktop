@@ -1,0 +1,574 @@
+//! Dedicated Offline Video Library — completely separate from the Downloads manager.
+//!
+//! Saves videos into the user's configured `offline_dir` at their chosen `offline_quality`
+//! (`low` = 360p, `medium` = 720p, `high` = 1080p, `max` = best available), caches thumbnails
+//! locally so the Offline page renders with zero internet, and persists the library in SQLite KV.
+use crate::api::types::VideoItem;
+use crate::i18n::{t as translate, tf};
+use crate::store;
+use crate::ui::toast;
+use gpui_kit::*;
+use parking_lot::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Quality presets shown in Settings → Offline.
+pub const QUALITIES: &[(&str, &str)] = &[
+    ("low", "Low (360p)"),
+    ("medium", "Medium (720p)"),
+    ("high", "High (1080p)"),
+    ("max", "Maximum"),
+];
+
+pub fn quality_format(q: &str) -> &'static str {
+    match q {
+        "low" => "360",
+        "medium" => "720",
+        "max" => "best",
+        _ => "1080",
+    }
+}
+
+pub fn quality_label(q: &str) -> &'static str {
+    QUALITIES
+        .iter()
+        .find(|&&(k, _)| k == q)
+        .map(|&(_, l)| l)
+        .unwrap_or("High (1080p)")
+}
+
+/// Short quality tag shown on thumbnail badges and compact menus.
+pub fn quality_short_label(q: &str) -> &'static str {
+    match q {
+        "low" => "360p",
+        "medium" => "720p",
+        "max" => "Max",
+        _ => "1080p",
+    }
+}
+
+static OFFLINE_INDEX: std::sync::LazyLock<Mutex<std::collections::HashMap<String, (String, String, VideoItem)>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn sync_index(items: &[OfflineItem]) {
+    let mut map = OFFLINE_INDEX.lock();
+    map.clear();
+    for it in items {
+        if let OfflineStatus::Ready(path) = &it.status
+            && Path::new(path).is_file()
+        {
+            map.insert(it.video.id.clone(), (path.clone(), it.quality.clone(), it.video.clone()));
+        }
+    }
+}
+
+/// Fast O(1) lookup returning `(file_path, quality_key, video_item)` if `video_id`
+/// has a saved offline copy on disk and offline viewing is enabled.
+pub fn info_for(id: &str) -> Option<(String, String, VideoItem)> {
+    if !store::settings_snapshot().offline_enabled {
+        return None;
+    }
+    let entry = OFFLINE_INDEX.lock().get(id).cloned()?;
+    Path::new(&entry.0).is_file().then_some(entry)
+}
+
+static NETWORK_OFFLINE: AtomicBool = AtomicBool::new(false);
+static NET_MONITOR_STARTED: AtomicBool = AtomicBool::new(false);
+
+/// Returns `true` when the last connectivity check or request indicated no internet access.
+pub fn is_network_offline() -> bool {
+    NETWORK_OFFLINE.load(Ordering::Relaxed)
+}
+
+/// Updates the cached offline network state immediately (called by playback/page loaders).
+pub fn set_network_offline(offline: bool) {
+    NETWORK_OFFLINE.store(offline, Ordering::Relaxed);
+}
+
+fn probe_online() -> bool {
+    use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+    use std::time::Duration;
+    let timeout = Duration::from_millis(1500);
+    if let Ok(mut addrs) = "www.youtube.com:443".to_socket_addrs()
+        && let Some(addr) = addrs.next()
+        && TcpStream::connect_timeout(&addr, timeout).is_ok()
+    {
+        return true;
+    }
+    let fallbacks: [SocketAddr; 2] = [
+        SocketAddr::from(([1, 1, 1, 1], 443)),
+        SocketAddr::from(([8, 8, 8, 8], 53)),
+    ];
+    fallbacks.iter().any(|a| TcpStream::connect_timeout(a, timeout).is_ok())
+}
+
+fn start_network_monitor() {
+    if NET_MONITOR_STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("offline-net-probe".into()).spawn(|| {
+        loop {
+            let online = probe_online();
+            NETWORK_OFFLINE.store(!online, Ordering::Relaxed);
+            std::thread::sleep(std::time::Duration::from_secs(12));
+        }
+    });
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum OfflineStatus {
+    Queued,
+    Downloading,
+    Ready(String),
+    Failed(String),
+    Cancelled,
+}
+
+#[derive(Clone)]
+pub struct OfflineItem {
+    pub id: u64,
+    pub video: VideoItem,
+    pub quality: String,
+    pub status: OfflineStatus,
+    pub progress: f32,
+    pub detail: String,
+    pub local_thumb: Option<String>,
+    pub size_bytes: u64,
+    pub cancel: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+pub struct OfflineLibrary {
+    pub items: Arc<Mutex<Vec<OfflineItem>>>,
+    next: u64,
+    ticking: bool,
+}
+
+impl Global for OfflineLibrary {}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredOfflineItem {
+    video: VideoItem,
+    quality: String,
+    path: String,
+    #[serde(default)]
+    local_thumb: Option<String>,
+    #[serde(default)]
+    size_bytes: u64,
+}
+
+pub fn offline_dir() -> PathBuf {
+    let configured = store::settings_snapshot().offline_dir.clone();
+    if configured.trim().is_empty() {
+        store::data_dir().join("offline")
+    } else {
+        PathBuf::from(configured)
+    }
+}
+
+pub fn load_library(cx: &mut App) {
+    start_network_monitor();
+    let raw = store::kv_get("offline_library").unwrap_or_default();
+    let stored: Vec<StoredOfflineItem> = serde_json::from_str(&raw).unwrap_or_default();
+    let lib = cx.default_global::<OfflineLibrary>();
+    let mut items = lib.items.lock();
+    items.clear();
+    let mut next = 1u64;
+    for s in stored {
+        if !Path::new(&s.path).is_file() {
+            continue;
+        }
+        let size_bytes = std::fs::metadata(&s.path).map(|m| m.len()).unwrap_or(s.size_bytes);
+        let local_thumb = s.local_thumb.filter(|p| Path::new(p).is_file());
+        items.push(OfflineItem {
+            id: next,
+            video: s.video,
+            quality: s.quality,
+            status: OfflineStatus::Ready(s.path),
+            progress: 1.0,
+            detail: String::new(),
+            local_thumb,
+            size_bytes,
+            cancel: Arc::new(AtomicBool::new(false)),
+        });
+        next += 1;
+    }
+    sync_index(&items);
+    drop(items);
+    lib.next = next;
+}
+
+fn save_library(cx: &App) {
+    let Some(lib) = cx.try_global::<OfflineLibrary>() else { return };
+    let items = lib.items.lock();
+    sync_index(&items);
+    let stored: Vec<StoredOfflineItem> = items
+        .iter()
+        .filter_map(|it| match &it.status {
+            OfflineStatus::Ready(path) if Path::new(path).is_file() => Some(StoredOfflineItem {
+                video: it.video.clone(),
+                quality: it.quality.clone(),
+                path: path.clone(),
+                local_thumb: it.local_thumb.clone(),
+                size_bytes: it.size_bytes,
+            }),
+            _ => None,
+        })
+        .collect();
+    if let Ok(json) = serde_json::to_string(&stored) {
+        store::kv_set("offline_library", &json);
+    }
+}
+
+/// State of `video_id` in the Offline library:
+/// - `Some(true)`: saved and ready on disk
+/// - `Some(false)`: queued or currently saving
+/// - `None`: not saved offline
+pub fn video_state(id: &str, cx: &App) -> Option<bool> {
+    if !store::settings_snapshot().offline_enabled {
+        return None;
+    }
+    let lib = cx.try_global::<OfflineLibrary>()?;
+    let items = lib.items.lock();
+    let mut state = None;
+    for it in items.iter().rev().filter(|it| it.video.id == id) {
+        match &it.status {
+            OfflineStatus::Ready(path) if Path::new(path).is_file() => return Some(true),
+            OfflineStatus::Queued | OfflineStatus::Downloading => state = Some(false),
+            _ => {}
+        }
+    }
+    state
+}
+
+/// Returns `(file_path, video_item)` if `video_id` is saved offline and present on disk.
+pub fn local_media_for(id: &str, cx: &App) -> Option<(String, VideoItem)> {
+    if !store::settings_snapshot().offline_enabled {
+        return None;
+    }
+    let lib = cx.try_global::<OfflineLibrary>()?;
+    let items = lib.items.lock();
+    for it in items.iter().rev().filter(|it| it.video.id == id) {
+        if let OfflineStatus::Ready(path) = &it.status
+            && Path::new(path).is_file()
+        {
+            return Some((path.clone(), it.video.clone()));
+        }
+    }
+    None
+}
+
+/// All ready offline videos currently on disk (newest first, deduplicated by video ID).
+pub fn ready_videos(cx: &App) -> Vec<(VideoItem, String)> {
+    if !store::settings_snapshot().offline_enabled {
+        return Vec::new();
+    }
+    let Some(lib) = cx.try_global::<OfflineLibrary>() else {
+        return Vec::new();
+    };
+    let items = lib.items.lock();
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for it in items.iter().rev() {
+        if let OfflineStatus::Ready(path) = &it.status
+            && Path::new(path).is_file()
+            && seen.insert(it.video.id.clone())
+        {
+            out.push((it.video.clone(), path.clone()));
+        }
+    }
+    out
+}
+
+/// Total disk space (bytes) used by ready offline videos.
+pub fn total_bytes(cx: &App) -> u64 {
+    let Some(lib) = cx.try_global::<OfflineLibrary>() else { return 0 };
+    lib.items
+        .lock()
+        .iter()
+        .filter(|it| matches!(it.status, OfflineStatus::Ready(_)))
+        .map(|it| it.size_bytes)
+        .sum()
+}
+
+/// Finds sidecar `.srt` / `.vtt` subtitle files saved next to an offline video file.
+pub fn local_subtitles_for(media_path: &str) -> Vec<String> {
+    let p = Path::new(media_path);
+    let (Some(dir), Some(stem)) = (p.parent(), p.file_stem().and_then(|s| s.to_str())) else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut subs = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+        if ext != "srt" && ext != "vtt" {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.starts_with(stem) && name.len() > stem.len() && name.as_bytes()[stem.len()] == b'.' {
+            subs.push(path.to_string_lossy().into_owned());
+        }
+    }
+    subs.sort();
+    subs
+}
+
+/// Downloads a video's thumbnail into `<offline_dir>/thumbs/<id>.jpg` so offline cards
+/// display thumbnails even without internet access.
+fn cache_thumbnail(video: &VideoItem, dir: &Path) -> Option<String> {
+    let url = if video.thumbnail.is_empty() {
+        crate::api::innertube::default_thumb(&video.id)
+    } else {
+        video.thumbnail.clone()
+    };
+    let thumbs_dir = dir.join("thumbs");
+    std::fs::create_dir_all(&thumbs_dir).ok()?;
+    let dest = thumbs_dir.join(format!("{}.jpg", video.id));
+    if dest.is_file() {
+        return Some(dest.to_string_lossy().into_owned());
+    }
+    let bytes = crate::api::http::get_bytes(&url, &[]).ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+    std::fs::write(&dest, bytes).ok()?;
+    Some(dest.to_string_lossy().into_owned())
+}
+
+/// Saves a video into the dedicated Offline library using the user's configured
+/// `offline_dir` and `offline_quality`.
+pub fn save_video(video: VideoItem, cx: &mut App) {
+    let s = store::settings_snapshot();
+    if !s.offline_enabled {
+        toast(cx, translate("Offline viewing is turned off in Settings"));
+        return;
+    }
+    if video.is_live {
+        toast(cx, translate("Live streams cannot be saved for offline viewing"));
+        return;
+    }
+    match video_state(&video.id, cx) {
+        Some(true) => {
+            toast(cx, translate("Already saved for offline viewing"));
+            return;
+        }
+        Some(false) => {
+            toast(cx, translate("Already saving for offline viewing…"));
+            return;
+        }
+        None => {}
+    }
+
+    let quality = s.offline_quality.clone();
+    let format = quality_format(&quality).to_string();
+    let dir = offline_dir();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let lib = cx.default_global::<OfflineLibrary>();
+    lib.next += 1;
+    let id = lib.next;
+    let item = OfflineItem {
+        id,
+        video: video.clone(),
+        quality: quality.clone(),
+        status: OfflineStatus::Queued,
+        progress: 0.0,
+        detail: String::new(),
+        local_thumb: None,
+        size_bytes: 0,
+        cancel: cancel.clone(),
+    };
+    let items_arc = lib.items.clone();
+    items_arc.lock().push(item);
+    toast(cx, tf!("Saving for offline: {0}", video.title));
+    cx.refresh_windows();
+
+    let (done_tx, done_rx) = futures::channel::oneshot::channel::<Result<String, String>>();
+    let title_done = video.title.clone();
+    cx.spawn(async move |cx| {
+        if let Ok(res) = done_rx.await {
+            cx.update(|cx| {
+                save_library(cx);
+                match res {
+                    Ok(_) => toast(cx, tf!("Saved for offline: {0}", title_done)),
+                    Err(e) if e != "cancelled" => toast(cx, tf!("Offline save failed: {0}", e)),
+                    Err(_) => {}
+                }
+                cx.refresh_windows();
+            });
+        }
+    })
+    .detach();
+
+    std::thread::spawn(move || {
+        let update = |f: &dyn Fn(&mut OfflineItem)| {
+            if let Some(it) = items_arc.lock().iter_mut().find(|it| it.id == id) {
+                f(it);
+            }
+        };
+        // At most 2 concurrent offline saves to keep playback smooth.
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                update(&|it| it.status = OfflineStatus::Cancelled);
+                let _ = done_tx.send(Err("cancelled".into()));
+                return;
+            }
+            let running = items_arc
+                .lock()
+                .iter()
+                .filter(|it| matches!(it.status, OfflineStatus::Downloading))
+                .count();
+            if running < 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(400));
+        }
+        update(&|it| it.status = OfflineStatus::Downloading);
+        let local_thumb = cache_thumbnail(&video, &dir);
+        if let Some(th) = &local_thumb {
+            let th = th.clone();
+            update(&|it| it.local_thumb = Some(th.clone()));
+        }
+        let res = crate::downloads::download_media_to_dir(&video, &format, &dir, &cancel, &|p, detail| {
+            update(&|it| {
+                it.progress = p;
+                it.detail = detail.to_string();
+            });
+        });
+        match res {
+            Ok(path) => {
+                let size_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                update(&|it| {
+                    it.status = OfflineStatus::Ready(path.clone());
+                    it.progress = 1.0;
+                    it.size_bytes = size_bytes;
+                });
+                let _ = done_tx.send(Ok(path));
+            }
+            Err(_) if cancel.load(Ordering::SeqCst) => {
+                update(&|it| it.status = OfflineStatus::Cancelled);
+                let _ = done_tx.send(Err("cancelled".into()));
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                update(&|it| it.status = OfflineStatus::Failed(msg.clone()));
+                let _ = done_tx.send(Err(msg));
+            }
+        }
+    });
+
+    ensure_ticking(cx);
+}
+
+fn ensure_ticking(cx: &mut App) {
+    if cx.default_global::<OfflineLibrary>().ticking {
+        return;
+    }
+    cx.default_global::<OfflineLibrary>().ticking = true;
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+            let active = cx.update(|cx| {
+                cx.refresh_windows();
+                let lib = cx.default_global::<OfflineLibrary>();
+                let active = lib
+                    .items
+                    .lock()
+                    .iter()
+                    .any(|it| matches!(it.status, OfflineStatus::Queued | OfflineStatus::Downloading));
+                if !active {
+                    lib.ticking = false;
+                    save_library(cx);
+                }
+                active
+            });
+            if !active {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
+pub fn cancel(id: u64, cx: &mut App) {
+    if let Some(lib) = cx.try_global::<OfflineLibrary>() {
+        let mut items = lib.items.lock();
+        if let Some(it) = items.iter_mut().find(|it| it.id == id) {
+            it.cancel.store(true, Ordering::SeqCst);
+            it.status = OfflineStatus::Cancelled;
+        }
+    }
+    cx.refresh_windows();
+}
+
+pub fn delete(id: u64, cx: &mut App) {
+    if let Some(lib) = cx.try_global::<OfflineLibrary>() {
+        let mut items = lib.items.lock();
+        if let Some(pos) = items.iter().position(|it| it.id == id) {
+            let it = items.remove(pos);
+            if let OfflineStatus::Ready(path) = it.status {
+                let _ = std::fs::remove_file(&path);
+            }
+            if let Some(thumb) = it.local_thumb {
+                let _ = std::fs::remove_file(thumb);
+            }
+        }
+    }
+    save_library(cx);
+    cx.refresh_windows();
+}
+
+pub fn remove(id: u64, cx: &mut App) {
+    if let Some(lib) = cx.try_global::<OfflineLibrary>() {
+        lib.items.lock().retain(|it| it.id != id);
+    }
+    save_library(cx);
+    cx.refresh_windows();
+}
+
+pub fn clear_all(cx: &mut App) {
+    if let Some(lib) = cx.try_global::<OfflineLibrary>() {
+        let mut items = lib.items.lock();
+        let mut kept = Vec::new();
+        for it in items.drain(..) {
+            if matches!(it.status, OfflineStatus::Queued | OfflineStatus::Downloading) {
+                kept.push(it);
+            } else {
+                if let OfflineStatus::Ready(path) = it.status {
+                    let _ = std::fs::remove_file(path);
+                }
+                if let Some(thumb) = it.local_thumb {
+                    let _ = std::fs::remove_file(thumb);
+                }
+            }
+        }
+        *items = kept;
+    }
+    save_library(cx);
+    cx.refresh_windows();
+}
+
+pub fn format_bytes(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let b = bytes as f64;
+    if b >= GB {
+        format!("{:.2} GB", b / GB)
+    } else if b >= MB {
+        format!("{:.1} MB", b / MB)
+    } else if b >= KB {
+        format!("{:.0} KB", b / KB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+

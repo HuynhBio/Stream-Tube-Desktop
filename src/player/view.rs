@@ -1819,6 +1819,21 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
     }
     // the app's own actions
     let first_extra = items.len();
+    let offline_copy = (!live && !id.is_empty()).then(|| crate::offline::info_for(&id)).flatten();
+    if let Some((off_path, off_quality, off_video)) = offline_copy.clone() {
+        let is_offline = pl.offline_path.is_some();
+        let p_off = player.clone();
+        let q_short = translate(crate::offline::quality_short_label(&off_quality));
+        items.push(
+            MenuItem::new("database", tf!("Watch offline ({0})", q_short), move |_, cx| {
+                p_off.update(cx, |p, cx| {
+                    let time = (p.time > 1.0).then_some(p.time);
+                    p.play_offline(off_video.clone(), off_path.clone(), false, time, cx);
+                });
+            })
+            .checked(is_offline),
+        );
+    }
     {
         let player = player.clone();
         items.push(MenuItem::new("camera", translate("Screenshot"), move |_, cx| player.update(cx, |p, cx| p.screenshot(cx))));
@@ -1845,16 +1860,46 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
     }
     {
         let player = player.clone();
-        items.push(MenuItem::new("external-link", translate("Open in external player"), move |_, cx| {
-            let (id, time) = {
-                let p = player.read(cx);
-                (p.video.as_ref().map(|v| v.id.clone()), p.time)
-            };
-            if let Some(id) = id {
-                player.update(cx, |p, cx| p.set_paused(true, cx));
-                crate::downloads::open_external_at(&id, time, cx);
+        if let Some((off_path, off_quality, _)) = offline_copy {
+            if crate::offline::is_network_offline() {
+                items.push(MenuItem::new("external-link", translate("Open in external player"), move |_, cx| {
+                    player.update(cx, |p, cx| p.set_paused(true, cx));
+                    crate::downloads::open_file(&off_path, cx);
+                }));
+            } else {
+                let q_short = translate(crate::offline::quality_short_label(&off_quality));
+                let off_label = tf!("Watch offline ({0})", q_short);
+                let p_on = player.clone();
+                let p_off_pl = player.clone();
+                items.push(MenuItem::new("external-link", translate("Open in external player"), |_, _| {}).with_submenu(vec![
+                    MenuItem::new("globe", translate("Play online"), move |_, cx| {
+                        let (id, time) = {
+                            let p = p_on.read(cx);
+                            (p.video.as_ref().map(|v| v.id.clone()), p.time)
+                        };
+                        if let Some(id) = id {
+                            p_on.update(cx, |p, cx| p.set_paused(true, cx));
+                            crate::downloads::open_external_at(&id, time, cx);
+                        }
+                    }),
+                    MenuItem::new("database", off_label, move |_, cx| {
+                        p_off_pl.update(cx, |p, cx| p.set_paused(true, cx));
+                        crate::downloads::open_file(&off_path, cx);
+                    }),
+                ]));
             }
-        }));
+        } else {
+            items.push(MenuItem::new("external-link", translate("Open in external player"), move |_, cx| {
+                let (id, time) = {
+                    let p = player.read(cx);
+                    (p.video.as_ref().map(|v| v.id.clone()), p.time)
+                };
+                if let Some(id) = id {
+                    player.update(cx, |p, cx| p.set_paused(true, cx));
+                    crate::downloads::open_external_at(&id, time, cx);
+                }
+            }));
+        }
     }
     if can_step && !live {
         for (forward, icon, label, key) in [
@@ -2251,6 +2296,7 @@ impl PlayerView {
             || pl.video.as_ref().is_some_and(|v| v.is_live);
         let dl_video_id = pl.video.as_ref().map(|v| v.id.clone());
         let dl_state = dl_video_id.as_deref().and_then(|id| crate::downloads::video_state(id, cx));
+        let offline_state = dl_video_id.as_deref().and_then(|id| crate::offline::video_state(id, cx));
         let sb_show = store::settings_snapshot().sponsorblock;
         let sb_actions = store::settings_snapshot().sb_actions.clone();
         let frac = if duration > 0.0 { (time / duration) as f32 } else { 0.0 };
@@ -2756,6 +2802,29 @@ impl PlayerView {
                         .tooltip(move |window, cx| component::tooltip::Tooltip::new(translate(tip)).build(window, cx))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.recognize_music(cx);
+                            this.poke(cx);
+                        })),
+                )
+            })
+            .when(st.offline_enabled && !is_live && dl_video_id.is_some() && offline_state != Some(true), |d| {
+                let off_icon = match offline_state {
+                    Some(false) => "loader-circle",
+                    _ => "database",
+                };
+                let off_tip = match offline_state {
+                    Some(false) => "Saving for offline…",
+                    _ => "Save for offline",
+                };
+                d.child(
+                    ctl_btn("c-offline", off_icon)
+                        .when(offline_state == Some(false), |b| b.bg(p.accent.opacity(0.35)))
+                        .when(self.menu.is_none(), |b| {
+                            b.tooltip(move |window, cx| component::tooltip::Tooltip::new(translate(off_tip)).build(window, cx))
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(v) = this.player.read(cx).video.clone() {
+                                crate::offline::save_video(v, cx);
+                            }
                             this.poke(cx);
                         })),
                 )

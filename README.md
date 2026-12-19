@@ -119,6 +119,13 @@ goes through libmpv, so it starts fast and scrolls smoothly even with big feeds.
 - History, watch later, favourites and playlists are stored in a local SQLite database, and you can pause or clear history at any time
 - Import from YouTube Takeout, NewPipe, FreeTube or OPML. Export to NewPipe JSON, YouTube CSV, OPML or a full backup
 
+**Offline viewing**
+- Dedicated **Offline videos** feature, completely separate from Downloads: save videos directly from the **Save for offline** button on the player control bar or from any thumbnail's context menu (automatically hidden once a video already has an offline copy)
+- Saved videos are tagged right on their thumbnails with an **Offline** badge and saved quality (e.g. `Offline · 1080p`), while clicking a video normally always prioritizes online playback unless opened from the Offline library
+- Hover-triggered Online / Offline cascading submenus on *Open in new window*, *Open in new tab*, *Open in incognito tab*, and *Open in external player* for any video that has an offline copy — and when there is no internet connection, every open action automatically defaults to offline playback
+- Dedicated **Offline videos** menu in the sidebar showing all saved offline videos with locally cached thumbnails, disk usage, *Watch offline*, *Play online*, and *Play all offline* queue
+- Configure offline viewing in *Settings → Offline*: toggle the feature on/off, choose a custom storage folder, and pick the saved video quality (*Low (360p)*, *Medium (720p)*, *High (1080p)*, or *Maximum*)
+
 **Downloads**
 - Quick Download button directly on the player control bar with an in-player picker: choose video quality, audio quality, toggle **Audio only**, pick **one or multiple audio tracks** (for multi-language videos), and pick **one or multiple subtitle tracks** (`.srt`) to download at once
 - Download video or audio in any quality through yt-dlp, with SponsorBlock chapters, from a download manager with progress

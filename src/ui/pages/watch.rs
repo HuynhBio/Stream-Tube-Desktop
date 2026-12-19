@@ -175,7 +175,13 @@ impl WatchPage {
                 } else {
                     p.reset_queue();
                 }
-                p.play(stub, start, cx);
+                if crate::offline::is_network_offline()
+                    && let Some((path, saved)) = crate::offline::local_media_for(&id, cx)
+                {
+                    p.play_offline(saved, path, false, start, cx);
+                } else {
+                    p.play(stub, start, cx);
+                }
             });
         } else if let Some(t) = start {
             pl.update(cx, |p, _| p.seek_to(t));
@@ -506,8 +512,45 @@ impl WatchPage {
         Some(panel.into_any_element())
     }
 
+    fn offline_watch_info(video: &VideoItem, path: &str, cx: &App) -> WatchInfo {
+        let related: Vec<Item> = crate::offline::ready_videos(cx)
+            .into_iter()
+            .filter(|(v, _)| v.id != video.id)
+            .map(|(v, _)| Item::Video(v))
+            .collect();
+        WatchInfo {
+            id: video.id.clone(),
+            title: video.title.clone(),
+            views_text: translate("Offline").to_string(),
+            date_text: String::new(),
+            description: path.to_string(),
+            channel: ChannelItem {
+                id: video.channel_id.clone().unwrap_or_default(),
+                name: video.channel_name.clone(),
+                avatar: video.channel_avatar.clone(),
+                ..Default::default()
+            },
+            related,
+            ..Default::default()
+        }
+    }
+
     fn load(&mut self, cx: &mut Context<Self>) {
         let id = self.id.clone();
+        // If already playing a local downloaded copy offline, populate metadata locally
+        // right away with zero network requests.
+        if let Some((video, path)) = {
+            let pl = self.player.read(cx);
+            pl.offline_path
+                .as_ref()
+                .filter(|_| pl.video.as_ref().is_some_and(|v| v.id == id))
+                .and_then(|p| pl.video.clone().map(|v| (v, p.clone())))
+        } {
+            crate::ui::app::remember_title(&video.id, &video.title);
+            self.info = Load::Ready(Self::offline_watch_info(&video, &path, cx));
+            cx.notify();
+            return;
+        }
         let pid = self.playlist_id.clone().filter(|p| !p.starts_with("local:"));
         self.counted_rating = store::rating(&self.id);
         if store::settings_snapshot().ryd {
@@ -527,6 +570,7 @@ impl WatchPage {
             let _ = this.update(cx, |this, cx| {
                 match info {
                     Ok(w) => {
+                        crate::offline::set_network_offline(false);
                         let s = store::settings_snapshot();
                         let pl = this.player.clone();
                         let chapters = w.chapters.clone();
@@ -596,7 +640,16 @@ impl WatchPage {
                                 this.load_comments(t, false, cx);
                             }
                     }
-                    Err(e) => this.info = Load::Error(e.to_string()),
+                    Err(e) => {
+                        if store::settings_snapshot().offline_enabled
+                            && let Some((path, saved)) = crate::offline::local_media_for(&this.id, cx)
+                        {
+                            crate::ui::app::remember_title(&saved.id, &saved.title);
+                            this.info = Load::Ready(Self::offline_watch_info(&saved, &path, cx));
+                        } else {
+                            this.info = Load::Error(e.to_string());
+                        }
+                    }
                 }
                 cx.notify();
             });
@@ -809,12 +862,35 @@ impl WatchPage {
         let channel = w.channel.clone();
         let ch_menu = w.channel.clone();
         let ai_badge = s.mark_ai_videos.then(|| crate::ai_detect::detect_watch(w)).flatten();
+        let is_offline = self.player.read(cx).offline_path.is_some();
         div()
             .flex()
             .flex_col()
             .gap_3()
             .pt_3()
             .child(selectable_text(SharedString::from(format!("watch-title-{}", w.id)), title).text_xl().font_weight(FontWeight::BOLD).text_color(p.text))
+            .when(is_offline, |d| {
+                let green: Hsla = rgb(0x2ba640).into();
+                let mut bg = green;
+                bg.a = 0.14;
+                d.child(
+                    div().flex().items_center().child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .px_2p5()
+                            .py_1()
+                            .rounded_full()
+                            .bg(bg)
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(green)
+                            .child(icon("download").size_3p5().text_color(green))
+                            .child(translate("Playing offline")),
+                    ),
+                )
+            })
             .when_some(ai_badge, |d, det| {
                 let color: Hsla = rgb(det.status.color_hex()).into();
                 let mut bg = color;

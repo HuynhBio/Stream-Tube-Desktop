@@ -104,6 +104,13 @@ Stream Tube là một ứng dụng gốc (native) duy nhất: giao diện đư�
 - **Yêu thích cục bộ** không cần đăng nhập, tách biệt rõ ràng với danh sách phát trên tài khoản YouTube
 - Dữ liệu lịch sử, xem sau, yêu thích và danh sách phát lưu trong SQLite cục bộ; hỗ trợ nhập/xuất từ YouTube Takeout, NewPipe, FreeTube, OPML hoặc bản sao lưu đầy đủ
 
+**Xem offline độc lập**
+- Tính năng **Video offline** tách biệt hoàn toàn với Tải xuống: lưu video trực tiếp bằng nút **Lưu để xem offline** trên thanh điều khiển trình phát hoặc từ menu tùy chọn (nút 3 chấm / chuột phải) trên mọi ảnh thu nhỏ (tự động ẩn đi khi video đã có bản lưu offline)
+- Tự động gắn nhãn **Offline** kèm chất lượng lưu (ví dụ `Offline · 1080p`) ngay trên ảnh thu nhỏ của các video đã có bản offline; khi nhấp xem bình thường vẫn ưu tiên phát online (trừ khi mở từ thư viện *Video offline*)
+- Các tùy chọn **Mở trong cửa sổ mới**, **Mở trong thẻ mới**, **Mở trong thẻ ẩn danh** và **Mở bằng trình phát bên ngoài** tự động hiện menu con khi rê chuột với 2 lựa chọn *Xem online* / *Xem offline*; khi không có kết nối internet, mọi tùy chọn mở và phát đều mặc định phát thẳng bản offline
+- Menu **Video offline** riêng trên thanh bên trái hiển thị danh sách các video đã lưu kèm ảnh thu nhỏ lưu cục bộ, dung lượng đã dùng, nút **Xem offline**, **Xem online** và **Phát tất cả offline** theo hàng đợi
+- Mục cài đặt riêng tại *Cài đặt → Offline*: bật/tắt tính năng, tùy chỉnh thư mục lưu dữ liệu và chọn chất lượng video lưu về (*Thấp (360p)*, *Trung bình (720p)*, *Cao (1080p)*, *Tối đa*)
+
 **Tải xuống linh hoạt**
 - **Nút tải xuống nhanh ngay dưới thanh điều khiển trình phát**: mở bảng chọn trực tiếp chất lượng video, chất lượng âm thanh, tùy chọn **Chỉ tải âm thanh**, chọn **một hoặc nhiều bản âm thanh cùng lúc** (cho video đa ngôn ngữ / thuyết minh) và chọn **một hoặc nhiều bản phụ đề (`.srt`)** tải kèm
 - Tải video/âm thanh ở mọi chất lượng qua `yt-dlp`, kèm chương SponsorBlock và trình quản lý tiến trình tải

@@ -18,6 +18,7 @@ enum Section {
     Privacy,
     Network,
     Downloads,
+    Offline,
     Data,
     About,
 }
@@ -34,6 +35,7 @@ const SECTIONS: &[(Section, &str, &str)] = &[
     (Section::Privacy, "Privacy", "lock"),
     (Section::Network, "Backend & network", "network"),
     (Section::Downloads, "Downloads", "download"),
+    (Section::Offline, "Offline", "database"),
     (Section::Data, "Import / export", "database"),
     (Section::About, "About", "info"),
 ];
@@ -1591,6 +1593,58 @@ impl SettingsPage {
             ))
     }
 
+    fn offline(&self, cx: &mut Context<Self>) -> Div {
+        let s = store::settings_snapshot();
+        let dir = crate::offline::offline_dir();
+        let dir_str = dir.to_string_lossy().into_owned();
+        let dir_open = dir_str.clone();
+        let qualities: Vec<(String, &'static str)> = crate::offline::QUALITIES.iter().map(|&(k, l)| (k.to_string(), l)).collect();
+        card(cx)
+            .child(row(
+                "Enable offline viewing",
+                "Save videos to watch without an internet connection",
+                switch("off-en", s.offline_enabled, |s, v| s.offline_enabled = v, cx),
+                cx,
+            ))
+            .child(row(
+                "Offline storage folder",
+                &dir_str,
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(pill("off-dir-change", Some("folder-cog"), "Change folder", cx).on_click(|_, _, cx| {
+                        let rx = cx.prompt_for_paths(PathPromptOptions {
+                            files: false,
+                            directories: true,
+                            multiple: false,
+                            prompt: Some(t("Offline storage folder").into()),
+                        });
+                        cx.spawn(async move |cx| {
+                            if let Ok(Ok(Some(paths))) = rx.await
+                                && let Some(d) = paths.into_iter().next()
+                            {
+                                store::update_settings(|s| {
+                                    s.offline_dir = d.to_string_lossy().into_owned();
+                                });
+                                cx.update(|cx| cx.refresh_windows());
+                            }
+                        })
+                        .detach();
+                    }))
+                    .child(pill("off-dir-open", Some("folder-open"), "Open folder", cx).on_click(move |_, _, _| {
+                        let _ = std::fs::create_dir_all(&dir_open);
+                        let _ = open::that(&dir_open);
+                    })),
+                cx,
+            ))
+            .child(row(
+                "Offline video quality",
+                "Resolution used when saving videos for offline viewing",
+                self.choice("off-q", &qualities, s.offline_quality.clone(), |s, v| s.offline_quality = v, cx),
+                cx,
+            ))
+    }
+
     fn data(&self, cx: &mut Context<Self>) -> Div {
         let p = pal(cx);
         let n_subs = store::subscriptions().len();
@@ -1766,6 +1820,7 @@ impl Render for SettingsPage {
             Section::Privacy => this.privacy(cx),
             Section::Network => this.network(cx),
             Section::Downloads => this.downloads(cx),
+            Section::Offline => this.offline(cx),
             Section::Data => this.data(cx),
             Section::About => this.about(cx),
         };
@@ -1810,6 +1865,7 @@ impl Render for SettingsPage {
             Section::Privacy => self.privacy(cx),
             Section::Network => self.network(cx),
             Section::Downloads => self.downloads(cx),
+            Section::Offline => self.offline(cx),
             Section::Data => self.data(cx),
             Section::About => self.about(cx),
         };

@@ -18,6 +18,7 @@ mod media_controls;
 mod media_session;
 #[cfg(target_os = "linux")]
 mod mpris;
+mod offline;
 mod perf;
 mod player;
 mod recommend;
