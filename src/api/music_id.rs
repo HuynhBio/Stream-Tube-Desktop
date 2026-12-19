@@ -74,7 +74,7 @@ fn candidate_audio_urls(streams: &StreamInfo) -> Vec<String> {
         }
     }
     if let Some(u) = streams.hls_url.as_deref() {
-        push(crate::player::proxy::local_hls(u, 360, None));
+        push(crate::player::proxy::local_hls(u, 144, None));
     }
     drop(push);
     if urls.is_empty()
@@ -86,6 +86,8 @@ fn candidate_audio_urls(streams: &StreamInfo) -> Vec<String> {
 }
 
 /// Captures `CAPTURE_SECS` seconds of 16 kHz mono 16-bit signed LE PCM via FFmpeg.
+/// Runs with 1 thread, low process priority, and a hard wall-clock timeout so it
+/// never starves mpv video decoding or hangs on a stalled stream.
 fn capture_pcm_16k(ffmpeg: &str, url: &str, time_secs: f64, is_live: bool) -> Result<Vec<i16>> {
     let mut cmd = Command::new(ffmpeg);
     cmd.args([
@@ -93,6 +95,10 @@ fn capture_pcm_16k(ffmpeg: &str, url: &str, time_secs: f64, is_live: bool) -> Re
         "-loglevel",
         "error",
         "-nostdin",
+        "-threads",
+        "1",
+        "-rw_timeout",
+        "6000000",
         "-reconnect",
         "1",
         "-reconnect_streamed",
@@ -110,6 +116,8 @@ fn capture_pcm_16k(ffmpeg: &str, url: &str, time_secs: f64, is_live: bool) -> Re
         "-t",
         &CAPTURE_SECS.to_string(),
         "-vn",
+        "-sn",
+        "-dn",
         "-ac",
         "1",
         "-ar",
@@ -123,15 +131,51 @@ fn capture_pcm_16k(ffmpeg: &str, url: &str, time_secs: f64, is_live: bool) -> Re
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
+        const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+        cmd.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
     }
-    let out = cmd.output().map_err(|e| anyhow!("Failed to run FFmpeg: {e}"))?;
-    if !out.status.success() && out.stdout.len() < (SAMPLE_RATE as usize * 2) {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let msg = err.lines().next().unwrap_or("FFmpeg failed to read audio");
+    let mut child = cmd.spawn().map_err(|e| anyhow!("Failed to run FFmpeg: {e}"))?;
+    let mut stdout = child.stdout.take().ok_or_else(|| anyhow!("FFmpeg stdout unavailable"))?;
+    let mut stderr = child.stderr.take().ok_or_else(|| anyhow!("FFmpeg stderr unavailable"))?;
+
+    let max_bytes = (SAMPLE_RATE as usize) * (CAPTURE_SECS as usize) * 2;
+    let out_reader = std::thread::spawn(move || {
+        use std::io::Read;
+        let mut buf = Vec::with_capacity(max_bytes);
+        let _ = stdout.by_ref().take(max_bytes as u64).read_to_end(&mut buf);
+        buf
+    });
+    let err_reader = std::thread::spawn(move || {
+        use std::io::Read;
+        let mut buf = Vec::new();
+        let _ = stderr.read_to_end(&mut buf);
+        buf
+    });
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Some(st),
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(_) => break None,
+        }
+    };
+
+    let bytes = out_reader.join().unwrap_or_default();
+    let err_bytes = err_reader.join().unwrap_or_default();
+    let succeeded = status.is_some_and(|s| s.success());
+    if !succeeded && bytes.len() < (SAMPLE_RATE as usize * 2) {
+        let err = String::from_utf8_lossy(&err_bytes);
+        let msg = err.lines().next().unwrap_or("FFmpeg timed out or failed to read audio");
         bail!("{msg}");
     }
-    let bytes = out.stdout;
     let mut samples = Vec::with_capacity(bytes.len() / 2);
     for chunk in bytes.chunks_exact(2) {
         samples.push(i16::from_le_bytes([chunk[0], chunk[1]]));
