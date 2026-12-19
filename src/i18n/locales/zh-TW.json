@@ -1101,5 +1101,8 @@
   "Play online": "線上播放",
   "Watch offline ({0})": "離線觀看 ({0})",
   "Max": "最高",
-  "Open in new window": "在新視窗中開啟"
+  "Open in new window": "在新視窗中開啟",
+  "No internet": "無網路",
+  "No internet connection": "無網路連線",
+  "No internet connection — showing offline videos": "無網路連線 — 正在顯示離線影片"
 }

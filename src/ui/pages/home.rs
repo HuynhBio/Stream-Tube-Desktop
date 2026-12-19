@@ -163,6 +163,8 @@ pub struct HomePage {
     feed_hidden: bool,
     /// redraws the music mode button when the mode changes elsewhere
     _music: Subscription,
+    /// refreshes Home when internet connection drops or returns
+    _net: Subscription,
 }
 
 #[derive(PartialEq)]
@@ -262,6 +264,15 @@ impl HomePage {
             feed_hidden: false,
             _music: cx.observe_global::<crate::ui::music::MusicMode>(|this, cx| {
                 if this.chip == MUSIC_CHIP {
+                    cx.notify();
+                }
+            }),
+            _net: cx.observe_global::<crate::offline::NetworkStatus>(|this, cx| {
+                if !crate::offline::is_network_offline()
+                    && (matches!(this.items, Load::Error(_)) || this.items.ready().is_some_and(|v| v.is_empty()))
+                {
+                    this.load(cx);
+                } else {
                     cx.notify();
                 }
             }),
@@ -518,6 +529,83 @@ impl Render for HomePage {
         let rem = window.rem_size();
         let width = content_width(cx);
         let (columns, card_width) = grid_columns(width, 300.0, rem);
+        if crate::offline::is_network_offline() {
+            let warn_color: Hsla = rgb(0xef4444).into();
+            let off_items: Arc<Vec<Item>> = Arc::new(
+                crate::offline::ready_videos(cx)
+                    .into_iter()
+                    .map(|(v, _)| Item::Video(v))
+                    .collect(),
+            );
+            let banner = div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .mx_6()
+                .mt_3()
+                .mb_2()
+                .px_4()
+                .py_2p5()
+                .rounded_xl()
+                .bg(warn_color.opacity(0.12))
+                .border_1()
+                .border_color(warn_color.opacity(0.35))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2p5()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.text)
+                        .child(icon("circle-alert").size_5().text_color(warn_color))
+                        .child(t(if off_items.is_empty() {
+                            "No internet connection"
+                        } else {
+                            "No internet connection — showing offline videos"
+                        })),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(pill("home-off-retry", Some("refresh-cw"), "Try again", cx).on_click(cx.listener(|this, _, _, cx| {
+                            crate::offline::recheck_network();
+                            this.load(cx);
+                        }))),
+                );
+            let body: AnyElement = if off_items.is_empty() {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .px_6()
+                    .pt_2()
+                    .pb_24()
+                    .child(empty_state("circle-alert", "No internet connection", t("No offline videos yet"), cx))
+                    .into_any_element()
+            } else {
+                let mut rows = feed_rows(&off_items, &s, columns, width, rem, cx);
+                if let Some(FeedRow::Cards { gap, .. } | FeedRow::Shorts { gap, .. }) = rows.last_mut() {
+                    *gap += rem * 6.0;
+                }
+                self.sync_rows(rows, card_width, rem, window, cx);
+                let rows = self.rows.clone();
+                list(self.scroll.clone(), move |index, _, cx| render_feed_row(&rows[index], &off_items, card_width, cx))
+                    .absolute()
+                    .inset_0()
+                    .px_6()
+                    .pt_2()
+                    .into_any_element()
+            };
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(banner)
+                .child(scroll_viewport("home-scroll", &self.scroll, body, window, cx));
+        }
         let mut chips: Vec<AnyElement> = vec![
             chip(
                 "chip-all",

@@ -1101,5 +1101,8 @@
   "Play online": "تشغيل عبر الإنترنت",
   "Watch offline ({0})": "المشاهدة دون إنترنت ({0})",
   "Max": "الأعلى",
-  "Open in new window": "فتح في نافذة جديدة"
+  "Open in new window": "فتح في نافذة جديدة",
+  "No internet": "لا يوجد إنترنت",
+  "No internet connection": "لا يوجد اتصال بالإنترنت",
+  "No internet connection — showing offline videos": "لا يوجد اتصال بالإنترنت — عرض الفيديوهات المحفوظة"
 }

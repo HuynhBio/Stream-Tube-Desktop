@@ -1101,5 +1101,8 @@
   "Play online": "Xem online",
   "Watch offline ({0})": "Xem offline ({0})",
   "Max": "Tối đa",
-  "Open in new window": "Mở trong cửa sổ mới"
+  "Open in new window": "Mở trong cửa sổ mới",
+  "No internet": "Mất mạng",
+  "No internet connection": "Không có kết nối internet",
+  "No internet connection — showing offline videos": "Không có kết nối internet — đang hiển thị các video offline"
 }

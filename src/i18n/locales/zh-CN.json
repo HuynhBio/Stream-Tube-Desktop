@@ -1101,5 +1101,8 @@
   "Play online": "在线播放",
   "Watch offline ({0})": "离线观看 ({0})",
   "Max": "最高",
-  "Open in new window": "在新窗口中打开"
+  "Open in new window": "在新窗口中打开",
+  "No internet": "无网络",
+  "No internet connection": "无网络连接",
+  "No internet connection — showing offline videos": "无网络连接 — 正在显示离线视频"
 }

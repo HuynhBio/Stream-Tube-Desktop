@@ -1101,5 +1101,8 @@
   "Play online": "Онлайн ойнату",
   "Watch offline ({0})": "Офлайн көру ({0})",
   "Max": "Макс",
-  "Open in new window": "Жаңа терезеде ашу"
+  "Open in new window": "Жаңа терезеде ашу",
+  "No internet": "Интернет жоқ",
+  "No internet connection": "Интернет байланысы жоқ",
+  "No internet connection — showing offline videos": "Интернет байланысы жоқ — офлайн бейнелер көрсетілуде"
 }

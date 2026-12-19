@@ -48,7 +48,7 @@ pub fn quality_short_label(q: &str) -> &'static str {
     }
 }
 
-static OFFLINE_INDEX: std::sync::LazyLock<Mutex<std::collections::HashMap<String, (String, String, VideoItem)>>> =
+static OFFLINE_INDEX: std::sync::LazyLock<Mutex<std::collections::HashMap<String, (String, String, VideoItem, Option<String>)>>> =
     std::sync::LazyLock::new(Default::default);
 
 fn sync_index(items: &[OfflineItem]) {
@@ -58,7 +58,8 @@ fn sync_index(items: &[OfflineItem]) {
         if let OfflineStatus::Ready(path) = &it.status
             && Path::new(path).is_file()
         {
-            map.insert(it.video.id.clone(), (path.clone(), it.quality.clone(), it.video.clone()));
+            let thumb = it.local_thumb.clone().filter(|p| Path::new(p).is_file());
+            map.insert(it.video.id.clone(), (path.clone(), it.quality.clone(), it.video.clone(), thumb));
         }
     }
 }
@@ -69,12 +70,26 @@ pub fn info_for(id: &str) -> Option<(String, String, VideoItem)> {
     if !store::settings_snapshot().offline_enabled {
         return None;
     }
-    let entry = OFFLINE_INDEX.lock().get(id).cloned()?;
-    Path::new(&entry.0).is_file().then_some(entry)
+    let (path, quality, video, _) = OFFLINE_INDEX.lock().get(id).cloned()?;
+    Path::new(&path).is_file().then_some((path, quality, video))
 }
+
+/// Returns the locally cached thumbnail file path for a saved offline video, if present on disk.
+pub fn local_thumb_for(id: &str) -> Option<String> {
+    if !store::settings_snapshot().offline_enabled {
+        return None;
+    }
+    let thumb = OFFLINE_INDEX.lock().get(id).and_then(|e| e.3.clone())?;
+    Path::new(&thumb).is_file().then_some(thumb)
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct NetworkStatus;
+impl Global for NetworkStatus {}
 
 static NETWORK_OFFLINE: AtomicBool = AtomicBool::new(false);
 static NET_MONITOR_STARTED: AtomicBool = AtomicBool::new(false);
+static NET_UI_WATCHER_STARTED: AtomicBool = AtomicBool::new(false);
 
 /// Returns `true` when the last connectivity check or request indicated no internet access.
 pub fn is_network_offline() -> bool {
@@ -103,6 +118,14 @@ fn probe_online() -> bool {
     fallbacks.iter().any(|a| TcpStream::connect_timeout(a, timeout).is_ok())
 }
 
+/// Triggers an immediate one-shot connectivity check on a background thread.
+pub fn recheck_network() {
+    let _ = std::thread::Builder::new().name("offline-net-recheck".into()).spawn(|| {
+        let online = probe_online();
+        NETWORK_OFFLINE.store(!online, Ordering::Relaxed);
+    });
+}
+
 fn start_network_monitor() {
     if NET_MONITOR_STARTED.swap(true, Ordering::SeqCst) {
         return;
@@ -111,9 +134,31 @@ fn start_network_monitor() {
         loop {
             let online = probe_online();
             NETWORK_OFFLINE.store(!online, Ordering::Relaxed);
-            std::thread::sleep(std::time::Duration::from_secs(12));
+            std::thread::sleep(std::time::Duration::from_secs(5));
         }
     });
+}
+
+fn start_network_ui_watcher(cx: &mut App) {
+    if NET_UI_WATCHER_STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    cx.set_global(NetworkStatus);
+    cx.spawn(async move |cx| {
+        let mut last = is_network_offline();
+        loop {
+            cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+            let now = is_network_offline();
+            if now != last {
+                last = now;
+                cx.update(|cx| {
+                    cx.set_global(NetworkStatus);
+                    crate::ui::app::refresh_all_pages(cx);
+                });
+            }
+        }
+    })
+    .detach();
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -169,6 +214,7 @@ pub fn offline_dir() -> PathBuf {
 
 pub fn load_library(cx: &mut App) {
     start_network_monitor();
+    start_network_ui_watcher(cx);
     let raw = store::kv_get("offline_library").unwrap_or_default();
     let stored: Vec<StoredOfflineItem> = serde_json::from_str(&raw).unwrap_or_default();
     let lib = cx.default_global::<OfflineLibrary>();

@@ -1101,5 +1101,8 @@
   "Play online": "Lire en ligne",
   "Watch offline ({0})": "Regarder hors ligne ({0})",
   "Max": "Max",
-  "Open in new window": "Ouvrir dans une nouvelle fenêtre"
+  "Open in new window": "Ouvrir dans une nouvelle fenêtre",
+  "No internet": "Hors connexion",
+  "No internet connection": "Aucune connexion Internet",
+  "No internet connection — showing offline videos": "Aucune connexion Internet — affichage des vidéos hors ligne"
 }

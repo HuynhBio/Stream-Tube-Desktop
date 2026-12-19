@@ -202,14 +202,17 @@ impl Render for OfflinePage {
                             let p2 = path.clone();
                             let v_off = item.video.clone();
                             let v_on = item.video.clone();
+                            let net_offline = crate::offline::is_network_offline();
                             d.child(
                                 pill(SharedString::from(format!("offw-{id}")), Some("play"), "Watch offline", cx)
                                     .on_click(move |_, window, cx| watch_offline(v_off.clone(), path.clone(), window, cx)),
                             )
-                            .child(
-                                pill(SharedString::from(format!("offo-{id}")), Some("globe"), "Play online", cx)
-                                    .on_click(move |_, window, cx| play_online(v_on.clone(), window, cx)),
-                            )
+                            .when(!net_offline, |d| {
+                                d.child(
+                                    pill(SharedString::from(format!("offo-{id}")), Some("globe"), "Play online", cx)
+                                        .on_click(move |_, window, cx| play_online(v_on.clone(), window, cx)),
+                                )
+                            })
                             .child(
                                 icon_button(SharedString::from(format!("offf-{id}")), "folder-open", cx)
                                     .tooltip(|window, cx| Tooltip::new(t("Open folder")).build(window, cx))

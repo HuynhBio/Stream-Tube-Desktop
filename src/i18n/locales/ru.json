@@ -1101,5 +1101,8 @@
   "Play online": "Воспроизвести онлайн",
   "Watch offline ({0})": "Смотреть офлайн ({0})",
   "Max": "Макс",
-  "Open in new window": "Открыть в новом окне"
+  "Open in new window": "Открыть в новом окне",
+  "No internet": "Нет сети",
+  "No internet connection": "Нет подключения к интернету",
+  "No internet connection — showing offline videos": "Нет подключения к интернету — показаны офлайн-видео"
 }

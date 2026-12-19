@@ -1101,5 +1101,8 @@
   "Play online": "Odtwórz online",
   "Watch offline ({0})": "Oglądaj offline ({0})",
   "Max": "Maks",
-  "Open in new window": "Otwórz w nowym oknie"
+  "Open in new window": "Otwórz w nowym oknie",
+  "No internet": "Brak internetu",
+  "No internet connection": "Brak połączenia z internetem",
+  "No internet connection — showing offline videos": "Brak połączenia z internetem — wyświetlanie filmów offline"
 }

@@ -1101,5 +1101,8 @@
   "Play online": "オンラインで再生",
   "Watch offline ({0})": "オフラインで視聴 ({0})",
   "Max": "最高",
-  "Open in new window": "新しいウィンドウで開く"
+  "Open in new window": "新しいウィンドウで開く",
+  "No internet": "オフライン",
+  "No internet connection": "インターネット接続がありません",
+  "No internet connection — showing offline videos": "インターネット接続がありません — オフライン動画を表示しています"
 }

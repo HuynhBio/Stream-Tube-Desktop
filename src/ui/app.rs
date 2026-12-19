@@ -2508,6 +2508,7 @@ impl AppView {
         subs.push(cx.observe_global::<Toasts>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<crate::downloads::Downloads>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<crate::offline::OfflineLibrary>(|_, cx| cx.notify()));
+        subs.push(cx.observe_global::<crate::offline::NetworkStatus>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<crate::updater::Updates>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<crate::ui::pip::PipWindow>(|_, cx| cx.notify()));
         subs.push(cx.observe_window_bounds(window, |this: &mut Self, window, cx| {
@@ -5518,6 +5519,37 @@ impl AppView {
                     .flex_none()
                     .items_center()
                     .gap_1()
+                    .when(crate::offline::is_network_offline(), |d| {
+                        let warn_color: Hsla = rgb(0xef4444).into();
+                        let off_enabled = store::settings_snapshot().offline_enabled;
+                        d.child(
+                            div()
+                                .id("net-offline-warn")
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap_1p5()
+                                .h_8()
+                                .px_2p5()
+                                .rounded_full()
+                                .bg(warn_color.opacity(0.16))
+                                .border_1()
+                                .border_color(warn_color.opacity(0.45))
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(warn_color)
+                                .when(off_enabled, |b| b.cursor_pointer().hover(move |s| s.bg(warn_color.opacity(0.24))))
+                                .tooltip(|window, cx| Tooltip::new(t("No internet connection")).build(window, cx))
+                                .child(icon("circle-alert").size_4().text_color(warn_color))
+                                .when(wide, |b| b.child(t("No internet")))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    crate::offline::recheck_network();
+                                    if off_enabled {
+                                        this.go(Route::Offline, window, cx);
+                                    }
+                                })),
+                        )
+                    })
                     .child(self.render_dl_button(cx))
                     .child(icon_button("settings", "settings", cx).on_click(cx.listener(|this, _, window, cx| this.go(Route::Settings, window, cx))))
                     .child(self.account_button(!wide, cx))

@@ -327,13 +327,24 @@ pub fn thumbnail(v: &VideoItem, url: String, w: Pixels, h: Pixels, radius: Pixel
         // the card and shows top-aligned with the bottom cut off
         // overflow_hidden clips to a rectangle, so the image rounds its own corners
         .child({
-            let image = img(SharedString::from(url.clone())).size_full().rounded(radius).aspect_ratio(w / h).object_fit(ObjectFit::Cover);
-            // a DeArrow frame the thumbnail service can't give falls back to YouTube's (#585)
-            if url != v.thumbnail && !v.thumbnail.is_empty() {
-                let original = SharedString::from(v.thumbnail.clone());
-                image.with_fallback(move || img(original.clone()).size_full().rounded(radius).aspect_ratio(w / h).object_fit(ObjectFit::Cover).into_any_element())
+            if crate::offline::is_network_offline()
+                && let Some(local) = crate::offline::local_thumb_for(&v.id)
+            {
+                img(std::path::PathBuf::from(local))
+                    .size_full()
+                    .rounded(radius)
+                    .aspect_ratio(w / h)
+                    .object_fit(ObjectFit::Cover)
+                    .into_any_element()
             } else {
-                image
+                let image = img(SharedString::from(url.clone())).size_full().rounded(radius).aspect_ratio(w / h).object_fit(ObjectFit::Cover);
+                // a DeArrow frame the thumbnail service can't give falls back to YouTube's (#585)
+                if url != v.thumbnail && !v.thumbnail.is_empty() {
+                    let original = SharedString::from(v.thumbnail.clone());
+                    image.with_fallback(move || img(original.clone()).size_full().rounded(radius).aspect_ratio(w / h).object_fit(ObjectFit::Cover).into_any_element()).into_any_element()
+                } else {
+                    image.into_any_element()
+                }
             }
         })
         .child(crate::player::preview::slot_marker(&v.id, cx))

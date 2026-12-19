@@ -122,7 +122,7 @@ goes through libmpv, so it starts fast and scrolls smoothly even with big feeds.
 **Offline viewing**
 - Dedicated **Offline videos** feature, completely separate from Downloads: save videos directly from the **Save for offline** button on the player control bar or from any thumbnail's context menu (automatically hidden once a video already has an offline copy)
 - Saved videos are tagged right on their thumbnails with an **Offline** badge and saved quality (e.g. `Offline · 1080p`), while clicking a video normally always prioritizes online playback unless opened from the Offline library
-- Hover-triggered Online / Offline cascading submenus on *Open in new window*, *Open in new tab*, *Open in incognito tab*, and *Open in external player* for any video that has an offline copy — and when there is no internet connection, every open action automatically defaults to offline playback
+- Hover-triggered Online / Offline cascading submenus on *Open in new window*, *Open in new tab*, *Open in incognito tab*, and *Open in external player* for any video that has an offline copy — and when offline (no internet), a top-bar warning badge appears, *Home* automatically displays your saved offline videos with cached thumbnails, *Play online* is hidden in the Offline library, and every open action defaults to offline playback
 - Dedicated **Offline videos** menu in the sidebar showing all saved offline videos with locally cached thumbnails, disk usage, *Watch offline*, *Play online*, and *Play all offline* queue
 - Configure offline viewing in *Settings → Offline*: toggle the feature on/off, choose a custom storage folder, and pick the saved video quality (*Low (360p)*, *Medium (720p)*, *High (1080p)*, or *Maximum*)
 
