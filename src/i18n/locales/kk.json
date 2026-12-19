@@ -1163,5 +1163,8 @@
   "Live chat translation engine": "Тікелей чат аударма қозғалтқышы",
   "Engine for live chat translation (separate from general & subtitle translation)": "Тікелей чат аудармасына арналған қозғалтқыш (жалпы және субтитр аудармасынан бөлек)",
   "Bilingual live chat": "Қос тілді тікелей чат",
-  "Show the original message below the translation": "Түпнұсқа хабарламаны аударманың астында көрсету"
+  "Show the original message below the translation": "Түпнұсқа хабарламаны аударманың астында көрсету",
+  "A-B repeat": "A-B қайталау",
+  "Frame step": "Кадр бойынша жылжыту",
+  "Copy more…": "Басқа көшіру…"
 }

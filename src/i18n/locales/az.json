@@ -1163,5 +1163,8 @@
   "Live chat translation engine": "Canlı söhbət tərcümə mühərriki",
   "Engine for live chat translation (separate from general & subtitle translation)": "Canlı söhbət tərcüməsi üçün mühərrik (ümumi və altyazı tərcüməsindən ayrı)",
   "Bilingual live chat": "İkidilli canlı söhbət",
-  "Show the original message below the translation": "Orijinal mesajı tərcümənin altında göstər"
+  "Show the original message below the translation": "Orijinal mesajı tərcümənin altında göstər",
+  "A-B repeat": "A-B təkrarı",
+  "Frame step": "Kadr-kadr keçid",
+  "Copy more…": "Digər kopyalama…"
 }

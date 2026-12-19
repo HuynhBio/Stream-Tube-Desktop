@@ -1163,5 +1163,8 @@
   "Live chat translation engine": "ライブチャットの翻訳エンジン",
   "Engine for live chat translation (separate from general & subtitle translation)": "ライブチャット翻訳に使用するエンジン（通常・字幕翻訳とは別設定）",
   "Bilingual live chat": "二言語ライブチャット",
-  "Show the original message below the translation": "翻訳の下に元のメッセージを表示する"
+  "Show the original message below the translation": "翻訳の下に元のメッセージを表示する",
+  "A-B repeat": "A-B リピート",
+  "Frame step": "コマ送り",
+  "Copy more…": "その他をコピー…"
 }

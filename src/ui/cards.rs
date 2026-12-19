@@ -506,14 +506,15 @@ pub fn download_menu_items(video: &VideoItem, anchor: Point<Pixels>) -> Vec<Menu
 }
 
 pub fn video_menu_items(v: &VideoItem) -> Vec<MenuItem> {
-    video_menu_items_with(v, true)
+    video_menu_items_with(v, true, &[])
 }
 
-fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuItem> {
-    // youtube.com's items in its order, then the app's own
+fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool, extra_save_items: &[MenuItem]) -> Vec<MenuItem> {
     let mut items = Vec::new();
-    let mut extras = Vec::new();
     let offline_copy = (!v.is_live).then(|| crate::offline::info_for(&v.id)).flatten();
+    let net_offline = crate::offline::is_network_offline();
+
+    // ── Group 1: Playback & Open ──
     if let Some((off_path, off_quality, off_video)) = offline_copy.clone() {
         let q_short = t(crate::offline::quality_short_label(&off_quality));
         items.push(MenuItem::new(
@@ -525,41 +526,37 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
         ));
     }
     {
+        let v1 = v.clone();
+        items.push(MenuItem::new("list-plus", t("Add to queue"), move |_, cx| {
+            crate::player::controller::enqueue(v1.clone(), cx);
+            toast(cx, t("Added to queue"));
+        }));
+    }
+    {
         let route = if v.is_short { Route::Shorts(Some(v.id.clone())) } else { watch_route(v) };
-        let net_offline = crate::offline::is_network_offline();
         if let Some((off_path, off_quality, off_video)) = offline_copy.clone() {
             if net_offline {
-                // No internet: default every open action straight to offline playback.
-                let (v_win, p_win) = (off_video.clone(), off_path.clone());
-                extras.push(MenuItem::new("app-window", t("Open in new window"), move |_, cx| {
-                    crate::ui::app::open_new_window_offline(v_win.clone(), p_win.clone(), cx);
-                }));
                 let (v_tab, p_tab) = (off_video.clone(), off_path.clone());
-                extras.push(MenuItem::new("app-window", t("Open in new tab"), move |window, cx| {
+                items.push(MenuItem::new("app-window", t("Open in new tab"), move |window, cx| {
                     crate::ui::app::open_in_new_tab_offline(v_tab.clone(), p_tab.clone(), false, window, cx);
                 }));
-                let (v_inc, p_inc) = (off_video, off_path);
-                extras.push(MenuItem::new("incognito", t("Open in incognito tab"), move |window, cx| {
+                let (v_win, p_win) = (off_video.clone(), off_path.clone());
+                items.push(MenuItem::new("app-window", t("Open in new window"), move |_, cx| {
+                    crate::ui::app::open_new_window_offline(v_win.clone(), p_win.clone(), cx);
+                }));
+                let (v_inc, p_inc) = (off_video, off_path.clone());
+                items.push(MenuItem::new("incognito", t("Open in incognito tab"), move |window, cx| {
                     crate::ui::app::open_in_new_tab_offline(v_inc.clone(), p_inc.clone(), true, window, cx);
+                }));
+                items.push(MenuItem::new("external-link", t("Open in external player"), move |_, cx| {
+                    crate::downloads::open_file(&off_path, cx);
                 }));
             } else {
                 let q_short = t(crate::offline::quality_short_label(&off_quality));
                 let off_label = tf!("Watch offline ({0})", q_short);
 
-                // Open in new window -> hover submenu (Online / Offline)
-                let (r_win, v_win, p_win) = (route.clone(), off_video.clone(), off_path.clone());
-                extras.push(MenuItem::new("app-window", t("Open in new window"), |_, _| {}).with_submenu(vec![
-                    MenuItem::new("globe", t("Play online"), move |_, cx| {
-                        crate::ui::app::open_new_window(r_win.clone(), false, None, cx);
-                    }),
-                    MenuItem::new("database", off_label.clone(), move |_, cx| {
-                        crate::ui::app::open_new_window_offline(v_win.clone(), p_win.clone(), cx);
-                    }),
-                ]));
-
-                // Open in new tab -> hover submenu (Online / Offline)
                 let (r_tab, v_tab, p_tab) = (route.clone(), off_video.clone(), off_path.clone());
-                extras.push(MenuItem::new("app-window", t("Open in new tab"), |_, _| {}).with_submenu(vec![
+                items.push(MenuItem::new("app-window", t("Open in new tab"), |_, _| {}).with_submenu(vec![
                     MenuItem::new("globe", t("Play online"), move |window, cx| {
                         crate::ui::app::open_in_new_tab(r_tab.clone(), false, window, cx);
                     }),
@@ -568,38 +565,59 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
                     }),
                 ]));
 
-                // Open in incognito tab -> hover submenu (Online / Offline)
-                let (r_inc, v_inc, p_inc) = (route.clone(), off_video, off_path);
-                extras.push(MenuItem::new("incognito", t("Open in incognito tab"), |_, _| {}).with_submenu(vec![
+                let (r_win, v_win, p_win) = (route.clone(), off_video.clone(), off_path.clone());
+                items.push(MenuItem::new("app-window", t("Open in new window"), |_, _| {}).with_submenu(vec![
+                    MenuItem::new("globe", t("Play online"), move |_, cx| {
+                        crate::ui::app::open_new_window(r_win.clone(), false, None, cx);
+                    }),
+                    MenuItem::new("database", off_label.clone(), move |_, cx| {
+                        crate::ui::app::open_new_window_offline(v_win.clone(), p_win.clone(), cx);
+                    }),
+                ]));
+
+                let (r_inc, v_inc, p_inc) = (route.clone(), off_video, off_path.clone());
+                items.push(MenuItem::new("incognito", t("Open in incognito tab"), |_, _| {}).with_submenu(vec![
                     MenuItem::new("globe", t("Play online"), move |window, cx| {
                         crate::ui::app::open_in_incognito_tab(r_inc.clone(), true, window, cx);
                     }),
-                    MenuItem::new("database", off_label, move |window, cx| {
+                    MenuItem::new("database", off_label.clone(), move |window, cx| {
                         crate::ui::app::open_in_new_tab_offline(v_inc.clone(), p_inc.clone(), true, window, cx);
+                    }),
+                ]));
+
+                let id_on = v.id.clone();
+                items.push(MenuItem::new("external-link", t("Open in external player"), |_, _| {}).with_submenu(vec![
+                    MenuItem::new("globe", t("Play online"), move |_, cx| {
+                        crate::downloads::open_external(&id_on, cx);
+                    }),
+                    MenuItem::new("database", off_label, move |_, cx| {
+                        crate::downloads::open_file(&off_path, cx);
                     }),
                 ]));
             }
         } else {
             let route_win = route.clone();
             let route_incog = route.clone();
-            extras.push(MenuItem::new("app-window", t("Open in new window"), move |_, cx| {
-                crate::ui::app::open_new_window(route_win.clone(), false, None, cx);
-            }));
-            extras.push(MenuItem::new("app-window", t("Open in new tab"), move |window, cx| {
+            let id_ext = v.id.clone();
+            items.push(MenuItem::new("app-window", t("Open in new tab"), move |window, cx| {
                 crate::ui::app::open_in_new_tab(route.clone(), false, window, cx)
             }));
-            extras.push(MenuItem::new("incognito", t("Open in incognito tab"), move |window, cx| {
+            items.push(MenuItem::new("app-window", t("Open in new window"), move |_, cx| {
+                crate::ui::app::open_new_window(route_win.clone(), false, None, cx);
+            }));
+            items.push(MenuItem::new("incognito", t("Open in incognito tab"), move |window, cx| {
                 crate::ui::app::open_in_incognito_tab(route_incog.clone(), true, window, cx)
+            }));
+            items.push(MenuItem::new("external-link", t("Open in external player"), move |_, cx| {
+                crate::downloads::open_external(&id_ext, cx);
             }));
         }
     }
-    let v1 = v.clone();
-    items.push(MenuItem::new("list-plus", t("Add to queue"), move |_, cx| {
-        crate::player::controller::enqueue(v1.clone(), cx);
-        toast(cx, t("Added to queue"));
-    }));
-    let v2 = v.clone();
+
+    // ── Group 2: Save, Offline & Download ──
+    let save_start = items.len();
     if save_to_watch_later {
+        let v2 = v.clone();
         items.push(MenuItem::new("clock", t("Save to Watch later"), move |_, cx| {
             if crate::incognito::active() {
                 toast(cx, t("Turn off Incognito to save videos to playlists"));
@@ -625,42 +643,35 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
             }
         }));
     }
-    let v3 = v.clone();
-    items.push(MenuItem::new("bookmark", t("Save to playlist…"), move |window, cx| {
-        crate::ui::app::open_save_dialog(v3.clone(), window, cx);
-    }));
+    items.extend(extra_save_items.iter().cloned());
+    {
+        let v3 = v.clone();
+        items.push(MenuItem::new("bookmark", t("Save to playlist…"), move |window, cx| {
+            crate::ui::app::open_save_dialog(v3.clone(), window, cx);
+        }));
+    }
     if offline_copy.is_none() && store::settings_snapshot().offline_enabled && !v.is_live {
         let v_off = v.clone();
         items.push(MenuItem::new("database", t("Save for offline"), move |_, cx| {
             crate::offline::save_video(v_off.clone(), cx);
         }));
     }
-    let v4 = v.clone();
-    items.push(MenuItem::new("download", t("Download"), move |_, cx| {
-        crate::downloads::start(v4.clone(), None, cx);
-    }));
-    let v5 = v.clone();
-    if let Some((off_path, off_quality, _)) = offline_copy.clone() {
-        if crate::offline::is_network_offline() {
-            extras.push(MenuItem::new("external-link", t("Open in external player"), move |_, cx| {
-                crate::downloads::open_file(&off_path, cx);
-            }));
-        } else {
-            let q_short = t(crate::offline::quality_short_label(&off_quality));
-            let off_label = tf!("Watch offline ({0})", q_short);
-            let id_on = v5.id.clone();
-            extras.push(MenuItem::new("external-link", t("Open in external player"), |_, _| {}).with_submenu(vec![
-                MenuItem::new("globe", t("Play online"), move |_, cx| {
-                    crate::downloads::open_external(&id_on, cx);
-                }),
-                MenuItem::new("database", off_label, move |_, cx| {
-                    crate::downloads::open_file(&off_path, cx);
-                }),
-            ]));
-        }
-    } else {
-        extras.push(MenuItem::new("external-link", t("Open in external player"), move |_, cx| {
-            crate::downloads::open_external(&v5.id, cx);
+    {
+        let v4 = v.clone();
+        items.push(MenuItem::new("download", t("Download"), move |_, cx| {
+            crate::downloads::start(v4.clone(), None, cx);
+        }));
+    }
+    if let Some(first) = items.get_mut(save_start) {
+        first.divider = true;
+    }
+
+    // ── Group 3: Copy & Share ──
+    let share_start = items.len();
+    {
+        let id = v.id.clone();
+        items.push(MenuItem::new("link", t("Copy link"), move |_, cx| {
+            copy_to_clipboard(format!("https://www.youtube.com/watch?v={id}"), cx);
         }));
     }
     let title_copy = if store::settings_snapshot().dearrow_titles {
@@ -669,26 +680,22 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
         v.title.clone()
     };
     if !title_copy.is_empty() {
-        extras.push(MenuItem::new("copy", t("Copy title"), move |_, cx| {
+        items.push(MenuItem::new("copy", t("Copy title"), move |_, cx| {
             copy_text_to_clipboard(title_copy.clone(), cx);
         }));
     }
-    let id = v.id.clone();
-    items.push(MenuItem::new("link", t("Copy link"), move |_, cx| {
-        copy_to_clipboard(format!("https://www.youtube.com/watch?v={id}"), cx);
-    }));
-    let id2 = v.id.clone();
-    extras.push(MenuItem::new("globe", t("Open on YouTube"), move |_, _| {
-        let _ = open::that(format!("https://www.youtube.com/watch?v={id2}"));
-    }));
-    let hid = v.clone();
-    items.push(MenuItem::new("eye-off", t("Hide video"), move |_, cx| hide_video(&hid, cx)));
-    // only when the account can actually carry the signal, so the item never
-    // pretends to do what a local hide already does
-    if let Some(token) = v.feedback_token.clone().filter(|_| crate::api::history::Account::current().is_some()) {
-        let v = v.clone();
-        items.push(MenuItem::new("thumbs-down", t("Not interested"), move |_, cx| not_interested(&v, &token, cx)));
+    {
+        let id2 = v.id.clone();
+        items.push(MenuItem::new("globe", t("Open on YouTube"), move |_, _| {
+            let _ = open::that(format!("https://www.youtube.com/watch?v={id2}"));
+        }));
     }
+    if let Some(first) = items.get_mut(share_start) {
+        first.divider = true;
+    }
+
+    // ── Group 4: Channel & Feed Controls ──
+    let feed_start = items.len();
     if let Some(cid) = v.channel_id.clone() {
         let fav_cid = cid.clone();
         let fav_name = v.channel_name.clone();
@@ -710,6 +717,16 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
                 cx.refresh_windows();
             },
         ));
+    }
+    {
+        let hid = v.clone();
+        items.push(MenuItem::new("eye-off", t("Hide video"), move |_, cx| hide_video(&hid, cx)));
+    }
+    if let Some(token) = v.feedback_token.clone().filter(|_| crate::api::history::Account::current().is_some()) {
+        let v_ni = v.clone();
+        items.push(MenuItem::new("thumbs-down", t("Not interested"), move |_, cx| not_interested(&v_ni, &token, cx)));
+    }
+    if let Some(cid) = v.channel_id.clone() {
         let name = v.channel_name.clone();
         items.push(MenuItem::new("ban", t("Don't recommend channel"), move |_, cx| {
             let (cid, name) = (cid.clone(), name.clone());
@@ -730,7 +747,10 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
             cx.refresh_windows();
         }));
     }
-    items.extend(extras);
+    if let Some(first) = items.get_mut(feed_start) {
+        first.divider = true;
+    }
+
     items
 }
 
@@ -834,14 +854,9 @@ impl From<Vec<MenuItem>> for MenuExtra {
     }
 }
 
-/// The video's menu; `extra` items go in after "Save to playlist…", or where
-/// "Save to Watch later" would be.
+/// The video's menu; `extra` items go into the Save group.
 fn menu_with(v: &VideoItem, extra: &MenuExtra) -> Vec<MenuItem> {
-    let mut items = video_menu_items_with(v, !extra.replaces_watch_later);
-    let offset = if !v.is_live && crate::offline::info_for(&v.id).is_some() { 1 } else { 0 };
-    let at = items.len().min(offset + if extra.replaces_watch_later { 2 } else { 4 });
-    items.splice(at..at, extra.items.iter().cloned());
-    items
+    video_menu_items_with(v, !extra.replaces_watch_later, &extra.items)
 }
 
 /// A right click on a card opens the same menu as its three-dots button.
@@ -850,7 +865,12 @@ fn right_click_menu(v: &VideoItem, extra: MenuExtra) -> impl Fn(&MouseDownEvent,
     move |ev, window, cx| {
         cx.stop_propagation();
         let mut items = selected_text_item(window, cx);
-        items.extend(menu_with(&v, &extra));
+        let has_sel = !items.is_empty();
+        let mut card_items = menu_with(&v, &extra);
+        if has_sel && let Some(first) = card_items.first_mut() {
+            first.divider = true;
+        }
+        items.extend(card_items);
         open_menu(ev.position, items, window, cx);
     }
 }
@@ -1283,6 +1303,29 @@ pub fn channel_menu_items(c: &ChannelItem) -> Vec<MenuItem> {
             let _ = open::that(format!("https://www.youtube.com/channel/{id2}"));
         }),
     ];
+    let fav_cid = c.id.clone();
+    let fav_name = c.name.clone();
+    let fav_av = c.avatar.clone();
+    let is_fav = store::is_favorite_channel(&fav_cid);
+    items.push(
+        MenuItem::new(
+            "pin",
+            t(if is_fav { "Unpin from favorite channels" } else { "Pin to favorite channels" }),
+            move |_, cx| {
+                let pinned = store::toggle_favorite_channel(&fav_cid, &fav_name, fav_av.as_deref());
+                toast(
+                    cx,
+                    if pinned {
+                        tf!("Pinned {0} to favorite channels", fav_name)
+                    } else {
+                        tf!("Unpinned {0} from favorite channels", fav_name)
+                    },
+                );
+                cx.refresh_windows();
+            },
+        )
+        .divider(true),
+    );
     let (id, name) = (c.id.clone(), c.name.clone());
     if store::is_blocked_channel(&c.id, &store::settings_snapshot()) {
         items.push(MenuItem::new("circle-check", t("Unblock channel"), move |_, cx| {
@@ -1309,7 +1352,12 @@ fn channel_right_click(c: &ChannelItem) -> impl Fn(&MouseDownEvent, &mut Window,
     move |ev, window, cx| {
         cx.stop_propagation();
         let mut items = selected_text_item(window, cx);
-        items.extend(channel_menu_items(&c));
+        let has_sel = !items.is_empty();
+        let mut ch_items = channel_menu_items(&c);
+        if has_sel && let Some(first) = ch_items.first_mut() {
+            first.divider = true;
+        }
+        items.extend(ch_items);
         open_menu(ev.position, items, window, cx);
     }
 }

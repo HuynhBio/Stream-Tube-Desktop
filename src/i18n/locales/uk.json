@@ -1163,5 +1163,8 @@
   "Live chat translation engine": "Рушій перекладу чату",
   "Engine for live chat translation (separate from general & subtitle translation)": "Рушій для перекладу чату (окремо від загального перекладу та субтитрів)",
   "Bilingual live chat": "Двомовний чат",
-  "Show the original message below the translation": "Показувати оригінальне повідомлення під перекладом"
+  "Show the original message below the translation": "Показувати оригінальне повідомлення під перекладом",
+  "A-B repeat": "Повтор A-B",
+  "Frame step": "Покадровий перехід",
+  "Copy more…": "Копіювати ще…"
 }

@@ -1163,5 +1163,8 @@
   "Live chat translation engine": "Moteur de traduction du chat en direct",
   "Engine for live chat translation (separate from general & subtitle translation)": "Moteur pour le chat en direct (indépendant de la traduction générale et des sous-titres)",
   "Bilingual live chat": "Chat en direct bilingue",
-  "Show the original message below the translation": "Afficher le message d'origine sous la traduction"
+  "Show the original message below the translation": "Afficher le message d'origine sous la traduction",
+  "A-B repeat": "Répétition A-B",
+  "Frame step": "Image par image",
+  "Copy more…": "Copier plus…"
 }

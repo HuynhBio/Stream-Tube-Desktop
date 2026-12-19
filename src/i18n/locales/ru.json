@@ -1163,5 +1163,8 @@
   "Live chat translation engine": "Движок перевода чата",
   "Engine for live chat translation (separate from general & subtitle translation)": "Движок для перевода чата (отдельно от общего перевода и субтитров)",
   "Bilingual live chat": "Двуязычный чат",
-  "Show the original message below the translation": "Показывать оригинальное сообщение под переводом"
+  "Show the original message below the translation": "Показывать оригинальное сообщение под переводом",
+  "A-B repeat": "Повтор A-B",
+  "Frame step": "Покадровый переход",
+  "Copy more…": "Копировать ещё…"
 }

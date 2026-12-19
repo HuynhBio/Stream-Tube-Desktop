@@ -1163,5 +1163,8 @@
   "Live chat translation engine": "Canlı sohbet çeviri motoru",
   "Engine for live chat translation (separate from general & subtitle translation)": "Canlı sohbet çevirisi için motor (genel ve altyazı çevirisinden bağımsız)",
   "Bilingual live chat": "İki dilli canlı sohbet",
-  "Show the original message below the translation": "Orijinal mesajı çevirinin altında göster"
+  "Show the original message below the translation": "Orijinal mesajı çevirinin altında göster",
+  "A-B repeat": "A-B tekrarı",
+  "Frame step": "Kare adım",
+  "Copy more…": "Diğer kopyalama…"
 }

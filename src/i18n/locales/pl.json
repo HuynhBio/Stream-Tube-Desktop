@@ -1163,5 +1163,8 @@
   "Live chat translation engine": "Silnik tłumaczenia czatu na żywo",
   "Engine for live chat translation (separate from general & subtitle translation)": "Silnik do tłumaczenia czatu na żywo (oddzielny od ogólnego i napisów)",
   "Bilingual live chat": "Dwujęzyczny czat na żywo",
-  "Show the original message below the translation": "Pokaż oryginalną wiadomość pod tłumaczeniem"
+  "Show the original message below the translation": "Pokaż oryginalną wiadomość pod tłumaczeniem",
+  "A-B repeat": "Powtarzanie A-B",
+  "Frame step": "Klatka po klatce",
+  "Copy more…": "Więcej kopiowania…"
 }

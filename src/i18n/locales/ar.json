@@ -1163,5 +1163,8 @@
   "Live chat translation engine": "محرك ترجمة المحادثة المباشرة",
   "Engine for live chat translation (separate from general & subtitle translation)": "المحرك المستخدم لترجمة المحادثة المباشرة (منفصل عن الترجمة العامة والترجمة المصاحبة)",
   "Bilingual live chat": "محادثة مباشرة ثنائية اللغة",
-  "Show the original message below the translation": "عرض الرسالة الأصلية أسفل الترجمة"
+  "Show the original message below the translation": "عرض الرسالة الأصلية أسفل الترجمة",
+  "A-B repeat": "تكرار A-B",
+  "Frame step": "التنقل بالإطارات",
+  "Copy more…": "خيارات نسخ أخرى…"
 }

@@ -1163,5 +1163,8 @@
   "Live chat translation engine": "Bộ dịch trò chuyện trực tiếp",
   "Engine for live chat translation (separate from general & subtitle translation)": "Bộ dịch dùng cho trò chuyện trực tiếp (tách riêng với dịch chung và phụ đề)",
   "Bilingual live chat": "Trò chuyện trực tiếp song ngữ",
-  "Show the original message below the translation": "Hiển thị tin nhắn gốc phía dưới bản dịch"
+  "Show the original message below the translation": "Hiển thị tin nhắn gốc phía dưới bản dịch",
+  "A-B repeat": "Lặp đoạn A-B",
+  "Frame step": "Tua từng khung hình",
+  "Copy more…": "Sao chép khác…"
 }

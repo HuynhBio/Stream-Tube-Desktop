@@ -1163,5 +1163,8 @@
   "Live chat translation engine": "Übersetzungsdienst für Livechat",
   "Engine for live chat translation (separate from general & subtitle translation)": "Dienst für die Livechat-Übersetzung (getrennt von allgemeiner und Untertitel-Übersetzung)",
   "Bilingual live chat": "Zweisprachiger Livechat",
-  "Show the original message below the translation": "Originalnachricht unter der Übersetzung anzeigen"
+  "Show the original message below the translation": "Originalnachricht unter der Übersetzung anzeigen",
+  "A-B repeat": "A-B-Wiederholung",
+  "Frame step": "Einzelbildschritt",
+  "Copy more…": "Weitere Kopieroptionen…"
 }

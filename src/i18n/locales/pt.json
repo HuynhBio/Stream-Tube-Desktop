@@ -1163,5 +1163,8 @@
   "Live chat translation engine": "Mecanismo de tradução do chat ao vivo",
   "Engine for live chat translation (separate from general & subtitle translation)": "Mecanismo para o chat ao vivo (separado da tradução geral e das legendas)",
   "Bilingual live chat": "Chat ao vivo bilíngue",
-  "Show the original message below the translation": "Mostrar a mensagem original abaixo da tradução"
+  "Show the original message below the translation": "Mostrar a mensagem original abaixo da tradução",
+  "A-B repeat": "Repetição A-B",
+  "Frame step": "Avançar quadro a quadro",
+  "Copy more…": "Copiar mais…"
 }

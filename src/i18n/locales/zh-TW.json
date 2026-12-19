@@ -1163,5 +1163,8 @@
   "Live chat translation engine": "直播聊天室翻譯引擎",
   "Engine for live chat translation (separate from general & subtitle translation)": "用於直播聊天室翻譯的引擎（與一般及字幕翻譯獨立）",
   "Bilingual live chat": "雙語直播聊天室",
-  "Show the original message below the translation": "在譯文下方顯示原始訊息"
+  "Show the original message below the translation": "在譯文下方顯示原始訊息",
+  "A-B repeat": "A-B 循環",
+  "Frame step": "逐格步進",
+  "Copy more…": "更多複製…"
 }

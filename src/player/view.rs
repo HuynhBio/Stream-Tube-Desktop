@@ -1814,7 +1814,9 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
         lines.join("\n")
     };
     let mut items = Vec::new();
-    // youtube.com has no Loop for live streams
+    let offline_copy = (!live && !id.is_empty()).then(|| crate::offline::info_for(&id)).flatten();
+
+    // ── Group 1: Playback, Loop & Frame Step ──
     if !live {
         let p_loop = player.clone();
         items.push(
@@ -1826,86 +1828,28 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
             })
             .checked(looping),
         );
-        // A-B repeat: mark the start and end of the section to loop
         let label_a = match ab_a {
             Some(a) => tf!("Mark A ({0})", crate::api::json::format_duration(a as u64)),
             None => translate("Mark A (start)").to_string(),
         };
-        let p_a = player.clone();
-        items.push(MenuItem::new("flag", label_a, move |_, cx| p_a.update(cx, |p, cx| p.ab_mark_a(cx))));
         let label_b = match ab_b {
             Some(b) => tf!("Mark B ({0})", crate::api::json::format_duration(b as u64)),
             None => translate("Mark B (end)").to_string(),
         };
+        let p_a = player.clone();
         let p_b = player.clone();
-        items.push(MenuItem::new("flag", label_b, move |_, cx| p_b.update(cx, |p, cx| p.ab_mark_b(cx))));
+        let mut ab_items = vec![
+            MenuItem::new("flag", label_a, move |_, cx| p_a.update(cx, |p, cx| p.ab_mark_a(cx))),
+            MenuItem::new("flag", label_b, move |_, cx| p_b.update(cx, |p, cx| p.ab_mark_b(cx))),
+        ];
         if ab_a.is_some() || ab_b.is_some() {
             let p_clear = player.clone();
-            items.push(MenuItem::new("x", translate("Clear A-B repeat"), move |_, cx| p_clear.update(cx, |p, cx| p.ab_clear(cx))));
-        }
-    }
-    // the control bar's Miniplayer button
-    if !pip && !ui.shorts {
-        items.push(MenuItem::new("picture-in-picture-2", translate("Miniplayer"), |window, cx| {
-            if store::settings_snapshot().pip_always_on_top {
-                crate::ui::app::exit_fullscreen(window, cx);
-                crate::ui::pip::open(cx);
-            } else {
-                crate::ui::app::go_back_keep_playing(window, cx);
-            }
-        }));
-    }
-    if !id.is_empty() {
-        let id1 = id.clone();
-        items.push(MenuItem::new("link", translate("Copy video URL"), move |_, cx| {
-            crate::ui::copy_to_clipboard(format!("https://youtu.be/{id1}"), cx);
-        }));
-        // a live stream has no fixed position to link to
-        if !live {
-            let id2 = id.clone();
-            items.push(MenuItem::new("link", translate("Copy video URL at current time"), move |_, cx| {
-                crate::ui::copy_to_clipboard(format!("https://youtu.be/{id2}?t={t}"), cx);
+            ab_items.push(MenuItem::new("x", translate("Clear A-B repeat"), move |_, cx| {
+                p_clear.update(cx, |p, cx| p.ab_clear(cx))
             }));
         }
-        let id3 = id.clone();
-        items.push(MenuItem::new("code", translate("Copy embed code"), move |_, cx| {
-            crate::ui::copy_text_to_clipboard(
-                format!(
-                    "<iframe width=\"560\" height=\"315\" src=\"https://www.youtube.com/embed/{id3}\" title=\"YouTube video player\" frameborder=\"0\" allow=\"accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share\" referrerpolicy=\"strict-origin-when-cross-origin\" allowfullscreen></iframe>"
-                ),
-                cx,
-            );
-        }));
+        items.push(MenuItem::new("flag", translate("A-B repeat"), |_, _| {}).with_submenu(ab_items));
     }
-    items.push(MenuItem::new("bug", translate("Copy debug info"), move |_, cx| {
-        crate::ui::copy_text_to_clipboard(debug.clone(), cx);
-    }));
-    {
-        // fetch the streams again and carry on from the same moment
-        let player = player.clone();
-        items.push(MenuItem::new("circle-question-mark", translate("Troubleshoot playback issue"), move |_, cx| {
-            player.update(cx, |p, cx| {
-                if let Some(v) = p.video.clone() {
-                    crate::api::streams::invalidate(&v.id);
-                    let time = (!live && p.time > 1.0).then_some(p.time);
-                    p.play(v, time, cx);
-                    crate::ui::toast(cx, translate("Reloading the video"));
-                }
-            })
-        }));
-    }
-    {
-        let player = player.clone();
-        items.push(MenuItem::new("info", translate("Stats for nerds"), move |_, cx| {
-            player.update(cx, |p, cx| {
-                p.show_stats = !stats;
-                cx.notify()
-            })
-        }).checked(stats));
-    }
-    // the app's own actions
-    let first_extra = items.len();
-    let offline_copy = (!live && !id.is_empty()).then(|| crate::offline::info_for(&id)).flatten();
     if let Some((off_path, off_quality, off_video)) = offline_copy.clone() {
         let is_offline = pl.offline_path.is_some();
         let p_off = player.clone();
@@ -1920,36 +1864,63 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
             .checked(is_offline),
         );
     }
-    {
-        let player = player.clone();
-        items.push(MenuItem::new("camera", translate("Screenshot"), move |_, cx| player.update(cx, |p, cx| p.screenshot(cx))));
+    if can_step && !live {
+        let mut step_items = Vec::with_capacity(2);
+        for (forward, icon_name, label, key) in [
+            (false, "chevron-left", translate("Previous frame"), ','),
+            (true, "chevron-right", translate("Next frame"), '.'),
+        ] {
+            let p_step = player.clone();
+            step_items.push(MenuItem::new(icon_name, format!("{label} ({key})"), move |_, cx| {
+                p_step.update(cx, |p, cx| {
+                    if !p.paused {
+                        p.set_paused(true, cx);
+                    }
+                    p.frame_step(forward);
+                    cx.notify();
+                });
+            }));
+        }
+        items.push(MenuItem::new("skip-forward", translate("Frame step"), |_, _| {}).with_submenu(step_items));
     }
-    if !title.is_empty() {
-        items.push(MenuItem::new("copy", translate("Copy title"), move |_, cx| {
-            crate::ui::copy_text_to_clipboard(title.clone(), cx);
-        }));
-    }
-    let music = crate::ui::music::on(cx);
-    items.push(
-        MenuItem::new("music", translate("Music mode"), move |window, cx| {
-            if !music {
+
+    // ── Group 2: View & Mode ──
+    let view_start = items.len();
+    if !pip && !ui.shorts {
+        items.push(MenuItem::new("picture-in-picture-2", translate("Miniplayer"), |window, cx| {
+            if store::settings_snapshot().pip_always_on_top {
                 crate::ui::app::exit_fullscreen(window, cx);
+                crate::ui::pip::open(cx);
+            } else {
+                crate::ui::app::go_back_keep_playing(window, cx);
             }
-            crate::ui::music::set(!music, cx);
-        })
-        .checked(music),
-    );
-    if !pip {
-        items.push(MenuItem::new(if fill { "shrink" } else { "expand" }, translate(if fill { "Exit full window" } else { "Fill the window" }), |window, cx| {
-            crate::ui::app::toggle_windowed_fullscreen(window, cx);
         }));
     }
+    if !pip {
+        items.push(MenuItem::new(
+            if fill { "shrink" } else { "expand" },
+            translate(if fill { "Exit full window" } else { "Fill the window" }),
+            |window, cx| crate::ui::app::toggle_windowed_fullscreen(window, cx),
+        ));
+    }
     {
-        let player = player.clone();
+        let music = crate::ui::music::on(cx);
+        items.push(
+            MenuItem::new("music", translate("Music mode"), move |window, cx| {
+                if !music {
+                    crate::ui::app::exit_fullscreen(window, cx);
+                }
+                crate::ui::music::set(!music, cx);
+            })
+            .checked(music),
+        );
+    }
+    {
+        let p_ext = player.clone();
         if let Some((off_path, off_quality, _)) = offline_copy {
             if crate::offline::is_network_offline() {
                 items.push(MenuItem::new("external-link", translate("Open in external player"), move |_, cx| {
-                    player.update(cx, |p, cx| p.set_paused(true, cx));
+                    p_ext.update(cx, |p, cx| p.set_paused(true, cx));
                     crate::downloads::open_file(&off_path, cx);
                 }));
             } else {
@@ -1977,36 +1948,98 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
         } else {
             items.push(MenuItem::new("external-link", translate("Open in external player"), move |_, cx| {
                 let (id, time) = {
-                    let p = player.read(cx);
+                    let p = p_ext.read(cx);
                     (p.video.as_ref().map(|v| v.id.clone()), p.time)
                 };
                 if let Some(id) = id {
-                    player.update(cx, |p, cx| p.set_paused(true, cx));
+                    p_ext.update(cx, |p, cx| p.set_paused(true, cx));
                     crate::downloads::open_external_at(&id, time, cx);
                 }
             }));
         }
     }
-    if can_step && !live {
-        for (forward, icon, label, key) in [
-            (false, "chevron-left", translate("Previous frame"), ','),
-            (true, "chevron-right", translate("Next frame"), '.'),
-        ] {
-            let player = player.clone();
-            items.push(MenuItem::new(icon, format!("{label} ({key})"), move |_, cx| {
-                player.update(cx, |p, cx| {
-                    if !p.paused {
-                        p.set_paused(true, cx);
-                    }
-                    p.frame_step(forward);
-                    cx.notify();
-                });
+    if view_start > 0 && let Some(first) = items.get_mut(view_start) {
+        first.divider = true;
+    }
+
+    // ── Group 3: Capture & Copy ──
+    let copy_start = items.len();
+    {
+        let p_shot = player.clone();
+        items.push(MenuItem::new("camera", translate("Screenshot"), move |_, cx| {
+            p_shot.update(cx, |p, cx| p.screenshot(cx))
+        }));
+    }
+    if !id.is_empty() {
+        let id1 = id.clone();
+        items.push(MenuItem::new("link", translate("Copy video URL"), move |_, cx| {
+            crate::ui::copy_to_clipboard(format!("https://youtu.be/{id1}"), cx);
+        }));
+        if !live {
+            let id2 = id.clone();
+            items.push(MenuItem::new("link", translate("Copy video URL at current time"), move |_, cx| {
+                crate::ui::copy_to_clipboard(format!("https://youtu.be/{id2}?t={t}"), cx);
             }));
         }
     }
-    if let Some(first) = items.get_mut(first_extra) {
+    {
+        let mut more_copy = Vec::new();
+        if !title.is_empty() {
+            more_copy.push(MenuItem::new("copy", translate("Copy title"), move |_, cx| {
+                crate::ui::copy_text_to_clipboard(title.clone(), cx);
+            }));
+        }
+        if !id.is_empty() {
+            let id3 = id.clone();
+            more_copy.push(MenuItem::new("code", translate("Copy embed code"), move |_, cx| {
+                crate::ui::copy_text_to_clipboard(
+                    format!(
+                        "<iframe width=\"560\" height=\"315\" src=\"https://www.youtube.com/embed/{id3}\" title=\"YouTube video player\" frameborder=\"0\" allow=\"accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share\" referrerpolicy=\"strict-origin-when-cross-origin\" allowfullscreen></iframe>"
+                    ),
+                    cx,
+                );
+            }));
+        }
+        more_copy.push(MenuItem::new("bug", translate("Copy debug info"), move |_, cx| {
+            crate::ui::copy_text_to_clipboard(debug.clone(), cx);
+        }));
+        items.push(MenuItem::new("copy", translate("Copy more…"), |_, _| {}).with_submenu(more_copy));
+    }
+    if let Some(first) = items.get_mut(copy_start) {
         first.divider = true;
     }
+
+    // ── Group 4: Diagnostics ──
+    let diag_start = items.len();
+    {
+        let p_stats = player.clone();
+        items.push(
+            MenuItem::new("info", translate("Stats for nerds"), move |_, cx| {
+                p_stats.update(cx, |p, cx| {
+                    p.show_stats = !stats;
+                    cx.notify()
+                })
+            })
+            .checked(stats),
+        );
+    }
+    {
+        let p_fix = player.clone();
+        items.push(MenuItem::new("circle-question-mark", translate("Troubleshoot playback issue"), move |_, cx| {
+            p_fix.update(cx, |p, cx| {
+                if let Some(v) = p.video.clone() {
+                    crate::api::streams::invalidate(&v.id);
+                    let time = (!live && p.time > 1.0).then_some(p.time);
+                    p.play(v, time, cx);
+                    crate::ui::toast(cx, translate("Reloading the video"));
+                }
+            })
+        }));
+    }
+    if let Some(first) = items.get_mut(diag_start) {
+        first.divider = true;
+    }
+
     items
 }
 
