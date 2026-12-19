@@ -155,11 +155,13 @@ pub fn window_closed(id: WindowId, cx: &mut App) {
         })
         .unwrap_or_default();
     if let Some(app) = closed_app {
-        let (win_player, tab_players) = {
+        let (win_player, tab_players, last_route, last_incog) = {
             let a = app.read(cx);
             let tps: Vec<Entity<Player>> = a.tabs.iter().filter_map(|t| t.player.clone()).collect();
-            (a.window_player.clone(), tps)
+            let incog = a.tabs.get(a.active_tab).is_some_and(|t| t.incognito);
+            (a.window_player.clone(), tps, a.route.clone(), incog)
         };
+        save_last_route(&last_route, last_incog);
         // Release players belonging to this closed window unless another window now owns them.
         if !all_remaining.is_empty() {
             let mut owned_players: Vec<Entity<Player>> = Vec::new();
@@ -550,6 +552,35 @@ mod shortcut_tests {
         assert_eq!(shortcut_key("э"), "'");
         assert_eq!(shortcut_key("left"), "left");
         assert_eq!(shortcut_key("m"), "m");
+    }
+}
+
+/// Saves the most recently opened YouTube page (excluding Settings, Downloads, and Incognito)
+/// so the "Last opened page" start-page setting can restore it on next launch.
+fn save_last_route(route: &Route, incognito: bool) {
+    if incognito || crate::incognito::active() {
+        return;
+    }
+    let to_save = match route {
+        Route::Settings | Route::Downloads => return,
+        Route::Watch { id, playlist, .. } => Route::Watch {
+            id: id.clone(),
+            playlist: playlist.clone(),
+            start: None,
+        },
+        other => other.clone(),
+    };
+    if let Ok(json) = serde_json::to_string(&to_save) {
+        store::kv_set("last_route", &json);
+    }
+}
+
+fn load_last_route() -> Option<Route> {
+    let raw = store::kv_get("last_route")?;
+    let route: Route = serde_json::from_str(&raw).ok()?;
+    match route {
+        Route::Settings | Route::Downloads => None,
+        other => Some(other),
     }
 }
 
@@ -2210,9 +2241,15 @@ impl AppView {
         let start = arg_route.unwrap_or_else(|| match store::settings_snapshot().start_page.as_str() {
             "subscriptions" => Route::Subscriptions,
             "history" => Route::History,
+            "last" => load_last_route().unwrap_or(Route::Home),
             _ => Route::Home,
         });
         Self::new_in_window(window, TransferredTab::fresh(start, false), true, cx)
+    }
+
+    fn record_last_route(&self) {
+        let incog = self.tabs.get(self.active_tab).is_some_and(|t| t.incognito);
+        save_last_route(&self.route, incog);
     }
 
     fn current_player(&self, _cx: &App) -> Entity<Player> {
@@ -3128,6 +3165,7 @@ impl AppView {
             self.history.remove(0);
         }
         self.forward.clear();
+        self.record_last_route();
         window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
         window.focus(&self.focus, cx);
         cx.notify();
@@ -3321,6 +3359,7 @@ impl AppView {
             let new_route = self.route.clone();
             self.stop_on_leave(&old_route, &new_route, cx);
         }
+        self.record_last_route();
         window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
         window.focus(&self.focus, cx);
         cx.notify();
@@ -4282,6 +4321,7 @@ impl AppView {
                     self.page = build_page(&self.route.clone(), window, cx);
                 }
             }
+            self.record_last_route();
             window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
             cx.notify();
         }
@@ -4310,6 +4350,7 @@ impl AppView {
                     self.page = build_page(&self.route.clone(), window, cx);
                 }
             }
+            self.record_last_route();
             window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
             cx.notify();
         }
