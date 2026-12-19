@@ -1039,5 +1039,8 @@
   "Merge all windows": "Tüm pencereleri birleştir",
   "Translate to {0}": "{0} diline çevir",
   "Translating…": "Çevriliyor…",
-  "See original": "Orijinalini gör"
+  "See original": "Orijinalini gör",
+  "Open YouTube link": "YouTube bağlantısını aç",
+  "Paste a YouTube link or video ID…": "Bir YouTube bağlantısı veya video kimliği yapıştırın…",
+  "Please enter a valid YouTube link": "Lütfen geçerli bir YouTube bağlantısı girin"
 }

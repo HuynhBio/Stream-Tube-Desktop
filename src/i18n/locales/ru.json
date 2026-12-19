@@ -1039,5 +1039,8 @@
   "Merge all windows": "Объединить все окна",
   "Translate to {0}": "Перевести на {0}",
   "Translating…": "Перевод…",
-  "See original": "Показать оригинал"
+  "See original": "Показать оригинал",
+  "Open YouTube link": "Открыть ссылку YouTube",
+  "Paste a YouTube link or video ID…": "Вставьте ссылку YouTube или ID видео…",
+  "Please enter a valid YouTube link": "Введите корректную ссылку YouTube"
 }

@@ -1039,5 +1039,8 @@
   "Merge all windows": "Fusionner toutes les fenêtres",
   "Translate to {0}": "Traduire en {0}",
   "Translating…": "Traduction…",
-  "See original": "Afficher l'original"
+  "See original": "Afficher l'original",
+  "Open YouTube link": "Ouvrir un lien YouTube",
+  "Paste a YouTube link or video ID…": "Collez un lien YouTube ou un ID de vidéo…",
+  "Please enter a valid YouTube link": "Veuillez saisir un lien YouTube valide"
 }

@@ -1133,6 +1133,7 @@ fn open_account_menu(pos: Point<Pixels>, window: &mut Window, cx: &mut App) {
             })
             .detach();
         }),
+        MenuItem::new("link", t("Open YouTube link"), |window, cx| open_link_dialog(window, cx)),
         MenuItem::new("app-window", t("New window"), |_, cx| open_new_window(Route::Home, false, None, cx)),
         MenuItem::new("incognito", t("New incognito tab"), |window, cx| open_in_incognito_tab(Route::Home, true, window, cx)),
         MenuItem::new("incognito", t("Turn on Incognito"), |_, cx| set_incognito(true, cx)),
@@ -1244,9 +1245,13 @@ mod favorite_playlist_tests {
 }
 
 pub fn open_dialog(d: Dialog, window: &mut Window, cx: &mut App) {
-    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+    open_dialog_with_input(d, "", window, cx);
+}
+
+fn open_dialog_with_input(d: Dialog, initial: &str, window: &mut Window, cx: &mut App) {
+    if let Some(app) = app_for_window(window, cx) {
         app.update(cx, |a, cx| {
-            a.dialog_input.update(cx, |i, cx| i.set_value("", window, cx));
+            a.dialog_input.update(cx, |i, cx| i.set_value(initial.to_string(), window, cx));
             if let Dialog::TextPrompt { placeholder, .. } = &d {
                 a.dialog_input.update(cx, |input, cx| input.set_placeholder(t(placeholder).to_string(), window, cx));
                 let fh = a.dialog_input.read(cx).focus_handle(cx);
@@ -1255,6 +1260,42 @@ pub fn open_dialog(d: Dialog, window: &mut Window, cx: &mut App) {
             a.dialog = Some(d);
             cx.notify();
         });
+    }
+}
+
+/// Opens the "Open YouTube link" dialog, automatically pre-filling any YouTube URL
+/// currently on the clipboard so users can press Enter immediately.
+pub fn open_link_dialog(window: &mut Window, cx: &mut App) {
+    let initial = clipboard_youtube_link(cx);
+    open_dialog_with_input(open_link_prompt(), &initial, window, cx);
+}
+
+fn clipboard_youtube_link(cx: &App) -> String {
+    cx.read_from_clipboard()
+        .and_then(|item| item.text())
+        .map(|s| s.trim().to_string())
+        .filter(|s| {
+            route_from_link(s).is_some()
+                || s.contains("youtube.com/")
+                || s.contains("youtu.be/")
+                || s.starts_with("streamtube:")
+        })
+        .unwrap_or_default()
+}
+
+fn open_link_prompt() -> Dialog {
+    Dialog::TextPrompt {
+        title: "Open YouTube link".into(),
+        placeholder: "Paste a YouTube link or video ID…".into(),
+        on_submit: Arc::new(|input, window, cx| {
+            // Defer so `app.update` runs after the dialog's own `AppView` borrow ends
+            // (avoids a re-entrant entity update panic on Enter / button click).
+            window.defer(cx, move |window, cx| {
+                if let Some(app) = app_for_window(window, cx) {
+                    app.update(cx, |a, cx| a.open_youtube_link(input, window, cx));
+                }
+            });
+        }),
     }
 }
 
@@ -4326,17 +4367,8 @@ impl AppView {
         self.sel_suggestion = None;
         self.search.update(cx, |s, cx| s.set_value(q.clone(), window, cx));
         window.focus(&self.focus, cx);
-        // Direct links
-        if let Some(r) = innertube::parse_youtube_url(&q) {
-            let route = match r {
-                innertube::ResolvedUrl::Video(id) => {
-                    let t = q.split(['?', '&']).find_map(|kv| kv.strip_prefix("t=")).and_then(|t| t.trim_end_matches('s').parse::<f64>().ok());
-                    let list = q.split(['?', '&']).find_map(|kv| kv.strip_prefix("list=")).map(str::to_string);
-                    Route::Watch { id, playlist: list, start: t }
-                }
-                innertube::ResolvedUrl::Channel(id) => Route::Channel(id),
-                innertube::ResolvedUrl::Playlist(id) => Route::Playlist(id),
-            };
+        // Direct links (supports youtube.com, youtu.be, shorts, live, playlists, channels, t=1m30s, streamtube://)
+        if let Some(route) = route_from_link(&q) {
             self.go(route, window, cx);
             return;
         }
@@ -4356,6 +4388,53 @@ impl AppView {
         }
         store::search_history_add(&q);
         self.go(Route::Search(q), window, cx);
+    }
+
+    /// Opens the "Open YouTube link" dialog directly from inside an `AppView` method
+    /// (avoids re-entrant `app.update` when triggered by `Ctrl+O`).
+    fn show_open_link_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let initial = clipboard_youtube_link(cx);
+        let d = open_link_prompt();
+        self.dialog_input.update(cx, |i, cx| i.set_value(initial, window, cx));
+        if let Dialog::TextPrompt { placeholder, .. } = &d {
+            self.dialog_input.update(cx, |input, cx| input.set_placeholder(t(placeholder).to_string(), window, cx));
+            let fh = self.dialog_input.read(cx).focus_handle(cx);
+            window.focus(&fh, cx);
+        }
+        self.dialog = Some(d);
+        cx.notify();
+    }
+
+    /// Opens a YouTube URL (video, Shorts, live, playlist, channel, @handle, streamtube://)
+    /// or a bare 11-character YouTube video ID.
+    fn open_youtube_link(&mut self, raw: String, window: &mut Window, cx: &mut Context<Self>) {
+        let q = raw.trim().to_string();
+        if q.is_empty() {
+            return;
+        }
+        if let Some(route) = route_from_link(&q) {
+            self.go(route, window, cx);
+            return;
+        }
+        if q.len() == 11 && q.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+            self.go(Route::Watch { id: q, playlist: None, start: None }, window, cx);
+            return;
+        }
+        if q.contains("youtube.com/") || q.starts_with('@') {
+            let url = if q.starts_with('@') { format!("https://www.youtube.com/{q}") } else { q };
+            cx.spawn_in(window, async move |this, cx| {
+                let r = blocking(move || innertube::resolve_url(&url)).await;
+                let _ = this.update_in(cx, |a, window, cx| match r {
+                    Ok(innertube::ResolvedUrl::Channel(id)) => a.go(Route::Channel(id), window, cx),
+                    Ok(innertube::ResolvedUrl::Playlist(id)) => a.go(Route::Playlist(id), window, cx),
+                    Ok(innertube::ResolvedUrl::Video(id)) => a.go(Route::Watch { id, playlist: None, start: None }, window, cx),
+                    Err(e) => toast(cx, tf!("Could not open link: {0}", crate::ui::friendly_error(&e.to_string()))),
+                });
+            })
+            .detach();
+            return;
+        }
+        toast(cx, t("Please enter a valid YouTube link"));
     }
 
     /// Reloads the current page (the watch page keeps the player going).
@@ -4709,6 +4788,10 @@ impl AppView {
             return;
         }
         // tabs & UI scale
+        if (!typing || has_mod) && shortcuts::matches_event(sc, Action::OpenLink, ev) {
+            self.show_open_link_dialog(window, cx);
+            return;
+        }
         if (!typing || has_mod) && shortcuts::matches_event(sc, Action::NewWindow, ev) {
             open_new_window(Route::Home, false, None, cx);
             return;
@@ -5104,6 +5187,11 @@ impl AppView {
                                 icon_button("new-window", "app-window", cx)
                                     .tooltip(|window, cx| Tooltip::new(t("New window")).build(window, cx))
                                     .on_click(|_, _, cx| open_new_window(Route::Home, false, None, cx)),
+                            )
+                            .child(
+                                icon_button("open-link", "link", cx)
+                                    .tooltip(|window, cx| Tooltip::new(t("Open YouTube link")).build(window, cx))
+                                    .on_click(|_, window, cx| open_link_dialog(window, cx)),
                             )
                     })
                     .child(
@@ -6292,7 +6380,7 @@ impl AppView {
                         this.dialog = None;
                         cx.notify();
                     }))).child(
-                        pill("dlg-ok", None, "Create", cx).bg(p.link).text_color(white()).on_click(cx.listener(|this, _, window, cx| {
+                        pill("dlg-ok", None, if title == "Open YouTube link" { "Open" } else { "Create" }, cx).bg(p.link).text_color(white()).on_click(cx.listener(|this, _, window, cx| {
                             let v = this.dialog_input.read(cx).value().to_string();
                             if let Some(Dialog::TextPrompt { on_submit, .. }) = this.dialog.take()
                                 && !v.trim().is_empty() {

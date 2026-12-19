@@ -21,3 +21,5 @@ Android/StreamTube-Android/.gradle/
 Android/StreamTube-Android/**/build/
 Android/StreamTube-Android/local.properties
 Android/StreamTube-Android/keystore/
+
+.vs/

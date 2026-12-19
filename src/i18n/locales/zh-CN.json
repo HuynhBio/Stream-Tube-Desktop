@@ -1039,5 +1039,8 @@
   "Merge all windows": "合并所有窗口",
   "Translate to {0}": "翻译成{0}",
   "Translating…": "正在翻译…",
-  "See original": "查看原文"
+  "See original": "查看原文",
+  "Open YouTube link": "打开 YouTube 链接",
+  "Paste a YouTube link or video ID…": "粘贴 YouTube 链接或视频 ID…",
+  "Please enter a valid YouTube link": "请输入有效的 YouTube 链接"
 }

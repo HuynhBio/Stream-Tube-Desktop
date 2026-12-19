@@ -1039,5 +1039,8 @@
   "Merge all windows": "Барлық терезелерді біріктіру",
   "Translate to {0}": "{0} тіліне аудару",
   "Translating…": "Аударылуда…",
-  "See original": "Түпнұсқаны көру"
+  "See original": "Түпнұсқаны көру",
+  "Open YouTube link": "YouTube сілтемесін ашу",
+  "Paste a YouTube link or video ID…": "YouTube сілтемесін немесе бейне ID-ін қойыңыз…",
+  "Please enter a valid YouTube link": "Жарамды YouTube сілтемесін енгізіңіз"
 }

@@ -1039,5 +1039,8 @@
   "Merge all windows": "دمج جميع النوافذ",
   "Translate to {0}": "ترجمة إلى {0}",
   "Translating…": "جارٍ الترجمة…",
-  "See original": "عرض النص الأصلي"
+  "See original": "عرض النص الأصلي",
+  "Open YouTube link": "فتح رابط YouTube",
+  "Paste a YouTube link or video ID…": "الصق رابط YouTube أو معرّف الفيديو…",
+  "Please enter a valid YouTube link": "يرجى إدخال رابط YouTube صالح"
 }

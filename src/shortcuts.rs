@@ -61,6 +61,7 @@ pub enum Action {
     NewTab,
     NewIncognitoTab,
     NewWindow,
+    OpenLink,
     CloseTab,
 }
 
@@ -100,6 +101,7 @@ pub const ALL: &[Action] = &[
     Action::NewTab,
     Action::NewIncognitoTab,
     Action::NewWindow,
+    Action::OpenLink,
     Action::CloseTab,
 ];
 
@@ -141,6 +143,7 @@ impl Action {
             Self::NewTab => "new_tab",
             Self::NewIncognitoTab => "new_incognito_tab",
             Self::NewWindow => "new_window",
+            Self::OpenLink => "open_link",
             Self::CloseTab => "close_tab",
         }
     }
@@ -182,6 +185,7 @@ impl Action {
             Self::NewTab => "New tab",
             Self::NewIncognitoTab => "New incognito tab",
             Self::NewWindow => "New window",
+            Self::OpenLink => "Open YouTube link",
             Self::CloseTab => "Close tab",
         }
     }
@@ -223,6 +227,7 @@ impl Action {
             Self::NewTab => "ctrl+t",
             Self::NewIncognitoTab => "ctrl+shift+n",
             Self::NewWindow => "ctrl+n",
+            Self::OpenLink => "ctrl+o",
             Self::CloseTab => "ctrl+w",
         }
     }
@@ -264,6 +269,7 @@ impl Action {
             | Self::NewTab
             | Self::NewIncognitoTab
             | Self::NewWindow
+            | Self::OpenLink
             | Self::CloseTab => Category::Navigation,
         }
     }

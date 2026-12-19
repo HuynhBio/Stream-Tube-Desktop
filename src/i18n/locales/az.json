@@ -1039,5 +1039,8 @@
   "Merge all windows": "Bütün pəncərələri birləşdir",
   "Translate to {0}": "{0} dilinə tərcümə et",
   "Translating…": "Tərcümə edilir…",
-  "See original": "Orijinalı göstər"
+  "See original": "Orijinalı göstər",
+  "Open YouTube link": "YouTube linkini aç",
+  "Paste a YouTube link or video ID…": "YouTube linkini və ya video ID-sini yapışdırın…",
+  "Please enter a valid YouTube link": "Zəhmət olmasa düzgün YouTube linki daxil edin"
 }
