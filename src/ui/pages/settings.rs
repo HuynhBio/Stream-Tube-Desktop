@@ -969,7 +969,7 @@ impl SettingsPage {
             ))
             .child(row("Theme", "", self.choice("theme", &[("dark".to_string(), "Dark"), ("light".to_string(), "Light"), ("system".to_string(), "System")], s.theme.clone(), |s, v| s.theme = v, cx), cx))
             .child(row("Accent color", "Switches, highlights, progress and the seek bar", accent_swatches(s.accent, cx), cx))
-            .child(row("Start page", "", self.choice("start", &[("home".to_string(), "Home"), ("subscriptions".to_string(), "Subscriptions"), ("history".to_string(), "History"), ("last".to_string(), "Last opened page")], s.start_page.clone(), |s, v| s.start_page = v, cx), cx))
+            .child(row("Start page", "", self.choice("start", &[("home".to_string(), "Home"), ("subscriptions".to_string(), "Subscriptions"), ("history".to_string(), "History"), ("last".to_string(), "Restore previous session")], s.start_page.clone(), |s, v| s.start_page = v, cx), cx))
             .child(row(
                 "Cast over LAN",
                 crate::lan_cast::url(cx).unwrap_or("Send a YouTube link from your phone"),

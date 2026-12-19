@@ -119,7 +119,7 @@ Stream Tube là một ứng dụng gốc (native) duy nhất: giao diện đư�
 
 **Giao diện tùy biến & Đa ngôn ngữ**
 - Chủ đề Tối, Sáng hoặc theo hệ thống; 7 màu nhấn đồng bộ cả biểu tượng ứng dụng
-- Tùy chỉnh tỷ lệ giao diện, mật độ, bo góc thumbnail, số cột lưới, trang khởi động (Trang chủ, Kênh đăng ký, Lịch sử hoặc **Trang mở gần nhất** để mở lại đúng trang YouTube xem gần nhất), ngôn ngữ và khu vực
+- Tùy chỉnh tỷ lệ giao diện, mật độ, bo góc thumbnail, số cột lưới, trang khởi động (Trang chủ, Kênh đăng ký, Lịch sử hoặc **Giữ nguyên trạng thái trước khi tắt** để khôi phục toàn bộ các thẻ và trang đang mở trước khi thoát, trừ trang Cài đặt), ngôn ngữ và khu vực
 - Hỗ trợ **15 ngôn ngữ giao diện** bao gồm Tiếng Việt, Tiếng Anh, Ả Rập, Azerbaijan, Đức, Tây Ban Nha (Mỹ Latinh), Pháp, Nhật, Kazakh, Ba Lan, Bồ Đào Nha, Nga, Thổ Nhĩ Kỳ, Ukraina, Trung (Giản thể & Phồn thể)
 - Tự động kiểm tra cập nhật mới khi khởi động và kiểm tra mã băm SHA-256 trước khi cài đặt
 
