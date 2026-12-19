@@ -108,7 +108,8 @@ Stream Tube là một ứng dụng gốc (native) duy nhất: giao diện đư�
 **Xem offline độc lập**
 - Thư viện **Video offline** tách biệt hoàn toàn với Tải xuống: lưu video trực tiếp từ trình phát hoặc menu video, và xem ngay trong Stream Tube khi không có mạng
 - Tự động chuyển sang chế độ offline khi mất kết nối internet: hiển thị cảnh báo mất mạng, hiển thị danh sách video offline ngay trên *Trang chủ* và mặc định phát bản offline
-- Tùy chỉnh trong *Cài đặt → Offline*: bật/tắt tính năng, chọn thư mục lưu riêng và chọn chất lượng lưu (*Thấp 360p*, *Trung bình 720p*, *Cao 1080p* hoặc *Tối đa*)
+- **Quản lý dung lượng lưu trữ**: bảng thống kê dung lượng ổ đĩa ngay trong trang *Video offline* hỗ trợ chuyển đổi **GB / %** và biểu đồ **Thanh / Tròn**, kèm **cảnh báo ổ đĩa gần đầy** (mặc định 80%) và **giới hạn khóa lưu offline** (mặc định 95%, tự khóa lưu và hiện cảnh báo trên thanh tiêu đề) tùy chỉnh tự do
+- Tùy chỉnh trong *Cài đặt → Offline*: bật/tắt tính năng, chọn thư mục lưu riêng (hỗ trợ di chuyển dữ liệu sang thư mục mới hoặc xóa dữ liệu cũ) và chọn chất lượng lưu (*Thấp 360p*, *Trung bình 720p*, *Cao 1080p* hoặc *Tối đa*)
 
 **Tải xuống linh hoạt**
 - **Nút tải xuống nhanh ngay dưới thanh điều khiển trình phát**: mở bảng chọn trực tiếp chất lượng video, chất lượng âm thanh, tùy chọn **Chỉ tải âm thanh**, chọn **một hoặc nhiều bản âm thanh cùng lúc** (cho video đa ngôn ngữ / thuyết minh) và chọn **một hoặc nhiều bản phụ đề (`.srt`)** tải kèm

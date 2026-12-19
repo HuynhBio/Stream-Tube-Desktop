@@ -82,6 +82,14 @@ impl SettingsPage {
             ("captions_lang", s.captions_lang.clone(), "en", |s, v| s.captions_lang = v),
             ("sb_min", format!("{}", s.sb_min_duration), "0", |s, v| s.sb_min_duration = v.parse().unwrap_or(0.0)),
             ("sb_user_id", s.sb_user_id.clone(), "Paste your private user ID", |s, v| s.sb_user_id = v),
+            ("offline_warn_percent", s.offline_warn_percent.to_string(), "0 - 99", |s, v| {
+                let n = v.trim_end_matches('%').trim().parse::<u8>().unwrap_or(0);
+                s.offline_warn_percent = if n == 0 { 0 } else { n.clamp(1, 99) };
+            }),
+            ("offline_lock_percent", s.offline_lock_percent.to_string(), "0 - 99", |s, v| {
+                let n = v.trim_end_matches('%').trim().parse::<u8>().unwrap_or(0);
+                s.offline_lock_percent = if n == 0 { 0 } else { n.clamp(1, 99) };
+            }),
         ];
         let mut inputs = Vec::new();
         let mut subs = Vec::new();
@@ -1618,7 +1626,8 @@ impl SettingsPage {
                 div()
                     .flex()
                     .gap_2()
-                    .child(pill("off-dir-change", Some("folder-cog"), "Change folder", cx).on_click(|_, _, cx| {
+                    .child(pill("off-dir-change", Some("folder-cog"), "Change folder", cx).on_click(|_, window, cx| {
+                        let win_handle = window.window_handle();
                         let rx = cx.prompt_for_paths(PathPromptOptions {
                             files: false,
                             directories: true,
@@ -1629,10 +1638,26 @@ impl SettingsPage {
                             if let Ok(Ok(Some(paths))) = rx.await
                                 && let Some(d) = paths.into_iter().next()
                             {
-                                store::update_settings(|s| {
-                                    s.offline_dir = d.to_string_lossy().into_owned();
+                                let new_dir = d.to_string_lossy().into_owned();
+                                let cur_dir = crate::offline::offline_dir().to_string_lossy().into_owned();
+                                if new_dir == cur_dir {
+                                    return;
+                                }
+                                let _ = win_handle.update(cx, |_, window, cx| {
+                                    let count = crate::offline::ready_videos(cx).len();
+                                    if count > 0 {
+                                        crate::ui::app::open_dialog(
+                                            crate::ui::app::Dialog::OfflineDirChange { new_dir, count },
+                                            window,
+                                            cx,
+                                        );
+                                    } else {
+                                        store::update_settings(|s| {
+                                            s.offline_dir = new_dir;
+                                        });
+                                        cx.refresh_windows();
+                                    }
                                 });
-                                cx.update(|cx| cx.refresh_windows());
                             }
                         })
                         .detach();
@@ -1647,6 +1672,28 @@ impl SettingsPage {
                 "Offline video quality",
                 "Resolution used when saving videos for offline viewing",
                 self.choice("off-q", &qualities, s.offline_quality.clone(), |s, v| s.offline_quality = v, cx),
+                cx,
+            ))
+            .child(row(
+                "Low disk space warning",
+                "Warn when the offline storage drive reaches this usage percentage",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(text_field(&self.input("offline_warn_percent"), 96., cx))
+                    .child(div().text_sm().text_color(pal(cx).text2).child(format!("% (0 = {})", t("Off")))),
+                cx,
+            ))
+            .child(row(
+                "Offline save limit",
+                "Lock saving offline videos when the drive reaches this usage percentage",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(text_field(&self.input("offline_lock_percent"), 96., cx))
+                    .child(div().text_sm().text_color(pal(cx).text2).child(format!("% (0 = {})", t("Off")))),
                 cx,
             ))
     }

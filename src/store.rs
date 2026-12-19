@@ -223,6 +223,10 @@ pub struct Settings {
     pub offline_dir: String,
     /// "low" (360p) | "medium" (720p) | "high" (1080p) | "max" (best/4K)
     pub offline_quality: String,
+    /// warn when the offline storage drive usage reaches this percentage (0 = off)
+    pub offline_warn_percent: u8,
+    /// lock saving offline videos when the drive usage reaches this percentage (0 = off)
+    pub offline_lock_percent: u8,
 }
 
 impl Default for Settings {
@@ -323,6 +327,8 @@ impl Default for Settings {
             offline_enabled: true,
             offline_dir: data_dir().join("offline").to_string_lossy().into_owned(),
             offline_quality: "high".into(),
+            offline_warn_percent: 80,
+            offline_lock_percent: 95,
             show_thumbnail_quality: true,
             download_dir_chosen: false,
             download_format: "1080".into(),

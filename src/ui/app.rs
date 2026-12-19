@@ -1109,6 +1109,8 @@ pub enum Dialog {
     SaveToPlaylist(Box<VideoItem>),
     TextPrompt { title: String, placeholder: String, on_submit: TextSubmitAction },
     Confirm { title: String, body: String, confirm: String, on_confirm: WindowAction },
+    /// changing offline storage folder when existing offline videos are present
+    OfflineDirChange { new_dir: String, count: usize },
     /// a newer version is on GitHub
     Update,
 }
@@ -5550,6 +5552,34 @@ impl AppView {
                                 })),
                         )
                     })
+                    .when(crate::offline::is_save_locked(cx), |d| {
+                        let lock_color: Hsla = rgb(0xd97706).into();
+                        d.child(
+                            div()
+                                .id("disk-lock-warn")
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap_1p5()
+                                .h_8()
+                                .px_2p5()
+                                .rounded_full()
+                                .bg(lock_color.opacity(0.16))
+                                .border_1()
+                                .border_color(lock_color.opacity(0.45))
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(lock_color)
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(lock_color.opacity(0.24)))
+                                .tooltip(|window, cx| Tooltip::new(t("Offline saving is locked (disk limit reached)")).build(window, cx))
+                                .child(icon("lock").size_4().text_color(lock_color))
+                                .when(wide, |b| b.child(t("Disk limit")))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.go(Route::Offline, window, cx);
+                                })),
+                        )
+                    })
                     .child(self.render_dl_button(cx))
                     .child(icon_button("settings", "settings", cx).on_click(cx.listener(|this, _, window, cx| this.go(Route::Settings, window, cx))))
                     .child(self.account_button(!wide, cx))
@@ -6642,6 +6672,56 @@ impl AppView {
                     ),
                 )
                 .into_any_element(),
+            Dialog::OfflineDirChange { new_dir, count } => {
+                let dir_move = new_dir.clone();
+                let dir_del = new_dir.clone();
+                let count = *count;
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(div().text_base().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(t("Change offline storage folder")))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(p.text2)
+                            .child(tf!("You have {0} saved offline videos in the current folder. What would you like to do with them?", count)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .justify_end()
+                            .gap_2()
+                            .child(pill("dlg-off-cancel", None, "Cancel", cx).on_click(cx.listener(|this, _, _, cx| {
+                                this.dialog = None;
+                                cx.notify();
+                            })))
+                            .child(
+                                pill("dlg-off-delete", Some("trash-2"), "Delete old data", cx)
+                                    .bg(rgb(0xcc0000))
+                                    .text_color(white())
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.dialog = None;
+                                        let dir = dir_del.clone();
+                                        window.defer(cx, move |_, cx| crate::offline::delete_all_and_set_dir(dir, cx));
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                pill("dlg-off-move", Some("folder-cog"), "Move to new folder", cx)
+                                    .bg(p.link)
+                                    .text_color(white())
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.dialog = None;
+                                        let dir = dir_move.clone();
+                                        window.defer(cx, move |_, cx| crate::offline::move_all_to_dir(dir, cx));
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .into_any_element()
+            }
         };
         Some(
             deferred(

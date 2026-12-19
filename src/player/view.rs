@@ -2807,16 +2807,26 @@ impl PlayerView {
                 )
             })
             .when(st.offline_enabled && !is_live && dl_video_id.is_some() && offline_state != Some(true), |d| {
-                let off_icon = match offline_state {
-                    Some(false) => "loader-circle",
-                    _ => "database",
+                let save_locked = crate::offline::is_save_locked(cx);
+                let off_icon = if save_locked {
+                    "lock"
+                } else {
+                    match offline_state {
+                        Some(false) => "loader-circle",
+                        _ => "database",
+                    }
                 };
-                let off_tip = match offline_state {
-                    Some(false) => "Saving for offline…",
-                    _ => "Save for offline",
+                let off_tip = if save_locked {
+                    "Offline saving is locked (disk limit reached)"
+                } else {
+                    match offline_state {
+                        Some(false) => "Saving for offline…",
+                        _ => "Save for offline",
+                    }
                 };
                 d.child(
                     ctl_btn("c-offline", off_icon)
+                        .when(save_locked, |b| b.opacity(0.55))
                         .when(offline_state == Some(false), |b| b.bg(p.accent.opacity(0.35)))
                         .when(self.menu.is_none(), |b| {
                             b.tooltip(move |window, cx| component::tooltip::Tooltip::new(translate(off_tip)).build(window, cx))

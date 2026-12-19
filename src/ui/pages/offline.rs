@@ -1,6 +1,6 @@
 use crate::api::types::VideoItem;
 use crate::i18n::{t, tf};
-use crate::offline::{OfflineLibrary, OfflineStatus};
+use crate::offline::{OfflineLibrary, OfflineStatus, StorageStats};
 use crate::player::controller::player;
 use crate::store;
 use crate::ui::app::{Route, navigate};
@@ -10,12 +10,357 @@ use gpui_kit::component::tooltip::Tooltip;
 
 pub struct OfflinePage {
     scroll: ScrollHandle,
+    unit_percent: bool,
+    chart_pie: bool,
 }
 
 impl OfflinePage {
     pub fn new(_window: &mut Window, _cx: &mut Context<Self>) -> Self {
-        Self { scroll: ScrollHandle::new() }
+        Self {
+            scroll: ScrollHandle::new(),
+            unit_percent: false,
+            chart_pie: false,
+        }
     }
+
+    fn render_storage_card(&self, stats: StorageStats, dir_str: &str, quality_label: &str, cx: &mut Context<Self>) -> AnyElement {
+        let p = pal(cx);
+        let total = stats.disk_total_bytes;
+        let fmt_val = |bytes: u64| -> String {
+            if self.unit_percent {
+                crate::offline::format_pct(bytes, total)
+            } else {
+                crate::offline::format_gb(bytes)
+            }
+        };
+
+        let off_color: Hsla = rgb(0x16a34a).into();
+        let other_color: Hsla = rgb(0x64748b).into();
+        let free_color: Hsla = if p.dark { hsla(0., 0., 1., 0.14) } else { hsla(0., 0., 0., 0.12) };
+
+        let (off_frac, other_frac) = if total > 0 {
+            let raw_off = (stats.offline_bytes as f64 / total as f64).clamp(0.0, 1.0) as f32;
+            let raw_other = (stats.disk_other_used_bytes as f64 / total as f64).clamp(0.0, 1.0) as f32;
+            let vis_off = if stats.offline_bytes > 0 { raw_off.max(0.015) } else { 0.0 };
+            let vis_other = raw_other.min((1.0 - vis_off).max(0.0));
+            (vis_off, vis_other)
+        } else {
+            (0.0, 0.0)
+        };
+
+        let seg_btn = |id: &'static str, label: String, active: bool| {
+            div()
+                .id(id)
+                .px_2p5()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .when(active, |d| d.bg(p.accent).text_color(white()))
+                .when(!active, |d| d.text_color(p.text2).hover(move |s| s.bg(p.hover).text_color(p.text)))
+                .child(label)
+        };
+
+        let settings = store::settings_snapshot();
+        let warn_pct = settings.offline_warn_percent;
+        let lock_pct = settings.offline_lock_percent;
+        let locked = stats.is_disk_locked(lock_pct);
+        let nearly_full = !locked && stats.is_disk_nearly_full(warn_pct);
+        let warn_color: Hsla = rgb(0xef4444).into();
+        let lock_color: Hsla = rgb(0xd97706).into();
+
+        let stat_tile = |dot: Option<Hsla>, label: &str, value: String, danger: bool| {
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w(px(140.))
+                .gap_1()
+                .p_3()
+                .rounded_lg()
+                .bg(p.bg)
+                .when(danger, |d| d.border_1().border_color(warn_color.opacity(0.5)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .text_xs()
+                        .text_color(if danger { warn_color } else { p.text2 })
+                        .when_some(dot, |d, c| d.child(div().size_2p5().rounded_full().bg(c)))
+                        .child(t(label).to_string()),
+                )
+                .child(
+                    div()
+                        .text_base()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(if danger { warn_color } else { p.text })
+                        .child(value),
+                )
+        };
+
+        let tiles = div()
+            .flex()
+            .flex_wrap()
+            .gap_2p5()
+            .child(stat_tile(Some(off_color), "Offline videos", fmt_val(stats.offline_bytes), false))
+            .child(stat_tile(Some(other_color), "Other files", fmt_val(stats.disk_other_used_bytes), false))
+            .child(stat_tile(Some(free_color), "Free space", fmt_val(stats.disk_free_bytes), locked || nearly_full))
+            .child(stat_tile(None, "Disk capacity", fmt_val(stats.disk_total_bytes), false));
+
+        let visual: AnyElement = if self.chart_pie {
+            let center_text = fmt_val(stats.offline_bytes);
+            let center_sub = t("Offline").to_string();
+            let hole_bg = p.surface;
+            div()
+                .flex()
+                .items_center()
+                .gap_5()
+                .child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .size(px(124.))
+                        .child(render_pie_chart(off_frac, other_frac, off_color, other_color, free_color, hole_bg))
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .justify_center()
+                                .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(p.text).child(center_text))
+                                .child(div().text_size(px(10.)).text_color(p.text2).child(center_sub)),
+                        ),
+                )
+                .child(div().flex_1().min_w_0().child(tiles))
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .w_full()
+                        .h(px(14.))
+                        .rounded_full()
+                        .overflow_hidden()
+                        .bg(free_color)
+                        .when(off_frac > 0.0, |d| d.child(div().h_full().w(relative(off_frac)).min_w(px(5.)).bg(off_color)))
+                        .when(other_frac > 0.0, |d| d.child(div().h_full().w(relative(other_frac)).bg(other_color))),
+                )
+                .child(tiles)
+                .into_any_element()
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .rounded_xl()
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.text)
+                                    .child(icon("database").size_4().text_color(p.accent))
+                                    .child(t("Storage management")),
+                            )
+                            .child(
+                                selectable_text("off-dir-info", format!("{dir_str} · {quality_label}"))
+                                    .text_xs()
+                                    .text_color(p.text2)
+                                    .truncate(),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_0p5()
+                                    .p_0p5()
+                                    .rounded_lg()
+                                    .bg(p.bg)
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .child(seg_btn("off-unit-gb", "GB".into(), !self.unit_percent).on_click(cx.listener(|this, _, _, cx| {
+                                        this.unit_percent = false;
+                                        cx.notify();
+                                    })))
+                                    .child(seg_btn("off-unit-pct", "%".into(), self.unit_percent).on_click(cx.listener(|this, _, _, cx| {
+                                        this.unit_percent = true;
+                                        cx.notify();
+                                    }))),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_0p5()
+                                    .p_0p5()
+                                    .rounded_lg()
+                                    .bg(p.bg)
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .child(seg_btn("off-chart-bar", t("Bar chart").into(), !self.chart_pie).on_click(cx.listener(|this, _, _, cx| {
+                                        this.chart_pie = false;
+                                        cx.notify();
+                                    })))
+                                    .child(seg_btn("off-chart-pie", t("Pie chart").into(), self.chart_pie).on_click(cx.listener(|this, _, _, cx| {
+                                        this.chart_pie = true;
+                                        cx.notify();
+                                    }))),
+                            ),
+                    ),
+            )
+            .when(locked, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .py_2()
+                        .rounded_lg()
+                        .bg(lock_color.opacity(0.16))
+                        .border_1()
+                        .border_color(lock_color.opacity(0.5))
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(lock_color)
+                        .child(icon("lock").size_4().text_color(lock_color))
+                        .child(tf!(
+                            "Offline saving is locked: drive reached {0}% ({1} free)",
+                            format!("{:.1}", stats.used_percent()),
+                            crate::offline::format_gb(stats.disk_free_bytes)
+                        )),
+                )
+            })
+            .when(nearly_full, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .py_2()
+                        .rounded_lg()
+                        .bg(warn_color.opacity(0.14))
+                        .border_1()
+                        .border_color(warn_color.opacity(0.45))
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(warn_color)
+                        .child(icon("circle-alert").size_4().text_color(warn_color))
+                        .child(tf!(
+                            "Storage drive is nearly full ({0}% used, {1} free)",
+                            format!("{:.1}", stats.used_percent()),
+                            crate::offline::format_gb(stats.disk_free_bytes)
+                        )),
+                )
+            })
+            .child(visual)
+            .into_any_element()
+    }
+}
+
+fn render_pie_chart(
+    off_frac: f32,
+    other_frac: f32,
+    off_color: Hsla,
+    other_color: Hsla,
+    free_color: Hsla,
+    hole_bg: Hsla,
+) -> AnyElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let w = f32::from(bounds.size.width);
+            let h = f32::from(bounds.size.height);
+            let r_out = w.min(h) * 0.5 - 2.0;
+            if r_out <= 4.0 {
+                return;
+            }
+            let cx_pt = f32::from(bounds.origin.x) + w * 0.5;
+            let cy_pt = f32::from(bounds.origin.y) + h * 0.5;
+            let tau = std::f32::consts::TAU;
+
+            let paint_slice = |window: &mut Window, start: f32, sweep: f32, color: Hsla| {
+                if sweep <= 0.001 {
+                    return;
+                }
+                let steps = ((sweep / 0.06).ceil() as usize).clamp(3, 120);
+                let mut pb = PathBuilder::fill();
+                pb.move_to(point(px(cx_pt), px(cy_pt)));
+                for s in 0..=steps {
+                    let a = start + sweep * (s as f32 / steps as f32);
+                    pb.line_to(point(px(cx_pt + r_out * a.cos()), px(cy_pt + r_out * a.sin())));
+                }
+                pb.close();
+                if let Ok(path) = pb.build() {
+                    window.paint_path(path, color);
+                }
+            };
+
+            let start0 = -std::f32::consts::FRAC_PI_2;
+            let off_sweep = (off_frac.clamp(0.0, 1.0)) * tau;
+            let other_sweep = (other_frac.clamp(0.0, (1.0 - off_frac).max(0.0))) * tau;
+            let free_sweep = (tau - off_sweep - other_sweep).max(0.0);
+
+            paint_slice(window, start0, off_sweep, off_color);
+            paint_slice(window, start0 + off_sweep, other_sweep, other_color);
+            paint_slice(window, start0 + off_sweep + other_sweep, free_sweep, free_color);
+
+            // Inner cutout for a clean donut look
+            let r_in = r_out * 0.64;
+            let steps = 72usize;
+            let mut hole = PathBuilder::fill();
+            for s in 0..=steps {
+                let a = tau * (s as f32 / steps as f32);
+                let pt = point(px(cx_pt + r_in * a.cos()), px(cy_pt + r_in * a.sin()));
+                if s == 0 {
+                    hole.move_to(pt);
+                } else {
+                    hole.line_to(pt);
+                }
+            }
+            hole.close();
+            if let Ok(path) = hole.build() {
+                window.paint_path(path, hole_bg);
+            }
+        },
+    )
+    .size_full()
+    .into_any_element()
 }
 
 pub(crate) fn watch_offline(video: VideoItem, path: String, window: &mut Window, cx: &mut App) {
@@ -58,7 +403,7 @@ impl Render for OfflinePage {
             .map(|l| l.items.lock().clone())
             .unwrap_or_default();
         let ready = crate::offline::ready_videos(cx);
-        let total_size = crate::offline::total_bytes(cx);
+        let stats = crate::offline::storage_stats(cx);
         let dir = crate::offline::offline_dir();
         let dir_str = dir.to_string_lossy().into_owned();
         let radius = rems(0.5 * thumbnail_corner_scale());
@@ -235,12 +580,8 @@ impl Render for OfflinePage {
         }
 
         let dir_open = dir_str.clone();
-        let summary = format!(
-            "{} · {} · {}",
-            dir_str,
-            t(crate::offline::quality_label(&settings.offline_quality)),
-            crate::offline::format_bytes(total_size),
-        );
+        let quality_label = t(crate::offline::quality_label(&settings.offline_quality));
+        let storage_card = self.render_storage_card(stats, &dir_str, quality_label, cx);
         page_scroll("off-scroll", &self.scroll).child(
             div().flex().justify_center().px_6().pt_6().pb_24().child(
                 div()
@@ -282,7 +623,7 @@ impl Render for OfflinePage {
                                     ),
                             ),
                     )
-                    .child(selectable_text("off-dir-info", summary).text_sm().text_color(p.text2))
+                    .child(storage_card)
                     .child(list),
             ),
         )

@@ -123,7 +123,8 @@ goes through libmpv, so it starts fast and scrolls smoothly even with big feeds.
 **Offline viewing**
 - Dedicated **Offline videos** library separate from Downloads: save videos from the player bar or any video menu, and watch them directly inside Stream Tube with zero internet access
 - Automatic offline mode when disconnected: shows a connection warning on the top bar, displays your saved offline videos on *Home*, and defaults playback to offline copies
-- Configurable in *Settings → Offline*: enable/disable the feature, pick a custom storage folder, and choose the saved video quality (*Low 360p*, *Medium 720p*, *High 1080p*, or *Maximum*)
+- **Storage management**: live disk usage dashboard in *Offline videos* with switchable **GB / %** units and **Bar / Pie** charts, customizable **low disk space warning** (default 80%) and **offline save lock limit** (default 95%, blocks saving with a top-bar alert)
+- Configurable in *Settings → Offline*: enable/disable the feature, pick a custom storage folder (with options to move existing offline data or delete old data), and choose the saved video quality (*Low 360p*, *Medium 720p*, *High 1080p*, or *Maximum*)
 
 **Downloads**
 - Quick Download button directly on the player control bar with an in-player picker: choose video quality, audio quality, toggle **Audio only**, pick **one or multiple audio tracks** (for multi-language videos), and pick **one or multiple subtitle tracks** (`.srt`) to download at once

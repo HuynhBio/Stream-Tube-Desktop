@@ -414,6 +414,19 @@ pub fn save_video(video: VideoItem, cx: &mut App) {
         None => {}
     }
 
+    let stats = storage_stats(cx);
+    if stats.is_disk_locked(s.offline_lock_percent) {
+        toast(
+            cx,
+            tf!(
+                "Offline saving is locked: drive reached {0}% ({1} free)",
+                format!("{:.1}", stats.used_percent()),
+                format_gb(stats.disk_free_bytes)
+            ),
+        );
+        return;
+    }
+
     let quality = s.offline_quality.clone();
     let format = quality_format(&quality).to_string();
     let dir = offline_dir();
@@ -434,7 +447,19 @@ pub fn save_video(video: VideoItem, cx: &mut App) {
     };
     let items_arc = lib.items.clone();
     items_arc.lock().push(item);
-    toast(cx, tf!("Saving for offline: {0}", video.title));
+    let stats = storage_stats(cx);
+    if stats.is_disk_nearly_full(s.offline_warn_percent) {
+        toast(
+            cx,
+            tf!(
+                "Storage drive is nearly full ({0}% used, {1} free)",
+                format!("{:.1}", stats.used_percent()),
+                format_gb(stats.disk_free_bytes)
+            ),
+        );
+    } else {
+        toast(cx, tf!("Saving for offline: {0}", video.title));
+    }
     cx.refresh_windows();
 
     let (done_tx, done_rx) = futures::channel::oneshot::channel::<Result<String, String>>();
@@ -589,6 +614,9 @@ pub fn clear_all(cx: &mut App) {
                 kept.push(it);
             } else {
                 if let OfflineStatus::Ready(path) = it.status {
+                    for sub in local_subtitles_for(&path) {
+                        let _ = std::fs::remove_file(sub);
+                    }
                     let _ = std::fs::remove_file(path);
                 }
                 if let Some(thumb) = it.local_thumb {
@@ -600,6 +628,125 @@ pub fn clear_all(cx: &mut App) {
     }
     save_library(cx);
     cx.refresh_windows();
+}
+
+fn move_file_cross_device(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if src == dst {
+        return Ok(());
+    }
+    if let Some(parent) = dst.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    match std::fs::rename(src, dst) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            std::fs::copy(src, dst)?;
+            let _ = std::fs::remove_file(src);
+            Ok(())
+        }
+    }
+}
+
+/// Deletes all existing offline videos at the old folder and switches `offline_dir` to `new_dir`.
+pub fn delete_all_and_set_dir(new_dir: String, cx: &mut App) {
+    clear_all(cx);
+    store::update_settings(|s| s.offline_dir = new_dir);
+    toast(cx, translate("Deleted old offline videos and updated folder"));
+    cx.refresh_windows();
+}
+
+/// Moves all saved offline videos (including sidecar subtitles and cached thumbnails)
+/// into `new_dir` in the background, then updates `offline_dir` and stored paths.
+pub fn move_all_to_dir(new_dir: String, cx: &mut App) {
+    let dest_dir = PathBuf::from(&new_dir);
+    let jobs: Vec<(u64, String, Option<String>)> = cx
+        .try_global::<OfflineLibrary>()
+        .map(|lib| {
+            lib.items
+                .lock()
+                .iter()
+                .filter_map(|it| match &it.status {
+                    OfflineStatus::Ready(path) if Path::new(path).is_file() => {
+                        Some((it.id, path.clone(), it.local_thumb.clone()))
+                    }
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    store::update_settings(|s| s.offline_dir = new_dir);
+    if jobs.is_empty() {
+        cx.refresh_windows();
+        return;
+    }
+    toast(cx, translate("Moving offline videos…"));
+    cx.refresh_windows();
+
+    cx.spawn(async move |cx| {
+        let moved = crate::ui::blocking(move || {
+            let _ = std::fs::create_dir_all(&dest_dir);
+            let thumbs_dir = dest_dir.join("thumbs");
+            let mut results: Vec<(u64, Option<String>, Option<String>)> = Vec::with_capacity(jobs.len());
+            let mut ok_count = 0usize;
+            for (id, old_path, old_thumb) in jobs {
+                let src = Path::new(&old_path);
+                let Some(fname) = src.file_name() else {
+                    continue;
+                };
+                let dst = dest_dir.join(fname);
+                let new_media = if move_file_cross_device(src, &dst).is_ok() {
+                    ok_count += 1;
+                    for sub in local_subtitles_for(&old_path) {
+                        let sub_src = Path::new(&sub);
+                        if let Some(sf) = sub_src.file_name() {
+                            let _ = move_file_cross_device(sub_src, &dest_dir.join(sf));
+                        }
+                    }
+                    Some(dst.to_string_lossy().into_owned())
+                } else {
+                    None
+                };
+                let new_thumb = old_thumb.and_then(|th| {
+                    let th_src = Path::new(&th);
+                    if !th_src.is_file() {
+                        return None;
+                    }
+                    let tf = th_src.file_name()?;
+                    let th_dst = thumbs_dir.join(tf);
+                    if move_file_cross_device(th_src, &th_dst).is_ok() {
+                        Some(th_dst.to_string_lossy().into_owned())
+                    } else {
+                        Some(th)
+                    }
+                });
+                results.push((id, new_media, new_thumb));
+            }
+            (ok_count, results)
+        })
+        .await;
+
+        cx.update(|cx| {
+            let (ok_count, results) = moved;
+            if let Some(lib) = cx.try_global::<OfflineLibrary>() {
+                let mut items = lib.items.lock();
+                for (id, new_media, new_thumb) in results {
+                    if let Some(it) = items.iter_mut().find(|it| it.id == id) {
+                        if let Some(path) = new_media {
+                            it.status = OfflineStatus::Ready(path);
+                        }
+                        if new_thumb.is_some() {
+                            it.local_thumb = new_thumb;
+                        }
+                    }
+                }
+            }
+            save_library(cx);
+            toast(cx, tf!("Moved {0} offline videos to new folder", ok_count));
+            cx.refresh_windows();
+        });
+    })
+    .detach();
 }
 
 pub fn format_bytes(bytes: u64) -> String {
@@ -615,6 +762,137 @@ pub fn format_bytes(bytes: u64) -> String {
         format!("{:.0} KB", b / KB)
     } else {
         format!("{bytes} B")
+    }
+}
+
+pub fn format_gb(bytes: u64) -> String {
+    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+    let gb = bytes as f64 / GB;
+    if gb >= 100.0 {
+        format!("{gb:.1} GB")
+    } else {
+        format!("{gb:.2} GB")
+    }
+}
+
+pub fn format_pct(part: u64, total: u64) -> String {
+    if total == 0 {
+        return "0%".into();
+    }
+    let pct = (part as f64 / total as f64) * 100.0;
+    if pct >= 99.95 {
+        "100%".into()
+    } else if pct == 0.0 {
+        "0%".into()
+    } else if pct < 1.0 {
+        format!("{pct:.2}%")
+    } else {
+        format!("{pct:.1}%")
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StorageStats {
+    pub offline_bytes: u64,
+    pub disk_total_bytes: u64,
+    pub disk_free_bytes: u64,
+    pub disk_other_used_bytes: u64,
+}
+
+impl StorageStats {
+    pub fn used_percent(&self) -> f64 {
+        if self.disk_total_bytes == 0 {
+            return 0.0;
+        }
+        let used = self.disk_total_bytes.saturating_sub(self.disk_free_bytes);
+        (used as f64 / self.disk_total_bytes as f64) * 100.0
+    }
+
+    pub fn is_disk_nearly_full(&self, threshold_pct: u8) -> bool {
+        threshold_pct > 0 && self.disk_total_bytes > 0 && self.used_percent() >= threshold_pct as f64
+    }
+
+    pub fn is_disk_locked(&self, lock_pct: u8) -> bool {
+        lock_pct > 0 && self.disk_total_bytes > 0 && self.used_percent() >= lock_pct as f64
+    }
+}
+
+/// Returns `true` when offline saving is locked because the storage drive reached `offline_lock_percent`.
+pub fn is_save_locked(cx: &App) -> bool {
+    let s = store::settings_snapshot();
+    s.offline_enabled && storage_stats(cx).is_disk_locked(s.offline_lock_percent)
+}
+
+#[cfg(windows)]
+fn query_disk_space(path: &Path) -> Option<(u64, u64)> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetDiskFreeSpaceExW(
+            lp_directory_name: *const u16,
+            lp_free_bytes_available_to_caller: *mut u64,
+            lp_total_number_of_bytes: *mut u64,
+            lp_total_number_of_free_bytes: *mut u64,
+        ) -> i32;
+    }
+    let _ = std::fs::create_dir_all(path);
+    let probe = if path.exists() { path } else { path.parent().unwrap_or(path) };
+    let wide: Vec<u16> = probe.as_os_str().encode_wide().chain([0]).collect();
+    let mut avail = 0u64;
+    let mut total = 0u64;
+    let mut free = 0u64;
+    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, &mut total, &mut free) };
+    (ok != 0 && total > 0).then_some((total, avail))
+}
+
+#[cfg(not(windows))]
+fn query_disk_space(path: &Path) -> Option<(u64, u64)> {
+    let _ = std::fs::create_dir_all(path);
+    let probe = if path.exists() { path } else { path.parent().unwrap_or(path) };
+    let out = std::process::Command::new("df")
+        .args(["-B1", "--output=size,avail"])
+        .arg(probe)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text.lines().nth(1)?;
+    let mut parts = line.split_whitespace();
+    let total: u64 = parts.next()?.parse().ok()?;
+    let avail: u64 = parts.next()?.parse().ok()?;
+    (total > 0).then_some((total, avail))
+}
+
+fn cached_disk_space(dir: &Path) -> Option<(u64, u64)> {
+    type Entry = (PathBuf, std::time::Instant, Option<(u64, u64)>);
+    static CACHE: std::sync::LazyLock<Mutex<Option<Entry>>> = std::sync::LazyLock::new(Default::default);
+    let mut g = CACHE.lock();
+    if let Some((cached_dir, at, val)) = g.as_ref()
+        && cached_dir == dir
+        && at.elapsed() < std::time::Duration::from_secs(3)
+    {
+        return *val;
+    }
+    let val = query_disk_space(dir);
+    *g = Some((dir.to_path_buf(), std::time::Instant::now(), val));
+    val
+}
+
+/// Returns offline storage and host drive capacity statistics for `offline_dir()`.
+pub fn storage_stats(cx: &App) -> StorageStats {
+    let dir = offline_dir();
+    let offline_bytes = total_bytes(cx);
+    let (disk_total_bytes, disk_free_bytes) = cached_disk_space(&dir).unwrap_or((0, 0));
+    let disk_other_used_bytes = disk_total_bytes
+        .saturating_sub(disk_free_bytes)
+        .saturating_sub(offline_bytes);
+    StorageStats {
+        offline_bytes,
+        disk_total_bytes,
+        disk_free_bytes,
+        disk_other_used_bytes,
     }
 }
 
