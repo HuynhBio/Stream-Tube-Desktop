@@ -1104,5 +1104,7 @@
   "Open in new window": "新しいウィンドウで開く",
   "No internet": "オフライン",
   "No internet connection": "インターネット接続がありません",
-  "No internet connection — showing offline videos": "インターネット接続がありません — オフライン動画を表示しています"
+  "No internet connection — showing offline videos": "インターネット接続がありません — オフライン動画を表示しています",
+  "Show video quality on thumbnails": "サムネイルに動画の画質を表示",
+  "Display the highest playable online resolution on video thumbnails": "動画サムネイルにオンライン再生可能な最高解像度を表示します"
 }

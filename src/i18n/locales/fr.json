@@ -1104,5 +1104,7 @@
   "Open in new window": "Ouvrir dans une nouvelle fenêtre",
   "No internet": "Hors connexion",
   "No internet connection": "Aucune connexion Internet",
-  "No internet connection — showing offline videos": "Aucune connexion Internet — affichage des vidéos hors ligne"
+  "No internet connection — showing offline videos": "Aucune connexion Internet — affichage des vidéos hors ligne",
+  "Show video quality on thumbnails": "Afficher la qualité vidéo sur les miniatures",
+  "Display the highest playable online resolution on video thumbnails": "Afficher la plus haute résolution en ligne disponible sur les miniatures"
 }

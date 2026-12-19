@@ -1104,5 +1104,7 @@
   "Open in new window": "在新視窗中開啟",
   "No internet": "無網路",
   "No internet connection": "無網路連線",
-  "No internet connection — showing offline videos": "無網路連線 — 正在顯示離線影片"
+  "No internet connection — showing offline videos": "無網路連線 — 正在顯示離線影片",
+  "Show video quality on thumbnails": "在縮圖上顯示影片畫質",
+  "Display the highest playable online resolution on video thumbnails": "在影片縮圖上顯示可線上播放的最高解析度"
 }

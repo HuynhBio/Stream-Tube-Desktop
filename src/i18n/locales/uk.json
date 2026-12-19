@@ -1104,5 +1104,7 @@
   "Open in new window": "Відкрити в новому вікні",
   "No internet": "Немає мережі",
   "No internet connection": "Немає підключення до інтернету",
-  "No internet connection — showing offline videos": "Немає підключення до інтернету — показано офлайн-відео"
+  "No internet connection — showing offline videos": "Немає підключення до інтернету — показано офлайн-відео",
+  "Show video quality on thumbnails": "Показувати якість відео на мініатюрах",
+  "Display the highest playable online resolution on video thumbnails": "Показувати найвищу доступну онлайн-роздільність на мініатюрах відео"
 }

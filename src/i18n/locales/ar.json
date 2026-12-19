@@ -1104,5 +1104,7 @@
   "Open in new window": "فتح في نافذة جديدة",
   "No internet": "لا يوجد إنترنت",
   "No internet connection": "لا يوجد اتصال بالإنترنت",
-  "No internet connection — showing offline videos": "لا يوجد اتصال بالإنترنت — عرض الفيديوهات المحفوظة"
+  "No internet connection — showing offline videos": "لا يوجد اتصال بالإنترنت — عرض الفيديوهات المحفوظة",
+  "Show video quality on thumbnails": "إظهار جودة الفيديو على الصور المصغرة",
+  "Display the highest playable online resolution on video thumbnails": "عرض أعلى دقة تشغيل متاحة عبر الإنترنت على الصور المصغرة للفيديو"
 }

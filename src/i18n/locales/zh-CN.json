@@ -1104,5 +1104,7 @@
   "Open in new window": "在新窗口中打开",
   "No internet": "无网络",
   "No internet connection": "无网络连接",
-  "No internet connection — showing offline videos": "无网络连接 — 正在显示离线视频"
+  "No internet connection — showing offline videos": "无网络连接 — 正在显示离线视频",
+  "Show video quality on thumbnails": "在缩略图上显示视频画质",
+  "Display the highest playable online resolution on video thumbnails": "在视频缩略图上显示可在线播放的最高分辨率"
 }

@@ -232,6 +232,72 @@ fn cache() -> &'static parking_lot::Mutex<Cache> {
     C.get_or_init(Default::default)
 }
 
+fn quality_cache() -> &'static parking_lot::Mutex<std::collections::HashMap<String, String>> {
+    static Q: std::sync::OnceLock<parking_lot::Mutex<std::collections::HashMap<String, String>>> = std::sync::OnceLock::new();
+    Q.get_or_init(Default::default)
+}
+
+fn format_quality_height(h: u32) -> String {
+    if h >= 4320 {
+        "8K".into()
+    } else if h >= 2160 {
+        "4K".into()
+    } else {
+        format!("{h}p")
+    }
+}
+
+/// Highest playable video resolution label (e.g. "4K", "1440p", "1080p") in `info`.
+pub fn max_quality_from_info(info: &StreamInfo) -> Option<String> {
+    let max_h = info
+        .video
+        .iter()
+        .chain(info.muxed.iter())
+        .map(|f| f.height)
+        .max()
+        .filter(|&h| h > 0)?;
+    Some(format_quality_height(max_h))
+}
+
+/// Fast O(1) lookup for a video's highest playable online resolution, if already known.
+pub fn cached_max_quality(id: &str) -> Option<String> {
+    if let Some(q) = quality_cache().lock().get(id).cloned() {
+        return Some(q);
+    }
+    if let Some(info) = cache_get(id)
+        && let Some(q) = max_quality_from_info(&info)
+    {
+        quality_cache().lock().insert(id.to_string(), q.clone());
+        return Some(q);
+    }
+    None
+}
+
+/// Lightweight background probe to discover a video's highest playable online quality.
+pub fn probe_max_quality(video_id: &str) -> Option<String> {
+    if let Some(q) = cached_max_quality(video_id) {
+        return Some(q);
+    }
+    if crate::offline::is_network_offline() {
+        return None;
+    }
+    let info = android_vr(video_id)
+        .ok()
+        .filter(|i| !i.video.is_empty() || !i.muxed.is_empty())
+        .or_else(|| {
+            let mut v = visionos(video_id).ok()?;
+            ensure_hls_variants(video_id, &mut v);
+            Some(v)
+        })?;
+    let q = max_quality_from_info(&info)?;
+    let mut qc = quality_cache().lock();
+    if qc.len() >= 4000 {
+        qc.clear();
+    }
+    qc.insert(video_id.to_string(), q.clone());
+    Some(q)
+}
+
 const CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(4 * 3600);
 
 fn cache_get(id: &str) -> Option<StreamInfo> {
@@ -243,6 +309,9 @@ fn cache_get(id: &str) -> Option<StreamInfo> {
 }
 
 fn cache_put(id: &str, info: &StreamInfo) {
+    if let Some(q) = max_quality_from_info(info) {
+        quality_cache().lock().insert(id.to_string(), q);
+    }
     if info.is_live || crate::incognito::active() {
         return; // live manifests expire quickly; incognito never populates shared cache
     }

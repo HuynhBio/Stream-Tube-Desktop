@@ -1104,5 +1104,7 @@
   "Open in new window": "Yeni pencerede aç",
   "No internet": "İnternet yok",
   "No internet connection": "İnternet bağlantısı yok",
-  "No internet connection — showing offline videos": "İnternet bağlantısı yok — çevrimdışı videolar gösteriliyor"
+  "No internet connection — showing offline videos": "İnternet bağlantısı yok — çevrimdışı videolar gösteriliyor",
+  "Show video quality on thumbnails": "Küçük resimlerde video kalitesini göster",
+  "Display the highest playable online resolution on video thumbnails": "Video küçük resimlerinde çevrimiçi oynatılabilen en yüksek çözünürlüğü göster"
 }

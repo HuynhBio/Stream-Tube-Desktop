@@ -1104,5 +1104,7 @@
   "Open in new window": "Mở trong cửa sổ mới",
   "No internet": "Mất mạng",
   "No internet connection": "Không có kết nối internet",
-  "No internet connection — showing offline videos": "Không có kết nối internet — đang hiển thị các video offline"
+  "No internet connection — showing offline videos": "Không có kết nối internet — đang hiển thị các video offline",
+  "Show video quality on thumbnails": "Hiển thị chất lượng video trên ảnh thu nhỏ",
+  "Display the highest playable online resolution on video thumbnails": "Hiển thị độ phân giải online cao nhất có thể phát trên ảnh thu nhỏ video"
 }

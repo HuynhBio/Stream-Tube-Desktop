@@ -189,6 +189,8 @@ pub struct Settings {
     pub original_audio: bool,
     /// play a muted preview when the pointer rests on a thumbnail
     pub hover_preview: bool,
+    /// show highest playable online video quality badge on thumbnails
+    pub show_thumbnail_quality: bool,
     /// show archived annotations (notes and links YouTube removed in 2019)
     pub annotations: bool,
     /// crop or zoom of the picture, a value of `player::aspect::MODES` ("original", "auto", "21:9"...)
@@ -321,6 +323,7 @@ impl Default for Settings {
             offline_enabled: true,
             offline_dir: data_dir().join("offline").to_string_lossy().into_owned(),
             offline_quality: "high".into(),
+            show_thumbnail_quality: true,
             download_dir_chosen: false,
             download_format: "1080".into(),
             download_name: String::new(),

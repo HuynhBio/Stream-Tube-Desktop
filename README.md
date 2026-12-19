@@ -76,6 +76,7 @@ goes through libmpv, so it starts fast and scrolls smoothly even with big feeds.
 - Hold Space or press and hold the main video to play at 2x
 - Press `+` / `-` or `>` / `<` to move to the next or previous 0.25x playback speed step
 - Hover previews: rest the pointer on a thumbnail and it plays inside it, muted, with a seek bar to skip around
+- **Thumbnail quality badges**: shows the highest playable online resolution (e.g. `Online · 4K`, `Online · 1080p`) on video thumbnails (toggle in *Settings → General → Show video quality on thumbnails*)
 - Most replayed graph with "jump ahead", ambient glow around the player (on or off from the player's gear menu), force original audio instead of auto-dubbing
 - Aspect ratio controls for ultrawide screens, like the Ultrawidify extension: *Auto* finds a film's black bars and crops them away so it fills a 21:9 or 32:9 monitor, or pick 21:9, 18:9 or 32:9, *Zoom to fill* or *Stretch*. Choose it from the player's gear menu or *Settings → Player*, or press *Z* to cycle
 - A screenshot button in the player bar
@@ -120,11 +121,9 @@ goes through libmpv, so it starts fast and scrolls smoothly even with big feeds.
 - Import from YouTube Takeout, NewPipe, FreeTube or OPML. Export to NewPipe JSON, YouTube CSV, OPML or a full backup
 
 **Offline viewing**
-- Dedicated **Offline videos** feature, completely separate from Downloads: save videos directly from the **Save for offline** button on the player control bar or from any thumbnail's context menu (automatically hidden once a video already has an offline copy)
-- Saved videos are tagged right on their thumbnails with an **Offline** badge and saved quality (e.g. `Offline · 1080p`), while clicking a video normally always prioritizes online playback unless opened from the Offline library
-- Hover-triggered Online / Offline cascading submenus on *Open in new window*, *Open in new tab*, *Open in incognito tab*, and *Open in external player* for any video that has an offline copy — and when offline (no internet), a top-bar warning badge appears, *Home* automatically displays your saved offline videos with cached thumbnails, *Play online* is hidden in the Offline library, and every open action defaults to offline playback
-- Dedicated **Offline videos** menu in the sidebar showing all saved offline videos with locally cached thumbnails, disk usage, *Watch offline*, *Play online*, and *Play all offline* queue
-- Configure offline viewing in *Settings → Offline*: toggle the feature on/off, choose a custom storage folder, and pick the saved video quality (*Low (360p)*, *Medium (720p)*, *High (1080p)*, or *Maximum*)
+- Dedicated **Offline videos** library separate from Downloads: save videos from the player bar or any video menu, and watch them directly inside Stream Tube with zero internet access
+- Automatic offline mode when disconnected: shows a connection warning on the top bar, displays your saved offline videos on *Home*, and defaults playback to offline copies
+- Configurable in *Settings → Offline*: enable/disable the feature, pick a custom storage folder, and choose the saved video quality (*Low 360p*, *Medium 720p*, *High 1080p*, or *Maximum*)
 
 **Downloads**
 - Quick Download button directly on the player control bar with an in-player picker: choose video quality, audio quality, toggle **Audio only**, pick **one or multiple audio tracks** (for multi-language videos), and pick **one or multiple subtitle tracks** (`.srt`) to download at once

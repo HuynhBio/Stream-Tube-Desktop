@@ -176,37 +176,146 @@ fn ai_inline_label(v: &VideoItem, p: Pal) -> Option<Div> {
     )
 }
 
-fn offline_thumb_badge(v: &VideoItem, has_progress: bool) -> Option<AnyElement> {
-    if v.is_live {
+#[derive(Default)]
+struct QualityProbeState {
+    queue: std::collections::VecDeque<String>,
+    attempted: HashSet<String>,
+    active: usize,
+}
+
+fn quality_probe_state() -> &'static Mutex<QualityProbeState> {
+    static STATE: OnceLock<Mutex<QualityProbeState>> = OnceLock::new();
+    STATE.get_or_init(Default::default)
+}
+
+/// Schedules a lightweight background probe (max 3 concurrent) to discover the
+/// highest playable online resolution for visible thumbnails.
+fn ensure_quality_probed(v: &VideoItem, cx: &mut App) {
+    if !store::settings_snapshot().show_thumbnail_quality || v.id.is_empty() || v.is_upcoming || crate::offline::is_network_offline() {
+        return;
+    }
+    if crate::api::streams::cached_max_quality(&v.id).is_some() {
+        return;
+    }
+    const MAX_CONCURRENT: usize = 3;
+    const MAX_QUEUED: usize = 40;
+    {
+        let mut st = quality_probe_state().lock();
+        if st.attempted.len() >= 4000 {
+            st.attempted.clear();
+        }
+        if !st.attempted.insert(v.id.clone()) {
+            return;
+        }
+        while st.queue.len() >= MAX_QUEUED {
+            if let Some(evicted) = st.queue.pop_front() {
+                st.attempted.remove(&evicted);
+            }
+        }
+        st.queue.push_back(v.id.clone());
+        if st.active >= MAX_CONCURRENT {
+            return;
+        }
+        st.active += 1;
+    }
+
+    cx.spawn(async move |cx| {
+        loop {
+            let next = {
+                let mut st = quality_probe_state().lock();
+                match st.queue.pop_front() {
+                    Some(id) => Some(id),
+                    None => {
+                        st.active = st.active.saturating_sub(1);
+                        None
+                    }
+                }
+            };
+            let Some(id) = next else {
+                break;
+            };
+            let found = blocking(move || crate::api::streams::probe_max_quality(&id)).await;
+            if found.is_some() {
+                static QUALITY_REDRAW_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                if !QUALITY_REDRAW_PENDING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    cx.spawn(async move |cx| {
+                        cx.background_executor().timer(std::time::Duration::from_millis(150)).await;
+                        QUALITY_REDRAW_PENDING.store(false, std::sync::atomic::Ordering::SeqCst);
+                        cx.update(|cx| cx.refresh_windows());
+                    })
+                    .detach();
+                }
+            }
+        }
+    })
+    .detach();
+}
+
+fn bottom_left_badges(v: &VideoItem, has_progress: bool) -> Option<AnyElement> {
+    let online_q = if store::settings_snapshot().show_thumbnail_quality && !crate::offline::is_network_offline() && !v.is_upcoming {
+        crate::api::streams::cached_max_quality(&v.id)
+    } else {
+        None
+    };
+    let offline_info = (!v.is_live).then(|| crate::offline::info_for(&v.id)).flatten();
+    if online_q.is_none() && offline_info.is_none() {
         return None;
     }
-    let (_, quality, _) = crate::offline::info_for(&v.id)?;
-    let short_q = t(crate::offline::quality_short_label(&quality));
-    let full_q = t(crate::offline::quality_label(&quality));
-    let label = format!("{} · {}", t("Offline"), short_q);
-    let tip = format!("{} ({})", t("Saved for offline"), full_q);
-    let bg: Hsla = rgb(0x16a34a).into();
-    Some(
-        div()
-            .id(SharedString::from(format!("off-badge-{}", v.id)))
-            .absolute()
-            .bottom(if has_progress { px(6.) } else { px(4.) })
-            .left_1()
-            .flex()
-            .items_center()
-            .gap_1()
-            .px_1p5()
-            .py_0p5()
-            .rounded_sm()
-            .bg(bg.opacity(0.92))
-            .text_xs()
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(white())
-            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-            .child(icon("database").size_3().text_color(white()))
-            .child(label)
-            .into_any_element(),
-    )
+    let mut stack = div()
+        .absolute()
+        .bottom(if has_progress { px(6.) } else { px(4.) })
+        .left_1()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap_1();
+    if let Some(q) = online_q {
+        let label = format!("Online · {q}");
+        let tip = format!("Online ({q})");
+        let bg: Hsla = rgb(0x2563eb).into();
+        stack = stack.child(
+            div()
+                .id(SharedString::from(format!("on-badge-{}", v.id)))
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_1p5()
+                .py_0p5()
+                .rounded_sm()
+                .bg(bg.opacity(0.92))
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(white())
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .child(icon("globe").size_3().text_color(white()))
+                .child(label),
+        );
+    }
+    if let Some((_, quality, _)) = offline_info {
+        let short_q = t(crate::offline::quality_short_label(&quality));
+        let full_q = t(crate::offline::quality_label(&quality));
+        let label = format!("{} · {}", t("Offline"), short_q);
+        let tip = format!("{} ({})", t("Saved for offline"), full_q);
+        let bg: Hsla = rgb(0x16a34a).into();
+        stack = stack.child(
+            div()
+                .id(SharedString::from(format!("off-badge-{}", v.id)))
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_1p5()
+                .py_0p5()
+                .rounded_sm()
+                .bg(bg.opacity(0.92))
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(white())
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .child(icon("database").size_3().text_color(white()))
+                .child(label),
+        );
+    }
+    Some(stack.into_any_element())
 }
 
 fn badge(v: &VideoItem, cx: &App) -> Option<AnyElement> {
@@ -311,6 +420,7 @@ fn ensure_ai_probed(v: &VideoItem, cx: &mut App) {
 
 pub fn thumbnail(v: &VideoItem, url: String, w: Pixels, h: Pixels, radius: Pixels, cx: &mut App) -> Div {
     ensure_ai_probed(v, cx);
+    ensure_quality_probed(v, cx);
     let p = pal(cx);
     let progress = watched_progress(&v.id, cx);
     let radius = radius * thumbnail_corner_scale();
@@ -349,7 +459,7 @@ pub fn thumbnail(v: &VideoItem, url: String, w: Pixels, h: Pixels, radius: Pixel
         })
         .child(crate::player::preview::slot_marker(&v.id, cx))
         .children(ai_thumb_badge(v, cx))
-        .children(offline_thumb_badge(v, progress.is_some_and(|p| p > 0.01)))
+        .children(bottom_left_badges(v, progress.is_some_and(|p| p > 0.01)))
         .children(badge(v, cx))
         .when_some(progress.filter(|p| *p > 0.01), |d, pr| {
             d.child(

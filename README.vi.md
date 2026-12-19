@@ -66,6 +66,7 @@ Stream Tube là một ứng dụng gốc (native) duy nhất: giao diện đư�
 - Trình phát **Shorts** dạng dọc tự chuyển video tiếp theo, hỗ trợ bình luận, phản hồi và nút tải xuống ngay trên trình phát
 - Nhấn giữ phím `Space` hoặc nhấn giữ vào video để phát tốc độ 2x; dùng `+`/`-` hoặc `>`/`<` để tăng/giảm tốc độ mỗi 0.25x
 - Xem trước khi rê chuột lên ảnh thu nhỏ (có thanh tua)
+- **Nhãn chất lượng video trên ảnh thu nhỏ**: tự động hiển thị độ phân giải online cao nhất có thể phát (ví dụ `Online · 4K`, `Online · 1080p`) trên ảnh thu nhỏ (có thể bật/tắt trong *Cài đặt → Chung → Hiển thị chất lượng video trên ảnh thu nhỏ*)
 - Biểu đồ đoạn được phát lại nhiều nhất (Most replayed) kèm nút nhảy tới đoạn chính, hiệu ứng ánh sáng nền (ambient glow), ép chọn âm thanh gốc thay vì lồng tiếng tự động
 - Tùy chỉnh tỷ lệ khung hình cho màn hình siêu rộng (21:9, 18:9, 32:9, *Tự động* cắt viền đen, *Thu phóng* hoặc *Kéo giãn*, phím `Z`)
 - Nút **chụp ảnh màn hình** ngay trên thanh điều khiển trình phát
@@ -105,11 +106,9 @@ Stream Tube là một ứng dụng gốc (native) duy nhất: giao diện đư�
 - Dữ liệu lịch sử, xem sau, yêu thích và danh sách phát lưu trong SQLite cục bộ; hỗ trợ nhập/xuất từ YouTube Takeout, NewPipe, FreeTube, OPML hoặc bản sao lưu đầy đủ
 
 **Xem offline độc lập**
-- Tính năng **Video offline** tách biệt hoàn toàn với Tải xuống: lưu video trực tiếp bằng nút **Lưu để xem offline** trên thanh điều khiển trình phát hoặc từ menu tùy chọn (nút 3 chấm / chuột phải) trên mọi ảnh thu nhỏ (tự động ẩn đi khi video đã có bản lưu offline)
-- Tự động gắn nhãn **Offline** kèm chất lượng lưu (ví dụ `Offline · 1080p`) ngay trên ảnh thu nhỏ của các video đã có bản offline; khi nhấp xem bình thường vẫn ưu tiên phát online (trừ khi mở từ thư viện *Video offline*)
-- Các tùy chọn **Mở trong cửa sổ mới**, **Mở trong thẻ mới**, **Mở trong thẻ ẩn danh** và **Mở bằng trình phát bên ngoài** tự động hiện menu con khi rê chuột với 2 lựa chọn *Xem online* / *Xem offline*; khi mất kết nối internet, thanh tiêu đề hiện biểu tượng cảnh báo **Mất mạng**, trang **Trang chủ** tự động hiển thị các video đang có bản offline (kèm ảnh thu nhỏ lưu cục bộ), ẩn nút *Xem online* trong thư viện offline và mặc định phát thẳng bản offline cho mọi tùy chọn mở video
-- Menu **Video offline** riêng trên thanh bên trái hiển thị danh sách các video đã lưu kèm ảnh thu nhỏ lưu cục bộ, dung lượng đã dùng, nút **Xem offline**, **Xem online** và **Phát tất cả offline** theo hàng đợi
-- Mục cài đặt riêng tại *Cài đặt → Offline*: bật/tắt tính năng, tùy chỉnh thư mục lưu dữ liệu và chọn chất lượng video lưu về (*Thấp (360p)*, *Trung bình (720p)*, *Cao (1080p)*, *Tối đa*)
+- Thư viện **Video offline** tách biệt hoàn toàn với Tải xuống: lưu video trực tiếp từ trình phát hoặc menu video, và xem ngay trong Stream Tube khi không có mạng
+- Tự động chuyển sang chế độ offline khi mất kết nối internet: hiển thị cảnh báo mất mạng, hiển thị danh sách video offline ngay trên *Trang chủ* và mặc định phát bản offline
+- Tùy chỉnh trong *Cài đặt → Offline*: bật/tắt tính năng, chọn thư mục lưu riêng và chọn chất lượng lưu (*Thấp 360p*, *Trung bình 720p*, *Cao 1080p* hoặc *Tối đa*)
 
 **Tải xuống linh hoạt**
 - **Nút tải xuống nhanh ngay dưới thanh điều khiển trình phát**: mở bảng chọn trực tiếp chất lượng video, chất lượng âm thanh, tùy chọn **Chỉ tải âm thanh**, chọn **một hoặc nhiều bản âm thanh cùng lúc** (cho video đa ngôn ngữ / thuyết minh) và chọn **một hoặc nhiều bản phụ đề (`.srt`)** tải kèm
