@@ -1135,5 +1135,6 @@
   "Pinned {0} to favorite channels": "{0} をお気に入りチャンネルにピン留めしました",
   "Unpinned {0} from favorite channels": "{0} をお気に入りチャンネルから解除しました",
   "Pinned": "ピン留め済み",
-  "Favorite": "お気に入り"
+  "Favorite": "お気に入り",
+  "Portable mode — fixed folder": "ポータブルモード — 固定フォルダ"
 }

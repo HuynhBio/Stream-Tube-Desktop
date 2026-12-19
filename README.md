@@ -110,6 +110,7 @@ goes through libmpv, so it starts fast and scrolls smoothly even with big feeds.
 
 **Your data stays yours**
 - Subscriptions can live locally. The feed is built by fetching each channel directly, no account needed
+- **Favorite channels**: pin your most-watched channels to a dedicated *Favorite channels* section right above *Subscriptions* in the left sidebar (from any channel page, sidebar right-click menu, or video card menu)
 - Subscribed channels automatically show **live stream** indicators (red avatar ring, broadcast icon in the sidebar, clickable *LIVE* badge in *Manage Channels*, and a *Watch live stream* right-click action) and **new video** indicators (blue dot in the sidebar and new-video count in *Manage Channels* that clear automatically once you open the channel or watch the video), sorted with Live and New channels on top plus quick *Live* / *New videos* filters
 - Sign in with your Google account to get your own Home feed, subscriptions, playlists, likes and subscribe button. Stream Tube opens youtube.com/activate in your default browser with the sign-in code already filled in, so you only pick your account and allow access. Stream Tube imports your YouTube watch history and recent searches automatically after sign-in
 - **Local Favorites need no sign-in.** Open a video’s menu, choose **Save to playlist…**, then select **Favorites**. Open **Library → Favorites** to see the videos saved on this device.
@@ -194,9 +195,10 @@ folder with `libmpv-2.dll` beside it. It doesn't need the Visual C++ runtime.
 After you extract a build with portable update support, use *Settings → About*
 for future updates. Stream Tube replaces the app files in that folder and
 restarts with the same settings and history.
-To keep settings, history and subscriptions in that folder too (for a USB drive,
-or moving between computers), put an empty `portable.txt` next to `streamtube.exe`:
-everything is then stored in a `Data` folder beside it instead of `%APPDATA%`.
+To keep settings, history, subscriptions and offline videos right inside the executable's folder (for a USB drive,
+or moving between computers), place a `streamtube.portable` file next to the executable:
+all config/database files stay in the executable's directory and the `offline` video folder is locked inside it
+(with automatic path relocation across drives). A `portable.txt` file is also supported for the legacy `Data` folder layout.
 Older PCs whose graphics driver has no Vulkan support (for example Intel HD 4000)
 work too: the app carries its own Vulkan loader for libmpv and uses it only when
 Windows doesn't have one.
@@ -234,6 +236,25 @@ sudo pacman -S mpv            # Arch
 Downloads above 360p need yt-dlp and FFmpeg. The app offers to fetch both the first
 time you need them, on Windows and Linux, or get them any time from *Settings → Downloads*.
 You can also install them with your package manager instead.
+
+### Portable mode
+
+To run Stream Tube as a fully portable app (for example on a USB drive or across machines):
+
+1. Open the folder containing the Stream Tube executable (`streamtube.exe` on Windows, or `streamtube` / AppImage binary on Linux).
+2. Create an empty file named `streamtube.portable` in that same folder:
+   - **Windows (PowerShell)**:
+     ```powershell
+     New-Item -ItemType File -Path .\streamtube.portable
+     ```
+   - **Linux**:
+     ```sh
+     touch ./streamtube.portable
+     ```
+3. Launch Stream Tube. When `streamtube.portable` is detected:
+   - All configuration and database files (`settings.json`, `streamtube.db`, `tools/`) are stored directly inside the executable's folder instead of `%APPDATA%` or `~/.local/share`.
+   - Offline videos are locked to `<executable folder>/offline` (cannot be changed in Settings) and automatically relocate when moved to another drive or computer.
+   - To return to normal mode, simply delete or rename `streamtube.portable`.
 
 ### Verifying a download
 
@@ -289,8 +310,10 @@ filters, SponsorBlock choices and everything else) are kept in `settings.json` i
 same folder, so they survive updates and signing out. If the database is ever
 damaged, it is rebuilt from what can still be read at the next start, and the
 damaged file is kept beside it. Set `STREAMTUBE_DATA_DIR` to keep everything
-somewhere else. On Windows, a `portable.txt` next to `streamtube.exe` keeps it all
-in a `Data` folder beside the app instead (`STREAMTUBE_DATA_DIR` wins if both are set).
+somewhere else. Placing a `streamtube.portable` file next to the executable enables
+portable mode on both Windows and Linux: all config/database files and the locked
+`offline/` video folder stay directly inside the executable's directory (`STREAMTUBE_DATA_DIR`
+wins if set; `portable.txt` is also kept for the legacy `Data/` layout).
 If you used the app back when it was called Ferrotube, your old data is moved
 over automatically on first launch.
 

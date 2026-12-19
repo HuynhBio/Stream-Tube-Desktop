@@ -1135,5 +1135,6 @@
   "Pinned {0} to favorite channels": "{0} fixado nos canais favoritos",
   "Unpinned {0} from favorite channels": "{0} desafixado dos canais favoritos",
   "Pinned": "Fixado",
-  "Favorite": "Favorito"
+  "Favorite": "Favorito",
+  "Portable mode — fixed folder": "Modo portátil — pasta fixa"
 }

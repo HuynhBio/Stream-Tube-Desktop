@@ -1612,6 +1612,7 @@ impl SettingsPage {
         let dir = crate::offline::offline_dir();
         let dir_str = dir.to_string_lossy().into_owned();
         let dir_open = dir_str.clone();
+        let portable = store::is_portable();
         let qualities: Vec<(String, &'static str)> = crate::offline::QUALITIES.iter().map(|&(k, l)| (k.to_string(), l)).collect();
         card(cx)
             .child(row(
@@ -1625,43 +1626,62 @@ impl SettingsPage {
                 &dir_str,
                 div()
                     .flex()
+                    .items_center()
                     .gap_2()
-                    .child(pill("off-dir-change", Some("folder-cog"), "Change folder", cx).on_click(|_, window, cx| {
-                        let win_handle = window.window_handle();
-                        let rx = cx.prompt_for_paths(PathPromptOptions {
-                            files: false,
-                            directories: true,
-                            multiple: false,
-                            prompt: Some(t("Offline storage folder").into()),
-                        });
-                        cx.spawn(async move |cx| {
-                            if let Ok(Ok(Some(paths))) = rx.await
-                                && let Some(d) = paths.into_iter().next()
-                            {
-                                let new_dir = d.to_string_lossy().into_owned();
-                                let cur_dir = crate::offline::offline_dir().to_string_lossy().into_owned();
-                                if new_dir == cur_dir {
-                                    return;
-                                }
-                                let _ = win_handle.update(cx, |_, window, cx| {
-                                    let count = crate::offline::ready_videos(cx).len();
-                                    if count > 0 {
-                                        crate::ui::app::open_dialog(
-                                            crate::ui::app::Dialog::OfflineDirChange { new_dir, count },
-                                            window,
-                                            cx,
-                                        );
-                                    } else {
-                                        store::update_settings(|s| {
-                                            s.offline_dir = new_dir;
-                                        });
-                                        cx.refresh_windows();
+                    .when(portable, |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .px_2p5()
+                                .py_1()
+                                .rounded_md()
+                                .bg(pal(cx).chip)
+                                .text_xs()
+                                .text_color(pal(cx).text2)
+                                .child(icon("lock").size_3p5().text_color(pal(cx).text2))
+                                .child(t("Portable mode — fixed folder")),
+                        )
+                    })
+                    .when(!portable, |d| {
+                        d.child(pill("off-dir-change", Some("folder-cog"), "Change folder", cx).on_click(|_, window, cx| {
+                            let win_handle = window.window_handle();
+                            let rx = cx.prompt_for_paths(PathPromptOptions {
+                                files: false,
+                                directories: true,
+                                multiple: false,
+                                prompt: Some(t("Offline storage folder").into()),
+                            });
+                            cx.spawn(async move |cx| {
+                                if let Ok(Ok(Some(paths))) = rx.await
+                                    && let Some(d) = paths.into_iter().next()
+                                {
+                                    let new_dir = d.to_string_lossy().into_owned();
+                                    let cur_dir = crate::offline::offline_dir().to_string_lossy().into_owned();
+                                    if new_dir == cur_dir {
+                                        return;
                                     }
-                                });
-                            }
-                        })
-                        .detach();
-                    }))
+                                    let _ = win_handle.update(cx, |_, window, cx| {
+                                        let count = crate::offline::ready_videos(cx).len();
+                                        if count > 0 {
+                                            crate::ui::app::open_dialog(
+                                                crate::ui::app::Dialog::OfflineDirChange { new_dir, count },
+                                                window,
+                                                cx,
+                                            );
+                                        } else {
+                                            store::update_settings(|s| {
+                                                s.offline_dir = new_dir;
+                                            });
+                                            cx.refresh_windows();
+                                        }
+                                    });
+                                }
+                            })
+                            .detach();
+                        }))
+                    })
                     .child(pill("off-dir-open", Some("folder-open"), "Open folder", cx).on_click(move |_, _, _| {
                         let _ = std::fs::create_dir_all(&dir_open);
                         let _ = open::that(&dir_open);

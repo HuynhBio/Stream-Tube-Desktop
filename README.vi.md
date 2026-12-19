@@ -97,6 +97,7 @@ Stream Tube là một ứng dụng gốc (native) duy nhất: giao diện đư�
 
 **Dữ liệu thuộc về bạn**
 - **Kênh đăng ký cục bộ**: tự lấy bảng tin trực tiếp từng kênh mà không cần tài khoản
+- **Kênh yêu thích**: ghim các kênh hay xem nhất vào mục *Kênh yêu thích* riêng ngay phía trên *Kênh đăng ký* trên thanh bên trái (ghim trực tiếp từ trang kênh, chuột phải trên thanh bên hoặc menu thẻ video)
 - **Đánh dấu kênh đang live & kênh có video mới**:
   - Tự động đánh dấu **kênh đang phát trực tiếp** bằng viền đỏ quanh avatar, biểu tượng sóng phát trực tiếp màu đỏ trên thanh bên trái, nhãn đỏ **TRỰC TIẾP** có thể bấm mở thẳng buổi live trong trang *Quản lý kênh*, mục chuột phải *Xem phát trực tiếp*, cùng chấm đỏ trên thanh thu gọn và thẻ lọc *Trực tiếp*
   - Tự động đánh dấu **kênh có video mới** chưa xem bằng chấm xanh dương trên thanh bên trái và nhãn *Video mới / N video mới* trong trang *Quản lý kênh* (tự động xóa dấu khi bạn mở kênh hoặc xem video)
@@ -159,7 +160,7 @@ Stream Tube là một ứng dụng gốc (native) duy nhất: giao diện đư�
 Tải bản phát hành mới nhất tại trang [Releases](https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases).
 Nếu gặp lỗi, vui lòng [mở một issue](https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/issues).
 
-- **Windows 10/11 (64-bit)**: chạy `StreamTube-<version>-setup.exe` (cài cho người dùng hiện tại, không cần quyền quản trị) hoặc giải nén bản portable `StreamTube-<version>-windows-x64.zip` và chạy `streamtube.exe` (tạo file rỗng `portable.txt` cùng thư mục để lưu toàn bộ dữ liệu trong thư mục `Data` kế bên).
+- **Windows 10/11 (64-bit)**: chạy `StreamTube-<version>-setup.exe` (cài cho người dùng hiện tại, không cần quyền quản trị) hoặc giải nén bản portable `StreamTube-<version>-windows-x64.zip` và chạy `streamtube.exe` (đặt file `streamtube.portable` cạnh file thực thi để bật chế độ di động: toàn bộ config, cơ sở dữ liệu và thư mục `offline` cố định đều nằm ngay trong thư mục chứa file thực thi).
 - **Debian, Ubuntu, Mint**:
   ```sh
   sudo apt install ./streamtube_1.0.7_amd64.deb
@@ -182,6 +183,25 @@ Nếu gặp lỗi, vui lòng [mở một issue](https://github.com/Avaneesh-Inam
 
 Để tải video độ phân giải trên 360p, cần `yt-dlp` và `FFmpeg` (có thể tải trực tiếp trong *Cài đặt → Tải xuống*).
 
+### Kích hoạt chế độ di động (Portable)
+
+Để chạy Stream Tube hoàn toàn độc lập (dễ dàng mang theo trên USB hoặc chép sang máy khác):
+
+1. Mở thư mục chứa file thực thi của Stream Tube (`streamtube.exe` trên Windows hoặc file chạy `streamtube` trên Linux).
+2. Tạo một file rỗng tên **`streamtube.portable`** ngay trong thư mục đó:
+   - **Windows (PowerShell)**:
+     ```powershell
+     New-Item -ItemType File -Path .\streamtube.portable
+     ```
+   - **Linux**:
+     ```sh
+     touch ./streamtube.portable
+     ```
+3. Mở lại Stream Tube. Khi phát hiện file `streamtube.portable`:
+   - Toàn bộ file cấu hình và cơ sở dữ liệu (`settings.json`, `streamtube.db`, `tools/`) được lưu trực tiếp trong thư mục chứa file thực thi (không ghi vào `%APPDATA%` hay `~/.local/share`).
+   - Thư mục lưu video offline được cố định tại `<thư mục file thực thi>/offline` (không thể thay đổi trong Cài đặt) và tự động nhận diện lại đường dẫn khi chép sang ổ đĩa hoặc máy tính khác.
+   - Để tắt chế độ di động và quay về mặc định, chỉ cần xóa hoặc đổi tên file `streamtube.portable`.
+
 ## Biên dịch từ mã nguồn
 
 Yêu cầu:
@@ -201,7 +221,7 @@ File thực thi nằm tại `target\release\streamtube.exe` (chép kèm `libmpv-
 
 ## Nơi lưu trữ dữ liệu
 
-Lịch sử và kênh đăng ký được lưu tại `%APPDATA%\StreamTube\streamtube.db` (Windows) hoặc `~/.local/share/StreamTube/streamtube.db` (Linux), cài đặt nằm trong `settings.json` cùng thư mục. Có thể đổi thư mục dữ liệu bằng biến môi trường `STREAMTUBE_DATA_DIR`, hoặc đặt file `portable.txt` cạnh `streamtube.exe` trên Windows.
+Lịch sử và kênh đăng ký được lưu tại `%APPDATA%\StreamTube\streamtube.db` (Windows) hoặc `~/.local/share/StreamTube/streamtube.db` (Linux), cài đặt nằm trong `settings.json` cùng thư mục. Có thể đổi thư mục dữ liệu bằng biến môi trường `STREAMTUBE_DATA_DIR`. Đặt file `streamtube.portable` cạnh file thực thi (Windows & Linux) để bật chế độ di động: toàn bộ file/thư mục cấu hình và thư mục `offline` cố định sẽ lưu trực tiếp trong thư mục chứa file thực thi (tự động nhận diện lại video offline khi chép sang ổ đĩa hoặc máy khác).
 
 ## Cấu trúc dự án
 

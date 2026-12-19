@@ -1135,5 +1135,6 @@
   "Pinned {0} to favorite channels": "{0} favori kanallara sabitlendi",
   "Unpinned {0} from favorite channels": "{0} favori kanallardan kaldırıldı",
   "Pinned": "Sabitlendi",
-  "Favorite": "Favori"
+  "Favorite": "Favori",
+  "Portable mode — fixed folder": "Taşınabilir mod — sabit klasör"
 }

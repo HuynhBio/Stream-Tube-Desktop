@@ -1135,5 +1135,6 @@
   "Pinned {0} to favorite channels": "已将 {0} 置顶到收藏的频道",
   "Unpinned {0} from favorite channels": "已将 {0} 从收藏的频道取消置顶",
   "Pinned": "已置顶",
-  "Favorite": "收藏"
+  "Favorite": "收藏",
+  "Portable mode — fixed folder": "便携模式 — 固定文件夹"
 }

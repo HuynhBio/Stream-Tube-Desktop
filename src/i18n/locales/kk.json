@@ -1135,5 +1135,6 @@
   "Pinned {0} to favorite channels": "{0} таңдаулы арналарға бекітілді",
   "Unpinned {0} from favorite channels": "{0} таңдаулы арналардан босатылды",
   "Pinned": "Бекітілген",
-  "Favorite": "Таңдаулы"
+  "Favorite": "Таңдаулы",
+  "Portable mode — fixed folder": "Портативті режим — бекітілген қалта"
 }

@@ -204,6 +204,10 @@ struct StoredOfflineItem {
 }
 
 pub fn offline_dir() -> PathBuf {
+    // Portable mode (`streamtube.portable` beside exe): locked to `<exe_dir>/offline`.
+    if let Some(root) = store::portable_root_dir() {
+        return root.join("offline");
+    }
     let configured = store::settings_snapshot().offline_dir.clone();
     if configured.trim().is_empty() {
         store::data_dir().join("offline")
@@ -217,21 +221,41 @@ pub fn load_library(cx: &mut App) {
     start_network_ui_watcher(cx);
     let raw = store::kv_get("offline_library").unwrap_or_default();
     let stored: Vec<StoredOfflineItem> = serde_json::from_str(&raw).unwrap_or_default();
+    let cur_dir = offline_dir();
+    let portable = store::is_portable();
     let lib = cx.default_global::<OfflineLibrary>();
     let mut items = lib.items.lock();
     items.clear();
     let mut next = 1u64;
     for s in stored {
-        if !Path::new(&s.path).is_file() {
+        let resolved_path = if Path::new(&s.path).is_file() {
+            s.path
+        } else if portable
+            && let Some(fname) = Path::new(&s.path).file_name()
+            && cur_dir.join(fname).is_file()
+        {
+            cur_dir.join(fname).to_string_lossy().into_owned()
+        } else {
             continue;
-        }
-        let size_bytes = std::fs::metadata(&s.path).map(|m| m.len()).unwrap_or(s.size_bytes);
-        let local_thumb = s.local_thumb.filter(|p| Path::new(p).is_file());
+        };
+        let size_bytes = std::fs::metadata(&resolved_path).map(|m| m.len()).unwrap_or(s.size_bytes);
+        let local_thumb = s.local_thumb.and_then(|p| {
+            if Path::new(&p).is_file() {
+                Some(p)
+            } else if portable
+                && let Some(fname) = Path::new(&p).file_name()
+                && cur_dir.join("thumbs").join(fname).is_file()
+            {
+                Some(cur_dir.join("thumbs").join(fname).to_string_lossy().into_owned())
+            } else {
+                None
+            }
+        });
         items.push(OfflineItem {
             id: next,
             video: s.video,
             quality: s.quality,
-            status: OfflineStatus::Ready(s.path),
+            status: OfflineStatus::Ready(resolved_path),
             progress: 1.0,
             detail: String::new(),
             local_thumb,

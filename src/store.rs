@@ -569,9 +569,22 @@ fn make_private(dir: &std::path::Path) {
 #[cfg(not(unix))]
 fn make_private(_dir: &std::path::Path) {}
 
+/// The executable's directory when `streamtube.portable` sits beside it.
+/// In this portable mode, all config/database files and the locked `offline` folder
+/// live directly inside the executable's directory.
+#[cfg_attr(test, allow(dead_code))]
+pub fn portable_root_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    dir.join("streamtube.portable").is_file().then(|| dir.to_path_buf())
+}
+
+#[cfg_attr(test, allow(dead_code))]
+pub fn is_portable() -> bool {
+    portable_root_dir().is_some()
+}
+
 /// The "Data" folder next to the executable, when a `portable.txt` sits beside it.
-/// (The release zip's `streamtube.portable` only tells the updater how the app
-/// was installed; it doesn't move the profile.)
 #[cfg_attr(test, allow(dead_code))]
 pub fn portable_data_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
@@ -606,9 +619,13 @@ pub fn data_dir() -> PathBuf {
 
 #[cfg(not(test))]
 fn system_data_dir() -> PathBuf {
-    // portable mode (#371): with a portable.txt next to the executable, everything
-    // stays in a "Data" folder beside it, so the folder can move between drives
-    // and computers
+    // portable mode: with `streamtube.portable` next to the executable, all config,
+    // database files, and the locked `offline` directory stay inside the exe folder
+    if let Some(root) = portable_root_dir() {
+        let _ = std::fs::create_dir_all(&root);
+        return root;
+    }
+    // legacy portable mode (#371): with `portable.txt` next to the executable
     if let Some(d) = portable_data_dir() {
         let _ = std::fs::create_dir_all(&d);
         return d;

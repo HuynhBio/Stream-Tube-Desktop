@@ -1135,5 +1135,6 @@
   "Pinned {0} to favorite channels": "Канал {0} закреплён в избранном",
   "Unpinned {0} from favorite channels": "Канал {0} откреплён от избранного",
   "Pinned": "Закреплён",
-  "Favorite": "В избранное"
+  "Favorite": "В избранное",
+  "Portable mode — fixed folder": "Портативный режим — фиксированная папка"
 }
