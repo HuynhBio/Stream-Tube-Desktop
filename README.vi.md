@@ -160,7 +160,7 @@ Stream Tube là một ứng dụng gốc (native) duy nhất: giao diện đư�
 Tải bản phát hành mới nhất tại trang [Releases](https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases).
 Nếu gặp lỗi, vui lòng [mở một issue](https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/issues).
 
-- **Windows 10/11 (64-bit)**: chạy `StreamTube-<version>-setup.exe` (cài cho người dùng hiện tại, không cần quyền quản trị) hoặc giải nén bản portable `StreamTube-<version>-windows-x64.zip` và chạy `streamtube.exe` (đặt file `streamtube.portable` cạnh file thực thi để bật chế độ di động: toàn bộ config, cơ sở dữ liệu và thư mục `offline` cố định đều nằm ngay trong thư mục chứa file thực thi).
+- **Windows 10/11 (64-bit)**: chạy `StreamTube-<version>-setup.exe` (cài cho người dùng hiện tại, không cần quyền quản trị) hoặc giải nén bản portable `StreamTube-<version>-windows-x64.zip` và chạy `streamtube.exe` (đặt file `streamtube.portable` cạnh file thực thi để bật chế độ di động: toàn bộ config/DB lưu gọn trong `config/` và video offline cố định trong `offline/` ngay trong thư mục chứa file thực thi).
 - **Debian, Ubuntu, Mint**:
   ```sh
   sudo apt install ./streamtube_1.0.7_amd64.deb
@@ -198,8 +198,8 @@ Nếu gặp lỗi, vui lòng [mở một issue](https://github.com/Avaneesh-Inam
      touch ./streamtube.portable
      ```
 3. Mở lại Stream Tube. Khi phát hiện file `streamtube.portable`:
-   - Toàn bộ file cấu hình và cơ sở dữ liệu (`settings.json`, `streamtube.db`, `tools/`) được lưu trực tiếp trong thư mục chứa file thực thi (không ghi vào `%APPDATA%` hay `~/.local/share`).
-   - Thư mục lưu video offline được cố định tại `<thư mục file thực thi>/offline` (không thể thay đổi trong Cài đặt) và tự động nhận diện lại đường dẫn khi chép sang ổ đĩa hoặc máy tính khác.
+   - Toàn bộ file cấu hình, cơ sở dữ liệu và công cụ (`settings.json`, `streamtube.db`, `tools/`) được tổ chức gọn trong `<thư mục file thực thi>/config/` (không ghi vào `%APPDATA%` hay `~/.local/share`).
+   - Thư mục lưu video offline được cố định tại `<thư mục file thực thi>/offline/` (không thể thay đổi trong Cài đặt) và tự động nhận diện lại đường dẫn khi chép sang ổ đĩa hoặc máy tính khác.
    - Để tắt chế độ di động và quay về mặc định, chỉ cần xóa hoặc đổi tên file `streamtube.portable`.
 
 ## Biên dịch từ mã nguồn
@@ -221,7 +221,7 @@ File thực thi nằm tại `target\release\streamtube.exe` (chép kèm `libmpv-
 
 ## Nơi lưu trữ dữ liệu
 
-Lịch sử và kênh đăng ký được lưu tại `%APPDATA%\StreamTube\streamtube.db` (Windows) hoặc `~/.local/share/StreamTube/streamtube.db` (Linux), cài đặt nằm trong `settings.json` cùng thư mục. Có thể đổi thư mục dữ liệu bằng biến môi trường `STREAMTUBE_DATA_DIR`. Đặt file `streamtube.portable` cạnh file thực thi (Windows & Linux) để bật chế độ di động: toàn bộ file/thư mục cấu hình và thư mục `offline` cố định sẽ lưu trực tiếp trong thư mục chứa file thực thi (tự động nhận diện lại video offline khi chép sang ổ đĩa hoặc máy khác).
+Lịch sử và kênh đăng ký được lưu tại `%APPDATA%\StreamTube\streamtube.db` (Windows) hoặc `~/.local/share/StreamTube/streamtube.db` (Linux), cài đặt nằm trong `settings.json` cùng thư mục. Có thể đổi thư mục dữ liệu bằng biến môi trường `STREAMTUBE_DATA_DIR`. Đặt file `streamtube.portable` cạnh file thực thi (Windows & Linux) để bật chế độ di động: toàn bộ cấu hình/CSDL lưu gọn trong `<thư mục file thực thi>/config/` và video offline cố định trong `<thư mục file thực thi>/offline/` (tự động nhận diện lại khi chép sang ổ đĩa hoặc máy khác).
 
 ## Cấu trúc dự án
 

@@ -619,11 +619,12 @@ pub fn data_dir() -> PathBuf {
 
 #[cfg(not(test))]
 fn system_data_dir() -> PathBuf {
-    // portable mode: with `streamtube.portable` next to the executable, all config,
-    // database files, and the locked `offline` directory stay inside the exe folder
+    // portable mode: with `streamtube.portable` next to the executable, config & database
+    // live cleanly in `<exe_dir>/config/` and offline videos are locked in `<exe_dir>/offline/`
     if let Some(root) = portable_root_dir() {
-        let _ = std::fs::create_dir_all(&root);
-        return root;
+        let d = root.join("config");
+        let _ = std::fs::create_dir_all(&d);
+        return d;
     }
     // legacy portable mode (#371): with `portable.txt` next to the executable
     if let Some(d) = portable_data_dir() {

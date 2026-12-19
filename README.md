@@ -197,7 +197,7 @@ for future updates. Stream Tube replaces the app files in that folder and
 restarts with the same settings and history.
 To keep settings, history, subscriptions and offline videos right inside the executable's folder (for a USB drive,
 or moving between computers), place a `streamtube.portable` file next to the executable:
-all config/database files stay in the executable's directory and the `offline` video folder is locked inside it
+config and database files are organized in `config/` and the `offline/` video folder is locked beside it
 (with automatic path relocation across drives). A `portable.txt` file is also supported for the legacy `Data` folder layout.
 Older PCs whose graphics driver has no Vulkan support (for example Intel HD 4000)
 work too: the app carries its own Vulkan loader for libmpv and uses it only when
@@ -252,8 +252,8 @@ To run Stream Tube as a fully portable app (for example on a USB drive or across
      touch ./streamtube.portable
      ```
 3. Launch Stream Tube. When `streamtube.portable` is detected:
-   - All configuration and database files (`settings.json`, `streamtube.db`, `tools/`) are stored directly inside the executable's folder instead of `%APPDATA%` or `~/.local/share`.
-   - Offline videos are locked to `<executable folder>/offline` (cannot be changed in Settings) and automatically relocate when moved to another drive or computer.
+   - Configuration, database, and helper tools (`settings.json`, `streamtube.db`, `tools/`) are stored cleanly in `<executable folder>/config/` instead of `%APPDATA%` or `~/.local/share`.
+   - Offline videos are locked to `<executable folder>/offline/` (cannot be changed in Settings) and automatically relocate when moved to another drive or computer.
    - To return to normal mode, simply delete or rename `streamtube.portable`.
 
 ### Verifying a download
@@ -311,9 +311,9 @@ same folder, so they survive updates and signing out. If the database is ever
 damaged, it is rebuilt from what can still be read at the next start, and the
 damaged file is kept beside it. Set `STREAMTUBE_DATA_DIR` to keep everything
 somewhere else. Placing a `streamtube.portable` file next to the executable enables
-portable mode on both Windows and Linux: all config/database files and the locked
-`offline/` video folder stay directly inside the executable's directory (`STREAMTUBE_DATA_DIR`
-wins if set; `portable.txt` is also kept for the legacy `Data/` layout).
+portable mode on both Windows and Linux: config/database files stay organized in
+`<executable folder>/config/` and offline videos are locked in `<executable folder>/offline/`
+(`STREAMTUBE_DATA_DIR` wins if set; `portable.txt` is also kept for the legacy `Data/` layout).
 If you used the app back when it was called Ferrotube, your old data is moved
 over automatically on first launch.
 
