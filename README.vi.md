@@ -52,6 +52,8 @@ Stream Tube là một ứng dụng gốc (native) duy nhất: giao diện đư�
 - Thẻ *Mới tải lên gần đây* trên Trang chủ, hiển thị video mới nhất trong 2 tuần qua
 - Rê chuột vào tiêu đề video trong lưới hoặc danh sách để xem đầy đủ tiêu đề
 - `Ctrl+Click` hoặc click chuột giữa vào video/mục thanh bên để mở trong tab nền; hỗ trợ `Ctrl+Tab`, `Ctrl+1…9`, `Ctrl+T` mở tab mới và `Ctrl+W` đóng tab
+- **Đa cửa sổ & quản lý tab kiểu trình duyệt**: mở nhiều cửa sổ Stream Tube độc lập (`Ctrl+N`, nút trên thanh tiêu đề hoặc tham số `--new-window`), mỗi cửa sổ có trình phát riêng. Hỗ trợ kéo-thả tab mượt như trình duyệt: kéo để sắp xếp trực tiếp trên thanh tab, kéo tab ra ngoài để tách thành cửa sổ mới ngay tại vị trí thả, hoặc kéo sang cửa sổ khác (hiện thanh chỉ báo đúng vị trí chèn) để gộp tab vào bất kỳ vị trí nào — duy trì nguyên trạng thái trang và video đang phát mà không cần tải lại, đồng thời tự động đóng cửa sổ nguồn khi chỉ còn 1 tab (cũng có sẵn *Chuyển tab sang cửa sổ mới* / *Gộp tất cả cửa sổ* trong menu chuột phải tab)
+- **Tab ẩn danh không đăng nhập**: mở tab ẩn danh tách biệt (`Ctrl+Shift+N`, nút ẩn danh trên thanh tiêu đề/thanh tab hoặc *Mở trong tab ẩn danh* ở menu chuột phải) để duyệt và xem video không dùng tài khoản Google, không lưu lịch sử xem/tìm kiếm mà vẫn giữ nguyên phiên đăng nhập ở các tab thường
 - Nút Quay lại / Tiến tới trên thanh tiêu đề và nút chuột tiến/lùi đều hoạt động
 - Hỗ trợ phát và tải video YouTube Kids như bình thường
 - Khôi phục chú thích (annotations) cổ điển của YouTube từ kho lưu trữ (có thể tắt trong *Cài đặt → Tính năng cao cấp* hoặc menu bánh răng trình phát)
@@ -66,7 +68,7 @@ Stream Tube là một ứng dụng gốc (native) duy nhất: giao diện đư�
 - Chế độ **Âm nhạc** kiểu YouTube Music với thanh phát phía dưới mọi trang và góc nhìn *Đang phát*
 - **Phát qua mạng LAN (Cast over LAN)**: chia sẻ liên kết tạm trên điện thoại cùng mạng để gửi link YouTube phát trên máy tính
 - **Phát độc lập trên từng tab**: phát tối đa 3 tab cùng lúc với hàng đợi riêng
-- **Phát trực tiếp (Live stream)** kèm khung trò chuyện trực tiếp (Tin nhắn hàng đầu hoặc Tất cả) và gửi bình luận khi đã đăng nhập
+- **Phát trực tiếp (Live stream)** hỗ trợ chọn độ phân giải cụ thể (tách đầy đủ các mức chất lượng HLS bên cạnh *Tự động*), kèm khung trò chuyện trực tiếp (Tin nhắn hàng đầu hoặc Tất cả) và gửi bình luận khi đã đăng nhập
 - Trình phát **Shorts** dạng dọc tự chuyển video tiếp theo, hỗ trợ bình luận, phản hồi và nút tải xuống ngay trên trình phát
 - Nhấn giữ phím `Space` hoặc nhấn giữ vào video để phát tốc độ 2x; dùng `+`/`-` hoặc `>`/`<` để tăng/giảm tốc độ mỗi 0.25x
 - Xem trước khi rê chuột lên ảnh thu nhỏ (có thanh tua)

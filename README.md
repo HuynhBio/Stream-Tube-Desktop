@@ -56,6 +56,8 @@ goes through libmpv, so it starts fast and scrolls smoothly even with big feeds.
 - A *Recently uploaded* chip on Home, like youtube.com's: videos from your Home feed and subscriptions uploaded in the last two weeks, newest first
 - Hover a video title in a grid or list to read the full title
 - Ctrl+click a link, or middle-click a video or a sidebar item, to open it in a background tab. A video's menu also has *Open in new tab*. Switch with Ctrl+Tab, Ctrl+1…9 or a click. Ctrl+T or the + button in the top bar opens a new tab. Ctrl+W or a middle click on the tab closes it.
+- **Multi-window & browser-style tab management**: open multiple independent windows (`Ctrl+N`, the top bar button, or `--new-window`), each with its own player. Drag tabs to live-reorder them in the tab bar, drag a tab out to detach it into a new window at the drop position, or drag a tab onto another window (with a live insertion indicator) to merge it at any position — preserving live page state and active video playback without reloading, and automatically closing single-tab source windows after merging (also available via the tab right-click menu: *Move tab to new window* and *Merge all windows*).
+- **Incognito tabs (not signed in)**: open an isolated Incognito tab (`Ctrl+Shift+N`, the incognito button on the top/tab bar, or *Open in incognito tab* in context menus) to browse and watch without your Google account and without recording watch or search history, while keeping your signed-in session untouched in normal tabs.
 - Back and Forward buttons in the top bar, and your mouse's back and forward buttons work too
 - Videos made for kids (YouTube Kids) play and download like any other video
 - Old video annotations are back: notes, speech bubbles and clickable links from YouTube's annotation archive, drawn over the video where they used to be (turn them off in *Settings → Premium features* or from the player's gear menu)
@@ -75,7 +77,7 @@ goes through libmpv, so it starts fast and scrolls smoothly even with big feeds.
 - On Windows, *Settings → General → Minimize to tray* keeps Stream Tube in the notification area when you minimize or close the window. Use the tray icon to reopen or quit the app.
 - Start *Cast over LAN* in Settings and open the temporary link on a phone on the same trusted network. If the desktop has more than one local address, choose the one on your phone's network. Paste a YouTube video link to play it on the desktop.
 - Turn on *Independent tab playback* and restart Stream Tube to play up to three tabs at once. Each tab keeps its own queue. Background tabs play audio, and a tab with a floating picture-in-picture window keeps showing video there.
-- Live streams with live chat (Top chat or every message), and chatting when signed in
+- Live streams with selectable video quality (full HLS variant resolution picker in addition to *Auto*), live chat (Top chat or every message), and chatting when signed in
 - Shorts in a vertical player that moves to the next one by itself, or open them in the regular player. Shorts comments work like a video's: replies open as threads, and you can like, reply and post comments there too
 - Hold Space or press and hold the main video to play at 2x
 - Press `+` / `-` or `>` / `<` to move to the next or previous 0.25x playback speed step
