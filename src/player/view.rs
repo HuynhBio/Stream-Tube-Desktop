@@ -327,6 +327,7 @@ enum Menu {
     Quality,
     Speed,
     Captions,
+    SubTranslateLang,
     Audio,
     Equalizer,
     Aspect,
@@ -1347,6 +1348,91 @@ impl Render for PlayerView {
                             ),
                     ),
             );
+        }
+
+        // Real-time translated subtitle overlay
+        {
+            let pl = self.player.read(cx);
+            if settings.sub_translate
+                && !crate::offline::is_network_offline()
+                && pl.caption.is_some()
+                && !pl.sub_text.is_empty()
+            {
+                let big = !self.pip && (ui.fullscreen || ui.windowed);
+                let scale = if big { 1.35 } else { 1.0 };
+                let main_px = (settings.caption_size as f32 * 0.45 * scale).clamp(13.0, 44.0);
+                let orig_px = (main_px * 0.76).clamp(11.0, 32.0);
+                let text_col = Hsla::from(rgb(settings.caption_color))
+                    .opacity((settings.caption_opacity as f32 / 100.0).clamp(0.15, 1.0));
+                let bg_alpha = if settings.caption_background {
+                    (settings.caption_bg_opacity as f32 / 100.0).clamp(0.2, 0.95)
+                } else {
+                    0.72
+                };
+                let bg_col = Hsla::from(rgb(settings.caption_bg_color)).opacity(bg_alpha);
+                let orig = pl.sub_text.clone();
+                let translated = pl.sub_translated.clone();
+                let bilingual = settings.sub_bilingual;
+                let align = settings.caption_align.as_str();
+                let mut box_el = div()
+                    .max_w(relative(0.84))
+                    .px_3p5()
+                    .py_1p5()
+                    .rounded_lg()
+                    .bg(bg_col)
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_0p5()
+                    .text_center();
+                if bilingual {
+                    box_el = box_el.child(
+                        div()
+                            .text_size(px(orig_px))
+                            .text_color(text_col.opacity(0.75))
+                            .child(orig),
+                    );
+                    if let Some(tr) = translated {
+                        box_el = box_el.child(
+                            div()
+                                .text_size(px(main_px))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(text_col)
+                                .child(tr),
+                        );
+                    }
+                } else if let Some(tr) = translated {
+                    box_el = box_el.child(
+                        div()
+                            .text_size(px(main_px))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(text_col)
+                            .child(tr),
+                    );
+                } else {
+                    box_el = box_el.child(
+                        div()
+                            .text_size(px(main_px))
+                            .text_color(text_col.opacity(0.65))
+                            .child(orig),
+                    );
+                }
+                let row = div()
+                    .id("sub-translate-overlay")
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom(px(if show { 78. } else { 24. }))
+                    .px_8()
+                    .flex()
+                    .map(|d| match align {
+                        "left" => d.justify_start(),
+                        "right" => d.justify_end(),
+                        _ => d.justify_center(),
+                    })
+                    .child(box_el);
+                root = root.child(row);
+            }
         }
 
         // SponsorBlock prompt / highlight
@@ -3308,12 +3394,76 @@ impl PlayerView {
                 let cur = pl.caption;
                 let tracks = pl.streams.as_ref().map(|s| s.captions.clone()).unwrap_or_default();
                 let auto_label = translate(" (auto-generated)");
+                let s_sub = store::settings_snapshot();
+                let rt_on = s_sub.sub_translate;
+                let bilingual = s_sub.sub_bilingual;
                 panel = panel
                     .child(header("Subtitles/CC", Menu::Main, cx))
                     .child(row("cap-opts".into(), Some("settings"), translate("Options").into(), Some(String::new()), false).on_click(cx.listener(|t, _, _, cx| {
                         t.menu = Some(Menu::CaptionOptions);
                         cx.notify();
                     })))
+                    .when(!crate::offline::is_network_offline(), |d| {
+                        let (_, raw_lang) = crate::api::translate::configured_sub_target();
+                        let lang_label = translate(raw_lang).to_string();
+                        d.child(
+                            row(
+                                "cap-rt-tr".into(),
+                                Some("globe"),
+                                translate("Real-time translate").into(),
+                                Some(translate(if rt_on { "On" } else { "Off" }).into()),
+                                false,
+                            )
+                            .on_click(cx.listener(move |t, _, _, cx| {
+                                t.player.update(cx, |p, cx| p.set_sub_translate(!rt_on, cx));
+                                cx.notify();
+                            })),
+                        )
+                        .when(rt_on, |d| {
+                            let is_bing = s_sub.sub_translate_engine == "bing";
+                            let eng_label = if is_bing { "Bing" } else { "Google" };
+                            d.child(
+                                row(
+                                    "cap-tr-lang".into(),
+                                    None,
+                                    translate("Subtitle translation language").into(),
+                                    Some(lang_label),
+                                    false,
+                                )
+                                .on_click(cx.listener(|t, _, _, cx| {
+                                    t.menu = Some(Menu::SubTranslateLang);
+                                    cx.notify();
+                                })),
+                            )
+                            .child(
+                                row(
+                                    "cap-tr-engine".into(),
+                                    None,
+                                    translate("Subtitle translation engine").into(),
+                                    Some(eng_label.to_string()),
+                                    false,
+                                )
+                                .on_click(cx.listener(move |t, _, _, cx| {
+                                    let next = if is_bing { "google" } else { "bing" };
+                                    t.player.update(cx, |p, cx| p.set_sub_translate_engine(next.to_string(), cx));
+                                    cx.notify();
+                                })),
+                            )
+                            .child(
+                                row(
+                                    "cap-bilingual".into(),
+                                    None,
+                                    translate("Bilingual subtitles").into(),
+                                    Some(translate(if bilingual { "On" } else { "Off" }).into()),
+                                    bilingual,
+                                )
+                                .on_click(cx.listener(move |t, _, _, cx| {
+                                    t.player.update(cx, |p, cx| p.set_sub_bilingual(!bilingual, cx));
+                                    cx.notify();
+                                })),
+                            )
+                        })
+                    })
                     .child(
                     row("cap-off".into(), None, translate("Off").into(), None, cur.is_none()).on_click(cx.listener(|t, _, _, cx| {
                         t.menu = None;
@@ -3327,6 +3477,27 @@ impl PlayerView {
                                 t.menu = None;
                                 t.player.update(cx, |p, cx| p.set_caption(Some(i), cx));
                             })),
+                    );
+                }
+            }
+            Menu::SubTranslateLang => {
+                let cur_cfg = store::settings_snapshot().sub_translate_lang.clone();
+                panel = panel.child(header("Subtitle translation language", Menu::Captions, cx));
+                for &(code, name) in crate::locale::translation_languages() {
+                    let active = cur_cfg == code || (cur_cfg.is_empty() && code == crate::locale::AUTO_TRANSLATE_LANG);
+                    panel = panel.child(
+                        row(
+                            SharedString::from(format!("sub-trl-{code}")),
+                            None,
+                            translate(name).to_string(),
+                            None,
+                            active,
+                        )
+                        .on_click(cx.listener(move |t, _, _, cx| {
+                            t.menu = Some(Menu::Captions);
+                            t.player.update(cx, |p, cx| p.set_sub_translate_lang(code.to_string(), cx));
+                            cx.notify();
+                        })),
                     );
                 }
             }

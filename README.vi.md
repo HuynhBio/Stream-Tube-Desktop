@@ -74,7 +74,12 @@ Stream Tube là một ứng dụng gốc (native) duy nhất: giao diện đư�
 - **Nhận diện nhạc trong video hoàn toàn miễn phí** (không cần API key): tự động hiển thị thẻ *Nhạc trong video này* từ YouTube Content ID ngay dưới phần mô tả khi có, kết hợp nút **Nhận diện nhạc** trực tiếp trên thanh điều khiển trình phát giúp ghi mẫu âm thanh 12 giây qua FFmpeg (tự động thử đa cửa sổ và dự phòng nhiều luồng âm thanh) và tạo dấu vân tay âm thanh Shazam v2 thuần Rust để nhận diện bài hát đang phát, hiện thẻ nổi kèm ảnh bìa, tên album, nút tìm nhanh trên YouTube và sao chép tên bài hát
 - Tua từng khung hình bằng `,` / `.` khi đang tạm dừng
 - Bình luận sắp xếp theo Hàng đầu, Theo thời gian hoặc Mới nhất; hỗ trợ ảnh động GIF, nhãn dán, emoji kênh, trả lời theo nhánh, thích và đăng bình luận
-- **Dịch bình luận / Xem bản gốc**: dịch nhanh bất kỳ bình luận hoặc phản hồi nào (trên cả trang xem video và Shorts) sang ngôn ngữ giao diện hiện tại và chuyển qua lại với bản gốc tức thì, giữ nguyên mốc thời gian, liên kết và emoji kênh
+- **Bộ công cụ dịch miễn phí tích hợp sẵn** (Google Translate & Microsoft / Bing, tự động chuyển dự phòng khi lỗi):
+  - **Dịch phụ đề video theo thời gian thực**, hỗ trợ chế độ **phụ đề song ngữ** (hiện bản gốc phía trên bản dịch) cùng **ngôn ngữ đích** và **bộ dịch tách riêng** với dịch chung, bật/tắt trong menu Phụ đề/CC hoặc *Cài đặt → Phát lại*
+  - **Dịch từng tin nhắn trò chuyện trực tiếp (Live chat) khi cần**: di chuột vào bất kỳ tin nhắn nào trong khung Live chat để dịch riêng tin nhắn đó (hỗ trợ ngôn ngữ đích, bộ dịch và chế độ song ngữ tách riêng)
+  - Dịch **bình luận**, **phản hồi** và **mô tả video** trong một chạm và chuyển qua lại với bản gốc tức thì (giữ nguyên mốc thời gian, liên kết và emoji kênh)
+  - Bôi đen bất kỳ đoạn văn bản nào và chuột phải để dịch nhanh trong cửa sổ nổi góc trên bên phải
+  - Tùy chọn **ngôn ngữ đích độc lập** (không phụ thuộc ngôn ngữ giao diện) và **bộ dịch** trong *Cài đặt → Chung* hoặc nút quả địa cầu trên thanh tiêu đề
 - **Tùy chỉnh phím tắt (*Cài đặt → Phím tắt*)**: cho phép đổi phím tắt cho phát/tạm dừng, tua, âm lượng, phụ đề, toàn màn hình, chế độ rạp, PiP, xoay video, lặp A-B, chọn ô tìm kiếm và hàng đợi, tự phát hiện trùng phím, đặt lại mặc định và tự cập nhật gợi ý phím tắt trên các nút điều khiển
 - Phản hồi trực quan ngay trên khung video khi bấm phím tắt
 - "Mở bằng trình phát ngoài" (VLC, mpv hoặc trình phát mặc định) và tiếp tục từ đúng vị trí đang xem
@@ -118,7 +123,7 @@ Stream Tube là một ứng dụng gốc (native) duy nhất: giao diện đư�
 - Có sẵn tùy chọn *MP4 (H.264 + AAC, 1080p)* tương thích cao với TV và đầu phát cũ
 - Tải bản ghi lời thoại (`.txt`) hoặc phụ đề có mốc thời gian (`.srt`)
 - Tự động dự phòng bộ tải tích hợp (360p/720p hoặc âm thanh) khi chưa có `yt-dlp`
-- Hỗ trợ tải sẵn `yt-dlp` và `FFmpeg` ngay trong ứng dụng trên Windows và Linux (*Cài đặt → Tải xuống*)
+- Hỗ trợ tải sẵn `yt-dlp` và `FFmpeg` ngay trong ứng dụng trên Windows và Linux (*Cài đặt → Tải xuống*) hoặc tùy chỉnh đường dẫn riêng (tự ưu tiên thư mục file thực thi ở chế độ di động và ưu tiên hệ thống ở chế độ thường)
 
 **Mở từ trình duyệt & Mạng**
 - [Userscript Stream Tube](userscript/stream-tube.user.js) thêm nút *Open in Stream Tube* (hoặc `Alt+S`) trên youtube.com

@@ -110,6 +110,12 @@ pub struct Player {
     /// when the ambient colour last changed (see `MpvEvent::Frame`)
     ambient_at: std::time::Instant,
     pub caption: Option<usize>,
+    /// Live subtitle text reported by mpv (`sub-text`), used for real-time translation.
+    pub sub_text: String,
+    /// Translated version of `sub_text` when real-time subtitle translation is active.
+    pub sub_translated: Option<String>,
+    sub_translate_serial: u64,
+    sub_translate_cache: std::collections::HashMap<(String, &'static str, String), String>,
     pub queue: Vec<VideoItem>,
     pub queue_pos: Option<usize>,
     pub(crate) autoplay_next: Option<VideoItem>,
@@ -331,6 +337,10 @@ impl Player {
             muted_by_sb: false,
             ambient_at: std::time::Instant::now(),
             caption: None,
+            sub_text: String::new(),
+            sub_translated: None,
+            sub_translate_serial: 0,
+            sub_translate_cache: std::collections::HashMap::new(),
             queue: Vec::new(),
             queue_pos: None,
             autoplay_next: None,
@@ -815,6 +825,7 @@ impl Player {
                     ("mute", PropValue::Flag(m)) if !self.muted_by_sb => self.muted = m,
                     ("dwidth", PropValue::Double(w)) => self.video_size.0 = w,
                     ("dheight", PropValue::Double(h)) => self.video_size.1 = h,
+                    ("sub-text", PropValue::Str(raw)) => self.on_sub_text(raw, cx),
                     _ => {}
                 }
                 if !quiet {
@@ -1289,6 +1300,10 @@ impl Player {
         self.channel_id = video.channel_id.clone();
         self.audio_track = None;
         self.offline_path = None;
+        self.sub_text.clear();
+        self.sub_translated = None;
+        self.sub_translate_serial += 1;
+        self.sub_translate_cache.clear();
         if let Some(old) = self.frame.take() {
             cx.drop_image(old, None);
         }
@@ -1759,6 +1774,18 @@ impl Player {
     fn apply_caption_style(&self) {
         let Some(mpv) = &self.mpv else { return };
         let s = store::settings_snapshot();
+        // When real-time subtitle translation is active, keep mpv decoding subtitles
+        // (so `sub-text` updates live) while hiding mpv's own rendered text via
+        // transparent colors so our GPUI overlay draws the translated/bilingual text.
+        if s.sub_translate && self.caption.is_some() && !crate::offline::is_network_offline() {
+            mpv.set("sub-color", "#00FFFFFF");
+            mpv.set("sub-border-color", "#00000000");
+            mpv.set("sub-shadow-color", "#00000000");
+            mpv.set("sub-back-color", "#00000000");
+            mpv.set("sub-border-size", "0");
+            mpv.set("sub-shadow-offset", "0");
+            return;
+        }
         mpv.set("sub-font-size", &s.caption_size.clamp(CAPTION_SIZE_MIN, CAPTION_SIZE_MAX).to_string());
         mpv.set("sub-font", caption_font(&s.caption_font));
         mpv.set("sub-bold", "no");
@@ -1838,6 +1865,11 @@ impl Player {
                 self.caption = None;
                 self.apply_caption();
             }
+            if s.sub_translate && !self.sub_text.is_empty() {
+                self.retranslate_active_sub(cx);
+            } else if !s.sub_translate {
+                self.sub_translated = None;
+            }
         }
         cx.notify();
     }
@@ -1863,6 +1895,9 @@ impl Player {
 
     pub fn set_caption(&mut self, idx: Option<usize>, cx: &mut Context<Self>) {
         self.caption = idx;
+        self.sub_text.clear();
+        self.sub_translated = None;
+        self.sub_translate_serial += 1;
         self.apply_caption();
         if let Some(i) = idx {
             if let Some(c) = self.streams.as_ref().and_then(|s| s.captions.get(i)) {
@@ -1876,6 +1911,116 @@ impl Player {
             store::update_settings(|s| s.captions_enabled = false);
         }
         cx.notify();
+    }
+
+    fn on_sub_text(&mut self, raw: String, cx: &mut Context<Self>) {
+        let cleaned = raw.trim().to_string();
+        if cleaned == self.sub_text {
+            return;
+        }
+        self.sub_text = cleaned;
+        self.sub_translated = None;
+        self.sub_translate_serial += 1;
+        if self.sub_text.is_empty()
+            || !store::settings_snapshot().sub_translate
+            || crate::offline::is_network_offline()
+        {
+            return;
+        }
+        self.translate_current_sub(cx);
+    }
+
+    fn translate_current_sub(&mut self, cx: &mut Context<Self>) {
+        let text = self.sub_text.clone();
+        if text.is_empty() || crate::offline::is_network_offline() {
+            self.sub_translated = None;
+            return;
+        }
+        if !crate::api::translate::is_translatable(&text) {
+            self.sub_translated = Some(text);
+            return;
+        }
+        let (target_code, _) = crate::api::translate::configured_sub_target();
+        let engine = store::settings_snapshot().sub_translate_engine.clone();
+        let key = (text.clone(), target_code, engine.clone());
+        if let Some(cached) = self.sub_translate_cache.get(&key) {
+            self.sub_translated = Some(cached.clone());
+            return;
+        }
+        self.sub_translate_serial += 1;
+        let serial = self.sub_translate_serial;
+        cx.spawn(async move |this, cx| {
+            let res = blocking(move || crate::api::translate::translate_with_engine(&text, target_code, &engine)).await;
+            let _ = this.update(cx, |p, cx| {
+                if let Ok(tr) = res {
+                    if p.sub_translate_cache.len() >= 512 {
+                        p.sub_translate_cache.clear();
+                    }
+                    p.sub_translate_cache.insert(key, tr.clone());
+                    if p.sub_translate_serial == serial {
+                        p.sub_translated = Some(tr);
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Toggles real-time subtitle translation on or off. Turning it on also enables
+    /// captions automatically if the video has any and captions were off.
+    pub fn set_sub_translate(&mut self, on: bool, cx: &mut Context<Self>) {
+        store::update_settings(|s| s.sub_translate = on);
+        if on && self.caption.is_none() {
+            let lang = store::settings_snapshot().captions_lang.clone();
+            let next = self
+                .streams
+                .as_ref()
+                .and_then(|i| pick_caption(i, &lang).or_else(|| (!i.captions.is_empty()).then_some(0)));
+            if next.is_some() {
+                self.caption = next;
+                self.apply_caption();
+                store::update_settings(|s| s.captions_enabled = true);
+            }
+        }
+        self.apply_caption_style();
+        if on {
+            if let Some(mpv) = &self.mpv
+                && self.sub_text.is_empty()
+                && let Some(cur) = mpv.get_string("sub-text")
+            {
+                self.sub_text = cur.trim().to_string();
+            }
+            self.translate_current_sub(cx);
+        } else {
+            self.sub_translated = None;
+            self.sub_translate_serial += 1;
+        }
+        cx.notify();
+    }
+
+    pub fn set_sub_bilingual(&mut self, on: bool, cx: &mut Context<Self>) {
+        store::update_settings(|s| s.sub_bilingual = on);
+        cx.notify();
+    }
+
+    pub fn set_sub_translate_lang(&mut self, code: String, cx: &mut Context<Self>) {
+        store::update_settings(|s| s.sub_translate_lang = code);
+        self.retranslate_active_sub(cx);
+    }
+
+    pub fn set_sub_translate_engine(&mut self, engine: String, cx: &mut Context<Self>) {
+        store::update_settings(|s| s.sub_translate_engine = engine);
+        self.retranslate_active_sub(cx);
+    }
+
+    /// Re-translates the currently active subtitle line (e.g. after changing translation language or engine).
+    pub fn retranslate_active_sub(&mut self, cx: &mut Context<Self>) {
+        if store::settings_snapshot().sub_translate && !self.sub_text.is_empty() {
+            self.sub_translated = None;
+            self.translate_current_sub(cx);
+            cx.notify();
+        }
     }
 
     /// Toggles captions on/off (for the `C` shortcut) without overwriting `captions_lang`

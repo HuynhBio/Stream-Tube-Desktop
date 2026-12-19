@@ -84,7 +84,12 @@ goes through libmpv, so it starts fast and scrolls smoothly even with big feeds.
 - **Free in-player music recognition** (no API key required): automatically displays YouTube's *Music in this video* Content ID card below the description when available, plus a **Recognize music** button right on the player control bar that captures a 12-second audio sample via FFmpeg (with multi-window matching and multi-stream fallback) and identifies the currently playing song using pure-Rust Shazam v2 acoustic fingerprinting, showing a floating result card with cover art, album, quick YouTube search, and one-click copy
 - Step one frame at a time with `,` or `.` while paused, or with Previous frame and Next frame in the player's right-click menu
 - Comments sorted by Top, Timed or Newest. *Timed* works like youtube.com: comments that mention a moment of the video appear as playback reaches it
-- **Translate comments / Show original**: translate any comment or reply (on watch pages and Shorts) into your current app language in one click and toggle back to the original text instantly, preserving timestamps, links and channel emojis
+- **Built-in free translation** (Google Translate & Microsoft / Bing with automatic fallback):
+  - **Real-time video subtitle translation** with optional **bilingual subtitles** (original above translation) and its own independent **target language** and **translation engine**, toggled from the Subtitles/CC menu or *Settings → Player*
+  - **On-demand live chat translation**: hover any live stream chat message to translate it individually (with its own independent target language, translation engine, and bilingual mode)
+  - Translate **comments**, **replies**, and **video descriptions** in one click and toggle back to the original text instantly (preserving timestamps, links, and channel emojis)
+  - Highlight any text and right-click to translate it in a floating top-right popup
+  - Choose an independent **target language** (separate from the app language) and **translation engine** from *Settings → General* or the quick-translate globe button on the top bar
 - Comments show animated GIFs, stickers and channel emojis, and replies are drawn as threads, with answers to a reply nested under it. Long comments and channel descriptions are shortened with *Read more* / *Show more*
 - Post comments and replies, and like comments, under videos and in Shorts. This uses a connected browser session: the *Connect to post comments* button in the comments sets one up
 - Customizable keyboard shortcuts in *Settings → Keyboard shortcuts* for playback, seek, volume, captions, fullscreen, theater, picture-in-picture, rotation, A-B repeat, search focus and the queue, with live tooltips on player buttons. Z changes the aspect ratio and Ctrl+←/→ changes chapters. Playback letter keys also work with the Russian layout.
@@ -133,7 +138,7 @@ goes through libmpv, so it starts fast and scrolls smoothly even with big feeds.
 - Pick *MP4 (H.264 + AAC, 1080p)* in the Download menu, or as the default in *Settings → Downloads*, for files that TVs and older players can open
 - Save a transcript as plain text (.txt) or timestamped subtitles (.srt) from the Download menu. A single caption track downloads immediately. If several tracks are available, choose the language; automatically generated tracks are labeled in the picker.
 - Without yt-dlp it falls back to the built-in downloader (360p/720p or audio)
-- yt-dlp and FFmpeg can be fetched from inside the app, on Windows and Linux (*Settings → Downloads*), with a progress bar, so nothing has to be installed by hand
+- yt-dlp and FFmpeg can be fetched from inside the app on Windows and Linux (*Settings → Downloads*) with a progress bar, or pointed to custom paths (prioritizing the executable folder in portable mode and system `PATH` in normal mode)
 
 **Open from the browser**
 - The [Stream Tube userscript](userscript/stream-tube.user.js) adds an *Open in Stream Tube* button to youtube.com (or press Alt+S). The video continues in the app from where you were. Install it with Tampermonkey or Violentmonkey; it can also send every video to the app by itself

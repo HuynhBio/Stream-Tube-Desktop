@@ -5,7 +5,7 @@ use crate::api::services::{self, Votes};
 use crate::api::types::*;
 use crate::player::controller::{Player, PlayerEvent, player};
 use crate::store;
-use crate::ui::app::{Route, UiState, navigate, open_in_new_tab, open_menu};
+use crate::ui::app::{MenuItem, Route, UiState, navigate, open_in_new_tab, open_menu};
 use crate::ui::cards::*;
 use crate::ui::widgets::*;
 use crate::ui::*;
@@ -24,6 +24,12 @@ struct LiveChat {
     /// bumped to stop the running poll loop when switching views
     generation: u64,
     sending: bool,
+    /// cached translations keyed by (trimmed_source, target_code, engine)
+    translations: HashMap<(String, &'static str, String), String>,
+    /// keys currently being translated in a background batch
+    in_flight: HashSet<(String, &'static str, String)>,
+    /// message keys manually toggled for on-demand translation when auto-translate is off
+    manual_translated: HashSet<String>,
     input: Entity<InputState>,
     scroll: ScrollHandle,
     _input_sub: Subscription,
@@ -269,6 +275,9 @@ impl WatchPage {
             hidden: false,
             generation: 0,
             sending: false,
+            translations: HashMap::new(),
+            in_flight: HashSet::new(),
+            manual_translated: HashSet::new(),
             input,
             scroll: ScrollHandle::new(),
             _input_sub: sub,
@@ -281,6 +290,8 @@ impl WatchPage {
         let Some(chat) = &mut self.chat else { return };
         chat.generation += 1;
         chat.messages.clear();
+        chat.in_flight.clear();
+        chat.manual_translated.clear();
         chat.error = None;
         let generation = chat.generation;
         let mut token = if chat.top { top_tok } else { all_tok };
@@ -340,6 +351,58 @@ impl WatchPage {
                 }
                 cx.background_executor().timer(std::time::Duration::from_millis(wait)).await;
             }
+        })
+        .detach();
+    }
+
+    /// Toggles on-demand translation for a single live chat message using the Live chat
+    /// target language and engine.
+    fn toggle_chat_message_translate(&mut self, msg_key: String, text: String, cx: &mut Context<Self>) {
+        if crate::offline::is_network_offline() {
+            return;
+        }
+        let Some(chat) = &mut self.chat else { return };
+        if chat.manual_translated.remove(&msg_key) {
+            cx.notify();
+            return;
+        }
+        let src = text.trim().to_string();
+        if !crate::api::translate::is_translatable(&src) {
+            return;
+        }
+        chat.manual_translated.insert(msg_key.clone());
+        let (target_code, _) = crate::api::translate::configured_chat_target();
+        let engine = store::settings_snapshot().chat_translate_engine.clone();
+        let key = (src.clone(), target_code, engine.clone());
+        if chat.translations.contains_key(&key) || chat.in_flight.contains(&key) {
+            cx.notify();
+            return;
+        }
+        chat.in_flight.insert(key.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let src_run = src.clone();
+            let eng_run = engine.clone();
+            let res = blocking(move || crate::api::translate::translate_with_engine(&src_run, target_code, &eng_run)).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(chat) = &mut this.chat else { return };
+                chat.in_flight.remove(&key);
+                match res {
+                    Ok(tr) => {
+                        if chat.translations.len() >= 512 {
+                            chat.translations.clear();
+                        }
+                        if !tr.trim().is_empty() {
+                            chat.translations.insert(key, tr);
+                        }
+                    }
+                    Err(e) => {
+                        chat.manual_translated.remove(&msg_key);
+                        toast(cx, crate::ui::friendly_error(&e.to_string()));
+                    }
+                }
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -407,6 +470,76 @@ impl WatchPage {
                         this.start_chat(cx);
                     }
             })))
+            .when(!crate::offline::is_network_offline(), |d| {
+                let s_chat = store::settings_snapshot();
+                let (_, raw_lang) = crate::api::translate::configured_chat_target();
+                let eng_label = crate::api::translate::ENGINES
+                    .iter()
+                    .find(|&&(k, _)| k == s_chat.chat_translate_engine)
+                    .map(|&(_, l)| l)
+                    .unwrap_or("Google Translate");
+                let tip = format!("{}: {} · {}", translate("Live chat translation"), translate(raw_lang), eng_label);
+                let page_weak = cx.entity().downgrade();
+                d.child(
+                    icon_button("chat-tr-btn", "globe", cx)
+                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                        .on_click(move |ev: &ClickEvent, window, cx| {
+                            let s = store::settings_snapshot();
+                            let bi = s.chat_bilingual;
+                            let cur_eng = s.chat_translate_engine.clone();
+                            let cur_lang = s.chat_translate_lang.clone();
+                            let pw_bi = page_weak.clone();
+                            let mut items = vec![MenuItem::new(
+                                if bi { "check" } else { "languages" },
+                                format!(
+                                    "{}: {}",
+                                    translate("Bilingual live chat"),
+                                    translate(if bi { "On" } else { "Off" })
+                                ),
+                                move |_, cx| {
+                                    store::update_settings(|s| s.chat_bilingual = !bi);
+                                    if let Some(page) = pw_bi.upgrade() {
+                                        page.update(cx, |_, cx| cx.notify());
+                                    }
+                                    cx.refresh_windows();
+                                },
+                            )];
+                            for (idx, &(code, label)) in crate::api::translate::ENGINES.iter().enumerate() {
+                                let active = cur_eng == code || (cur_eng.is_empty() && code == "google");
+                                let pw = page_weak.clone();
+                                let item = MenuItem::new(
+                                    if active { "check" } else { "settings" },
+                                    label,
+                                    move |_, cx| {
+                                        store::update_settings(|s| s.chat_translate_engine = code.to_string());
+                                        if let Some(page) = pw.upgrade() {
+                                            page.update(cx, |_, cx| cx.notify());
+                                        }
+                                        cx.refresh_windows();
+                                    },
+                                );
+                                items.push(if idx == 0 { item.divider(true) } else { item });
+                            }
+                            for (idx, &(code, name)) in crate::locale::translation_languages().iter().enumerate() {
+                                let active = cur_lang == code || (cur_lang.is_empty() && code == crate::locale::AUTO_TRANSLATE_LANG);
+                                let pw = page_weak.clone();
+                                let item = MenuItem::new(
+                                    if active { "check" } else { "globe" },
+                                    translate(name),
+                                    move |_, cx| {
+                                        store::update_settings(|s| s.chat_translate_lang = code.to_string());
+                                        if let Some(page) = pw.upgrade() {
+                                            page.update(cx, |_, cx| cx.notify());
+                                        }
+                                        cx.refresh_windows();
+                                    },
+                                );
+                                items.push(if idx == 0 { item.divider(true) } else { item });
+                            }
+                            open_menu(ev.position(), items, window, cx);
+                        }),
+                )
+            })
             .child(
                 icon_button("chat-hide", if chat.hidden { "chevron-down" } else { "chevron-up" }, cx)
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -444,6 +577,12 @@ impl WatchPage {
             let status = chat.error.as_deref().unwrap_or("Loading chat…");
             list = list.child(div().py_6().flex().justify_center().text_sm().text_color(p.text2).child(translate(status).to_string()));
         }
+        let chat_settings = store::settings_snapshot();
+        let net_online = !crate::offline::is_network_offline();
+        let chat_bilingual = chat_settings.chat_bilingual;
+        let (chat_target_code, chat_target_raw) = crate::api::translate::configured_chat_target();
+        let chat_target_name = translate(chat_target_raw).to_string();
+        let chat_engine = chat_settings.chat_translate_engine.clone();
         for (i, m) in chat.messages.iter().enumerate() {
             let name_color = match m.role {
                 ChatRole::Owner => rgb(0xffd600).into(),
@@ -452,7 +591,49 @@ impl WatchPage {
                 ChatRole::Viewer => p.text2,
             };
             let msg_key = if m.id.is_empty() { i.to_string() } else { m.id.clone() };
+            let src = m.text.trim();
+            let can_tr = net_online && crate::api::translate::is_translatable(src);
+            let manual_on = net_online && chat.manual_translated.contains(&msg_key);
+            let tr_key = (src.to_string(), chat_target_code, chat_engine.clone());
+            let loading_tr = manual_on && chat.in_flight.contains(&tr_key);
+            let translated = if manual_on {
+                chat.translations
+                    .get(&tr_key)
+                    .filter(|tr| !tr.trim().is_empty() && !tr.trim().eq_ignore_ascii_case(src))
+                    .cloned()
+            } else {
+                None
+            };
+            let msg_body = if let Some(tr) = translated {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(
+                        selectable_text(SharedString::from(format!("chat-mt-{msg_key}-{chat_target_code}")), tr)
+                            .text_color(p.text),
+                    )
+                    .when(chat_bilingual, |d| {
+                        d.child(
+                            selectable_text(SharedString::from(format!("chat-m-{msg_key}")), m.text.clone())
+                                .text_xs()
+                                .text_color(p.text2),
+                        )
+                    })
+                    .into_any_element()
+            } else {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(selectable_text(SharedString::from(format!("chat-m-{msg_key}")), m.text.clone()).text_color(p.text))
+                    .when(loading_tr, |d| {
+                        d.child(div().text_xs().text_color(p.text3).child(translate("Translating…")))
+                    })
+                    .into_any_element()
+            };
             let mut row = div()
+                .group("chat-row")
                 .flex()
                 .items_start()
                 .gap_2()
@@ -474,8 +655,40 @@ impl WatchPage {
                                 .when(m.verified, |d| d.child(icon("circle-check").size_3().text_color(p.text2)))
                                 .when_some(m.paid.clone(), |d, a| d.child(div().px_1p5().rounded_md().bg(rgb(0xe62117)).text_color(white()).text_xs().font_weight(FontWeight::BOLD).child(a))),
                         )
-                        .child(selectable_text(SharedString::from(format!("chat-m-{msg_key}")), m.text.clone()).text_color(p.text)),
-                );
+                        .child(msg_body),
+                )
+                .when(can_tr, |d| {
+                    let mk = msg_key.clone();
+                    let txt = m.text.clone();
+                    let tip = if manual_on {
+                        translate("See original").to_string()
+                    } else {
+                        tf!("Translate to {0}", chat_target_name)
+                    };
+                    d.child(
+                        div()
+                            .id(SharedString::from(format!("chat-tr1-{msg_key}")))
+                            .flex_none()
+                            .size_6()
+                            .rounded_md()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .when(!manual_on, |b| b.invisible().group_hover("chat-row", |s| s.visible()))
+                            .hover(move |s| s.bg(p.hover))
+                            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                            .child(
+                                icon(if loading_tr { "loader-circle" } else { "globe" })
+                                    .size_3p5()
+                                    .text_color(if manual_on { p.link } else { p.text2 }),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.toggle_chat_message_translate(mk.clone(), txt.clone(), cx);
+                            })),
+                    )
+                });
             if m.paid.is_some() {
                 row = row.px_2().rounded_lg().bg(p.hover);
             }

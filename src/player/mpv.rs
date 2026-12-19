@@ -440,6 +440,7 @@ const OBSERVED: &[(&str, c_int)] = &[
     ("dheight", MPV_FORMAT_DOUBLE),
     ("container-fps", MPV_FORMAT_DOUBLE),
     ("core-idle", MPV_FORMAT_FLAG),
+    ("sub-text", MPV_FORMAT_STRING),
 ];
 
 #[cfg(windows)]
@@ -580,7 +581,7 @@ impl Mpv {
                             if idx < OBSERVED.len() {
                                 let name = OBSERVED[idx].0;
                                 let val = if p.data.is_null() {
-                                    None
+                                    (name == "sub-text").then(|| PropValue::Str(String::new()))
                                 } else {
                                     match p.format {
                                         MPV_FORMAT_DOUBLE => Some(PropValue::Double(*(p.data as *const f64))),

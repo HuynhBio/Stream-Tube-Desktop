@@ -1149,6 +1149,74 @@ impl SettingsPage {
             ))
             .child(row("Captions on by default", "", switch("cc", s.captions_enabled, |s, v| s.captions_enabled = v, cx), cx))
             .child(row("Caption language", "Preferred subtitle track", self.dropdown("dd-cap", crate::locale::CAPTION_LANGUAGES, s.captions_lang.clone(), |s, v| s.captions_lang = v, cx), cx))
+            .child(row(
+                "Real-time subtitle translation",
+                "Translates active subtitles live using the configured translation language and engine",
+                switch("sub-tr", s.sub_translate, |s, v| s.sub_translate = v, cx),
+                cx,
+            ))
+            .when(s.sub_translate, |d| {
+                d.child(row(
+                    "Subtitle translation language",
+                    "Target language for real-time subtitle translation (separate from general translation)",
+                    self.dropdown(
+                        "dd-sub-tr-lang",
+                        crate::locale::translation_languages(),
+                        s.sub_translate_lang.clone(),
+                        |s, v| s.sub_translate_lang = v,
+                        cx,
+                    ),
+                    cx,
+                ))
+                .child(row(
+                    "Subtitle translation engine",
+                    "Engine for real-time subtitle translation (separate from general translation)",
+                    self.choice(
+                        "sub-tr-engine",
+                        &crate::api::translate::ENGINES.iter().map(|&(v, l)| (v.to_string(), l)).collect::<Vec<_>>(),
+                        s.sub_translate_engine.clone(),
+                        |s, v| s.sub_translate_engine = v,
+                        cx,
+                    ),
+                    cx,
+                ))
+                .child(row(
+                    "Bilingual subtitles",
+                    "Show the original subtitle above the translation",
+                    switch("sub-bi", s.sub_bilingual, |s, v| s.sub_bilingual = v, cx),
+                    cx,
+                ))
+            })
+            .child(row(
+                "Live chat translation language",
+                "Target language for live chat translation (separate from general & subtitle translation)",
+                self.dropdown(
+                    "dd-chat-tr-lang",
+                    crate::locale::translation_languages(),
+                    s.chat_translate_lang.clone(),
+                    |s, v| s.chat_translate_lang = v,
+                    cx,
+                ),
+                cx,
+            ))
+            .child(row(
+                "Live chat translation engine",
+                "Engine for live chat translation (separate from general & subtitle translation)",
+                self.choice(
+                    "chat-tr-engine",
+                    &crate::api::translate::ENGINES.iter().map(|&(v, l)| (v.to_string(), l)).collect::<Vec<_>>(),
+                    s.chat_translate_engine.clone(),
+                    |s, v| s.chat_translate_engine = v,
+                    cx,
+                ),
+                cx,
+            ))
+            .child(row(
+                "Bilingual live chat",
+                "Show the original message below the translation",
+                switch("chat-bi", s.chat_bilingual, |s, v| s.chat_bilingual = v, cx),
+                cx,
+            ))
             .child(row("Caption size", "", self.caption_size_slider(caption_size, cx), cx))
             .child(row(
                 "Caption alignment",

@@ -246,6 +246,31 @@ pub struct Settings {
     /// pinned favorite channels shown above Subscriptions in the left sidebar
     #[serde(default)]
     pub favorite_channels: Vec<FavoriteChannel>,
+    /// real-time subtitle translation overlay
+    #[serde(default)]
+    pub sub_translate: bool,
+    /// target language for real-time subtitle translation ("auto" = follow app language)
+    #[serde(default = "default_translate_lang")]
+    pub sub_translate_lang: String,
+    /// translation engine for real-time subtitle translation ("google" | "bing")
+    #[serde(default = "default_translate_engine")]
+    pub sub_translate_engine: String,
+    /// show original subtitle alongside translated subtitle
+    #[serde(default = "default_sub_bilingual")]
+    pub sub_bilingual: bool,
+    /// target language for live chat translation ("auto" = follow app language)
+    #[serde(default = "default_translate_lang")]
+    pub chat_translate_lang: String,
+    /// translation engine for live chat translation ("google" | "bing")
+    #[serde(default = "default_translate_engine")]
+    pub chat_translate_engine: String,
+    /// show original live chat message alongside translation
+    #[serde(default = "default_sub_bilingual")]
+    pub chat_bilingual: bool,
+}
+
+fn default_sub_bilingual() -> bool {
+    true
 }
 
 fn default_translate_lang() -> String {
@@ -303,6 +328,13 @@ impl Default for Settings {
             audio_only: false,
             captions_enabled: false,
             captions_lang: "en".into(),
+            sub_translate: false,
+            sub_translate_lang: crate::locale::AUTO_TRANSLATE_LANG.into(),
+            sub_translate_engine: "google".into(),
+            sub_bilingual: true,
+            chat_translate_lang: crate::locale::AUTO_TRANSLATE_LANG.into(),
+            chat_translate_engine: "google".into(),
+            chat_bilingual: true,
             loop_video: false,
             seek_step: 5.0,
             sponsorblock: true,

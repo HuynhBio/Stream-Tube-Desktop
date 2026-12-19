@@ -46,10 +46,7 @@ fn normalize_gt_code(code: &'static str) -> &'static str {
     }
 }
 
-/// Returns `(gt_code, display_name)` for the user's configured translation target language.
-/// Falls back to the current app language when set to `"auto"`.
-pub fn configured_target() -> (&'static str, &'static str) {
-    let cfg = crate::store::settings_snapshot().translate_lang.clone();
+fn resolve_target(cfg: &str) -> (&'static str, &'static str) {
     let cfg = cfg.trim();
     if !cfg.is_empty() && cfg != crate::locale::AUTO_TRANSLATE_LANG {
         if let Some(&(code, name)) = crate::locale::LANGUAGES.iter().find(|&&(c, _)| c == cfg) {
@@ -58,6 +55,27 @@ pub fn configured_target() -> (&'static str, &'static str) {
     }
     let lang = crate::i18n::language();
     (target_code(lang), target_name(lang))
+}
+
+/// Returns `(gt_code, display_name)` for the user's configured general translation target language.
+/// Falls back to the current app language when set to `"auto"`.
+pub fn configured_target() -> (&'static str, &'static str) {
+    let cfg = crate::store::settings_snapshot().translate_lang.clone();
+    resolve_target(&cfg)
+}
+
+/// Returns `(gt_code, display_name)` for real-time subtitle translation (independent of `translate_lang`).
+/// Falls back to the current app language when set to `"auto"`.
+pub fn configured_sub_target() -> (&'static str, &'static str) {
+    let cfg = crate::store::settings_snapshot().sub_translate_lang.clone();
+    resolve_target(&cfg)
+}
+
+/// Returns `(gt_code, display_name)` for live chat translation (independent of general & subtitle translation).
+/// Falls back to the current app language when set to `"auto"`.
+pub fn configured_chat_target() -> (&'static str, &'static str) {
+    let cfg = crate::store::settings_snapshot().chat_translate_lang.clone();
+    resolve_target(&cfg)
 }
 
 /// Returns true if `text` contains at least one alphabetic character worth translating.
@@ -208,19 +226,25 @@ fn translate_bing(text: &str, target_lang: &str) -> Result<String> {
     Ok(result)
 }
 
-/// Translates `text` into `target_lang` using the user's configured engine,
+/// Translates `text` into `target_lang` using the specified `engine` (`"google"` or `"bing"`),
 /// automatically falling back to the other engine if the primary fails.
-pub fn translate(text: &str, target_lang: &str) -> Result<String> {
+pub fn translate_with_engine(text: &str, target_lang: &str, engine: &str) -> Result<String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return Ok(String::new());
     }
-    let engine = crate::store::settings_snapshot().translate_engine.clone();
     if engine == "bing" {
         translate_bing(text, target_lang).or_else(|_| translate_google(text, target_lang))
     } else {
         translate_google(text, target_lang).or_else(|_| translate_bing(text, target_lang))
     }
+}
+
+/// Translates `text` into `target_lang` using the user's configured general engine,
+/// automatically falling back to the other engine if the primary fails.
+pub fn translate(text: &str, target_lang: &str) -> Result<String> {
+    let engine = crate::store::settings_snapshot().translate_engine.clone();
+    translate_with_engine(text, target_lang, &engine)
 }
 
 #[cfg(test)]
