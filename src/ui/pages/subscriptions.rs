@@ -312,16 +312,18 @@ impl Render for FeedPage {
         let (done, total) = (self.progress.0.load(Ordering::SeqCst), self.progress.1.load(Ordering::SeqCst));
         let header = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
-            .gap_4()
+            .gap_3()
             .pb_4()
             .child(bar)
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap_3()
+                    .gap_2()
                     .when_some(self.feed.updated_at.filter(|_| !self.refreshing), |d, t| d.child(div().text_xs().text_color(p.text2).child(tf!("Updated {0}", crate::api::json::relative_from_ts(t)))))
                     .when(self.refreshing, |d| d.child(div().text_xs().text_color(p.text2).child(if total == 0 { t("Refreshing…").to_string() } else { tf!("Refreshing {0}/{1}…", done, total) })))
                     .child(
@@ -1072,10 +1074,12 @@ impl Render for ChannelsPage {
                     .flex()
                     .flex_col()
                     .gap_4()
-                    .w(px(900.))
+                    .w_full()
+                    .max_w(px(900.))
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .justify_between()
                             .gap_3()
@@ -1083,6 +1087,7 @@ impl Render for ChannelsPage {
                             .child(
                                 div()
                                     .flex()
+                                    .flex_wrap()
                                     .items_center()
                                     .gap_2()
                                     .child(

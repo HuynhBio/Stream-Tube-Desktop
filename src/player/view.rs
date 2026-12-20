@@ -3199,9 +3199,9 @@ impl PlayerView {
                 .text_sm()
                 .text_color(white())
                 .hover(|s| s.bg(hsla(0., 0., 1., 0.1)))
-                .child(div().w_5().when_some(icon_name.map(str::to_string), |d, n| d.child(icon(&n).size_5().text_color(white()))).when(active && icon_name.is_none(), |d| d.child(icon("check").size_5().text_color(white()))))
-                .child(div().flex_1().child(label))
-                .when_some(value, |d, v| d.child(div().text_color(hsla(0., 0., 1., 0.7)).child(v)).child(icon("chevron-right").size_4().text_color(white())))
+                .child(div().w_5().flex_none().when_some(icon_name.map(str::to_string), |d, n| d.child(icon(&n).size_5().text_color(white()))).when(active && icon_name.is_none(), |d| d.child(icon("check").size_5().text_color(white()))))
+                .child(div().flex_1().min_w_0().truncate().child(label))
+                .when_some(value, |d, v| d.child(div().max_w(px(120.)).truncate().text_color(hsla(0., 0., 1., 0.7)).child(v)).child(icon("chevron-right").size_4().flex_none().text_color(white())))
         };
         let header = |title: &str, back: Menu, cx: &mut Context<Self>| {
             div()
@@ -3217,8 +3217,8 @@ impl PlayerView {
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(white())
-                .child(icon("chevron-left").size_5().text_color(white()))
-                .child(translate(title).to_string())
+                .child(icon("chevron-left").size_5().flex_none().text_color(white()))
+                .child(div().flex_1().min_w_0().truncate().child(translate(title).to_string()))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.menu = Some(back);
                     cx.notify();
@@ -3229,7 +3229,7 @@ impl PlayerView {
             .absolute()
             .right_3()
             .bottom(px(64.))
-            .w(px(300.))
+            .w(px(320.))
             .max_h(px(380.))
             .overflow_y_scroll()
             .py_2()

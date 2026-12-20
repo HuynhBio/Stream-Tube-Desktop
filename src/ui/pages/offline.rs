@@ -177,6 +177,7 @@ impl OfflinePage {
                         div()
                             .flex()
                             .flex_col()
+                            .flex_1()
                             .gap_0p5()
                             .min_w_0()
                             .child(
@@ -585,19 +586,24 @@ impl Render for OfflinePage {
         page_scroll("off-scroll", &self.scroll).child(
             div().flex().justify_center().px_6().pt_6().pb_24().child(
                 div()
-                    .w(px(900.))
+                    .w_full()
+                    .max_w(px(900.))
                     .flex()
                     .flex_col()
                     .gap_4()
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .justify_between()
+                            .gap_3()
                             .child(section_title(t("Offline videos"), cx).text_3xl())
                             .child(
                                 div()
                                     .flex()
+                                    .flex_wrap()
+                                    .items_center()
                                     .gap_2()
                                     .when(ready.len() >= 2, |d| {
                                         let all = ready.clone();

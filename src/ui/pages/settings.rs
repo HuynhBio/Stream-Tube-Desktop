@@ -622,7 +622,9 @@ impl SettingsPage {
         }
         let items: Vec<(String, String, bool, T)> = options.iter().map(|(v, l)| (t(l).to_string(), String::new(), *v == cur, v.clone())).collect();
         let label = items.iter().find(|i| i.2).map(|i| i.0.clone()).unwrap_or_default();
-        self.select(id, label, 200., items, set, cx)
+        let max_chars = items.iter().map(|i| i.0.chars().count()).max().unwrap_or(0);
+        let width = (max_chars as f32 * 7.5 + 56.0).clamp(200.0, 300.0);
+        self.select(id, label, width, items, set, cx)
     }
 
     fn caption_size_slider(&self, size: u32, cx: &mut Context<Self>) -> AnyElement {
@@ -2008,8 +2010,8 @@ impl Render for SettingsPage {
                 .border_1()
                 .border_color(p.border)
                 .bg(p.bg)
-                .child(icon("search").size_4().text_color(p.text2))
-                .child(div().flex_1().child(Input::new(&self.search).appearance(false).cleanable(true))),
+                .child(icon("search").size_4().flex_none().text_color(p.text2))
+                .child(div().flex_1().min_w_0().overflow_hidden().child(Input::new(&self.search).appearance(false).cleanable(true))),
         );
         for (sec, name, ic) in SECTIONS {
             let active = *sec == self.section;
@@ -2028,8 +2030,8 @@ impl Render for SettingsPage {
                     .text_color(p.text)
                     .when(active, |d| d.bg(p.chip).font_weight(FontWeight::SEMIBOLD))
                     .hover(move |s| s.bg(p.hover))
-                    .child(icon(ic).size_5().text_color(if active { p.accent } else { p.text }))
-                    .child(t(name).to_string())
+                    .child(icon(ic).size_5().flex_none().text_color(if active { p.accent } else { p.text }))
+                    .child(div().flex_1().min_w_0().truncate().child(t(name).to_string()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.section = sec;
                         this.recording = None;

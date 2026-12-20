@@ -4766,7 +4766,7 @@ impl AppView {
                 .hover(move |s| s.bg(p.hover))
                 .child(icon(ic).size_4().text_color(p.text2))
         };
-        let mut list = div().id("dlp-list").flex().flex_col().max_h(px(420.)).overflow_y_scroll().py_1();
+        let mut list = div().id("dlp-list").w_full().min_w_0().flex().flex_col().max_h(px(420.)).overflow_y_scroll().py_1();
         if jobs.is_empty() {
             list = list.child(
                 div()
@@ -4797,12 +4797,13 @@ impl AppView {
             let open_path = done_path.clone();
             let mut row = div()
                 .id(SharedString::from(format!("dlp-{id}")))
+                .w_full()
+                .min_w_0()
                 .flex()
                 .items_center()
-                .gap_3()
+                .gap_2p5()
                 .px_3()
                 .py_2()
-                .mx_1()
                 .rounded_lg()
                 .hover(move |s| s.bg(p.hover))
                 .when(open_path.is_some(), |d| d.cursor_pointer())
@@ -4899,13 +4900,15 @@ impl AppView {
                             .occlude()
                             .absolute()
                             .top(px(52.))
-                            .right(px(150.))
+                            .right_4()
                             .w(px(400.))
+                            .max_w(relative(0.92))
                             .rounded_xl()
                             .bg(p.surface2)
                             .border_1()
                             .border_color(p.border)
                             .shadow_2xl()
+                            .overflow_hidden()
                             .flex()
                             .flex_col()
                             .child(
@@ -4913,20 +4916,23 @@ impl AppView {
                                     .flex()
                                     .items_center()
                                     .justify_between()
+                                    .gap_2()
                                     .px_4()
                                     .pt_3()
                                     .pb_2()
-                                    .child(div().text_base().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(t("Downloads")))
+                                    .child(div().min_w_0().truncate().text_base().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(t("Downloads")))
                                     .when(has_finished, |d| {
-                                        d.child(footer_btn("dlp-clear", "Clear list").on_click(|_, _, cx| downloads::clear_history(cx)))
+                                        d.child(footer_btn("dlp-clear", "Clear list").flex_none().on_click(|_, _, cx| downloads::clear_history(cx)))
                                     }),
                             )
                             .child(list)
                             .child(
                                 div()
                                     .flex()
+                                    .flex_wrap()
                                     .items_center()
                                     .justify_between()
+                                    .gap_1()
                                     .px_2()
                                     .py_2()
                                     .border_t_1()
@@ -5930,7 +5936,7 @@ impl AppView {
                                     )
                                 }),
                         )
-                        .child(div().w_full().truncate().text_center().text_size(px(10.)).text_color(p.text).child(label)),
+                        .child(div().w_full().truncate().text_center().text_size(px(10.)).text_color(p.text).child(t(label))),
                     r,
                     None,
                     cx,
@@ -7008,6 +7014,7 @@ impl AppView {
                     .top(px(64.))
                     .right_4()
                     .w(px(380.))
+                    .max_w(relative(0.92))
                     .max_h(px(420.))
                     .flex()
                     .flex_col()
@@ -7082,6 +7089,7 @@ impl AppView {
                             .child(
                                 div()
                                     .flex()
+                                    .flex_none()
                                     .items_center()
                                     .gap_1()
                                     .child({
@@ -7863,9 +7871,9 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
                     .text_color(p.text)
                     .when(active_sub, |d| d.bg(p.hover))
                     .hover(move |s| s.bg(p.hover))
-                    .child(icon(it.icon).size_5().text_color(p.text))
-                    .child(div().flex_1().child(it.label.clone()))
-                    .when(it.submenu, |d| d.child(icon("chevron-right").size_4().text_color(p.text2)));
+                    .child(icon(it.icon).size_5().flex_none().text_color(p.text))
+                    .child(div().flex_1().min_w_0().truncate().child(it.label.clone()))
+                    .when(it.submenu, |d| d.child(icon("chevron-right").size_4().flex_none().text_color(p.text2)));
                 if let Some(sub) = sub_items {
                     row = row
                         .child(
@@ -7915,6 +7923,7 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
                     .id("ctx-submenu")
                     .occlude()
                     .min_w(px(210.))
+                    .max_w(px(320.))
                     .max_h(max_h)
                     .overflow_y_scroll()
                     .py_2()
@@ -7937,8 +7946,8 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
                             .text_sm()
                             .text_color(p.text)
                             .hover(move |s| s.bg(p.hover))
-                            .child(icon(sit.icon).size_4().text_color(p.text))
-                            .child(div().flex_1().child(sit.label.clone()))
+                            .child(icon(sit.icon).size_4().flex_none().text_color(p.text))
+                            .child(div().flex_1().min_w_0().truncate().child(sit.label.clone()))
                             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                                 cx.stop_propagation();
                                 cx.set_global(OpenMenu(None));
@@ -8010,8 +8019,8 @@ fn player_menu(
             .when(active_sub, |d| d.bg(hsla(0., 0., 1., 0.1)))
             .hover(|s| s.bg(hsla(0., 0., 1., 0.1)))
             .child(div().w(px(44.)).flex_none().flex().justify_center().child(icon(it.icon).size(px(20.)).text_color(text)))
-            .child(div().flex_1().pr_4().child(it.label.clone()))
-            .when(it.submenu, |d| d.child(icon("chevron-right").size_4().text_color(text)))
+            .child(div().flex_1().min_w_0().truncate().pr_4().child(it.label.clone()))
+            .when(it.submenu, |d| d.child(icon("chevron-right").size_4().flex_none().text_color(text)))
             .when_some(it.checked, |d, on| d.child(menu_checkbox(on)));
         if let Some(sub) = sub_items {
             row = row
@@ -8101,7 +8110,7 @@ fn player_menu(
                     div()
                         .id("ctx-menu")
                         .occlude()
-                        .w(px(270.))
+                        .w(px(310.))
                         .max_h(max_h)
                         .overflow_y_scroll()
                         .py_2()

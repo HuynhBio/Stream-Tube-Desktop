@@ -64,7 +64,7 @@ impl Render for DownloadsPage {
                             .min_w_0()
                             .gap_2()
                             .child(selectable_text(SharedString::from(format!("dl-title-{id}")), j.video.title.clone()).text_base().font_weight(FontWeight::SEMIBOLD).text_color(p.text).truncate())
-                            .child(selectable_text(SharedString::from(format!("dl-meta-{id}")), tf!("{0}, format {1}", j.video.channel_name, crate::downloads::format_display(&j.format))).text_xs().text_color(p.text2))
+                            .child(selectable_text(SharedString::from(format!("dl-meta-{id}")), tf!("{0}, format {1}", j.video.channel_name, crate::downloads::format_display(&j.format))).text_xs().text_color(p.text2).truncate())
                             .when(running, |d| {
                                 d.child(div().w_full().h(px(4.)).rounded_full().bg(p.hover).child(div().h_full().rounded_full().w(relative(j.progress.clamp(0.0, 1.0))).bg(p.accent)))
                             })
@@ -87,19 +87,24 @@ impl Render for DownloadsPage {
         page_scroll("dl-scroll", &self.scroll).child(
             div().flex().justify_center().px_6().pt_6().pb_24().child(
                 div()
-                    .w(px(900.))
+                    .w_full()
+                    .max_w(px(900.))
                     .flex()
                     .flex_col()
                     .gap_4()
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .justify_between()
+                            .gap_3()
                             .child(section_title(t("Downloads"), cx).text_3xl())
                             .child(
                                 div()
                                     .flex()
+                                    .flex_wrap()
+                                    .items_center()
                                     .gap_2()
                                     .when(jobs.iter().any(|j| !matches!(j.status, JobStatus::Running | JobStatus::Queued)), |d| {
                                         d.child(pill("dl-clear", Some("list-x"), "Clear list", cx).on_click(|_, _, cx| crate::downloads::clear_history(cx)))
