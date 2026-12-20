@@ -115,6 +115,7 @@ fn resolve_once(video_id: &str) -> Result<StreamInfo> {
     };
     let mut res = with_sign_in_fallback(video_id, res);
     if let Ok(info) = &mut res {
+        clear_upcoming_slate(video_id);
         ensure_hls_variants(video_id, info);
     }
     res
@@ -400,12 +401,41 @@ fn upcoming_cache() -> &'static parking_lot::Mutex<std::collections::HashMap<Str
     C.get_or_init(Default::default)
 }
 
+fn not_upcoming_cache() -> &'static parking_lot::Mutex<std::collections::HashSet<String>> {
+    static C: std::sync::OnceLock<parking_lot::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
 /// Returns the cached upcoming-stream slate for `id`, if YouTube reported `LIVE_STREAM_OFFLINE`.
 pub fn upcoming_slate(id: &str) -> Option<UpcomingSlate> {
     upcoming_cache().lock().get(id).cloned()
 }
 
+/// Returns true if the Player API already confirmed that `id` is NOT (or no longer) upcoming.
+pub fn is_confirmed_not_upcoming(id: &str) -> bool {
+    not_upcoming_cache().lock().contains(id)
+}
+
+/// Records that `id` has already aired / is no longer upcoming, evicting any stale upcoming slate.
+pub fn mark_not_upcoming(id: &str) {
+    if id.is_empty() {
+        return;
+    }
+    upcoming_cache().lock().remove(id);
+    let mut set = not_upcoming_cache().lock();
+    if set.len() > 1000 {
+        set.clear();
+    }
+    set.insert(id.to_string());
+}
+
+/// Removes a cached upcoming-stream slate once a video becomes playable.
+pub fn clear_upcoming_slate(id: &str) {
+    mark_not_upcoming(id);
+}
+
 fn store_upcoming_slate(id: &str, slate: UpcomingSlate) {
+    not_upcoming_cache().lock().remove(id);
     let mut map = upcoming_cache().lock();
     if map.len() > 200 {
         map.clear();
@@ -413,17 +443,26 @@ fn store_upcoming_slate(id: &str, slate: UpcomingSlate) {
     let replace = match map.get(id) {
         None => true,
         Some(prev) => (slate.start_time.is_some() && prev.start_time.is_none())
-            || (slate.subtitle_text.is_some() && prev.subtitle_text.is_none()),
+            || (slate.subtitle_text.is_some() && prev.subtitle_text.is_none())
+            || (slate.is_premiere && !prev.is_premiere),
     };
     if replace {
         map.insert(id.to_string(), slate);
     }
 }
 
+/// Returns true when a `/youtubei/v1/player` response carries valid `videoDetails`
+/// and proves the video is no longer upcoming (already aired, live, or ended).
+fn player_confirms_not_upcoming(r: &Value) -> bool {
+    r.pointer("/videoDetails/videoId").and_then(Value::as_str).is_some()
+        && parse_upcoming_slate(r, None).is_none()
+}
+
 fn parse_upcoming_slate(r: &Value, fallback_id: Option<&str>) -> Option<UpcomingSlate> {
     let status = r.pointer("/playabilityStatus/status").and_then(Value::as_str).unwrap_or("");
     let slate = r.pointer("/playabilityStatus/liveStreamability/liveStreamabilityRenderer/offlineSlate/liveStreamOfflineSlateRenderer");
-    if status != "LIVE_STREAM_OFFLINE" && slate.is_none() {
+    let is_upcoming_detail = r.pointer("/videoDetails/isUpcoming").and_then(Value::as_bool).unwrap_or(false);
+    if status != "LIVE_STREAM_OFFLINE" && slate.is_none() && !is_upcoming_detail {
         return None;
     }
     let vid = r
@@ -462,7 +501,13 @@ fn parse_upcoming_slate(r: &Value, fallback_id: Option<&str>) -> Option<Upcoming
         .and_then(best_thumb)
         .or_else(|| r.pointer("/videoDetails/thumbnail").and_then(best_thumb))
         .unwrap_or_else(|| if !vid.is_empty() { super::innertube::default_thumb(vid) } else { String::new() });
-    let is_premiere = main_text.as_deref().is_some_and(super::innertube::is_premiere_label)
+    // Language-independent check: a Premiere is a pre-uploaded video with known lengthSeconds > 0,
+    // whereas a scheduled livestream has lengthSeconds == 0 (or absent). Fall back to slate text.
+    let length_secs = r
+        .pointer("/videoDetails/lengthSeconds")
+        .and_then(|v| v.as_str().and_then(|x| x.parse::<u64>().ok()).or_else(|| v.as_u64()));
+    let is_premiere = length_secs.is_some_and(|secs| secs > 0)
+        || main_text.as_deref().is_some_and(super::innertube::is_premiere_label)
         || subtitle_text.as_deref().is_some_and(super::innertube::is_premiere_label);
     Some(UpcomingSlate {
         start_time,
@@ -495,9 +540,15 @@ pub fn fetch_web_upcoming_slate(video_id: &str) -> Option<UpcomingSlate> {
         ("Origin", "https://www.youtube.com"),
     ];
     let r = http::post_json("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", &body, &headers).ok()?;
-    let slate = parse_upcoming_slate(&r, Some(video_id))?;
-    store_upcoming_slate(video_id, slate.clone());
-    Some(slate)
+    if let Some(slate) = parse_upcoming_slate(&r, Some(video_id)) {
+        store_upcoming_slate(video_id, slate.clone());
+        Some(slate)
+    } else {
+        if player_confirms_not_upcoming(&r) {
+            mark_not_upcoming(video_id);
+        }
+        None
+    }
 }
 
 fn is_live_stream_offline(err: &anyhow::Error) -> bool {
@@ -1341,15 +1392,21 @@ pub fn fetch_endscreen(video_id: &str) -> Vec<EndScreenElement> {
 fn parse_player(r: &Value) -> StreamInfo {
     let vd = r.get("videoDetails").cloned().unwrap_or(Value::Null);
     let sd = r.get("streamingData").cloned().unwrap_or(Value::Null);
+    let length_secs: u64 = s(&vd, "/lengthSeconds").and_then(|x| x.parse().ok()).unwrap_or(0);
+    let is_live = vd.get("isLive").and_then(Value::as_bool).unwrap_or(false);
+    // An active Premiere has isLive == true with a known uploaded duration > 0;
+    // regular active livestreams report lengthSeconds == 0.
+    let is_premiere = is_live && length_secs > 0;
     let mut info = StreamInfo {
         id: s(&vd, "/videoId").unwrap_or_default(),
         title: s(&vd, "/title").unwrap_or_default(),
         author: s(&vd, "/author").unwrap_or_default(),
         channel_id: s(&vd, "/channelId").unwrap_or_default(),
-        length_secs: s(&vd, "/lengthSeconds").and_then(|x| x.parse().ok()).unwrap_or(0),
+        length_secs,
         view_count: s(&vd, "/viewCount").and_then(|x| x.parse().ok()),
         description: s(&vd, "/shortDescription").unwrap_or_default(),
-        is_live: vd.get("isLive").and_then(Value::as_bool).unwrap_or(false),
+        is_live,
+        is_premiere,
         hls_url: s(&sd, "/hlsManifestUrl"),
         loudness_db: r.pointer("/playerConfig/audioConfig/loudnessDb").and_then(Value::as_f64),
         endscreen: parse_endscreen(r),
@@ -1622,15 +1679,18 @@ fn ytdlp_inventory(video_id: &str, out: &std::process::Output) -> Result<StreamI
         return Err(anyhow!("{}", stderr.lines().last().unwrap_or("yt-dlp failed")));
     }
     let v: Value = serde_json::from_slice(&out.stdout)?;
+    let length_secs = v.get("duration").and_then(Value::as_f64).unwrap_or(0.0) as u64;
+    let is_live = v.get("is_live").and_then(Value::as_bool).unwrap_or(false);
     let mut info = StreamInfo {
         id: video_id.to_string(),
         title: s(&v, "/title").unwrap_or_default(),
         author: s(&v, "/channel").or_else(|| s(&v, "/uploader")).unwrap_or_default(),
         channel_id: s(&v, "/channel_id").unwrap_or_default(),
-        length_secs: v.get("duration").and_then(Value::as_f64).unwrap_or(0.0) as u64,
+        length_secs,
         view_count: v.get("view_count").and_then(Value::as_u64),
         description: s(&v, "/description").unwrap_or_default(),
-        is_live: v.get("is_live").and_then(Value::as_bool).unwrap_or(false),
+        is_live,
+        is_premiere: is_live && length_secs > 0,
         source: "yt-dlp",
         ..Default::default()
     };
@@ -2239,5 +2299,107 @@ https://manifest.googlevideo.com/api/manifest/hls_playlist/1080p60\r\n";
         let heights: Vec<(u32, u32)> = variants.iter().map(|v| (v.height, v.fps)).collect();
         assert_eq!(heights, vec![(240, 30), (480, 30), (720, 60), (1080, 60)]);
         assert_eq!(variants[1].url, "https://manifest.googlevideo.com/api/manifest/hls_playlist/480");
+    }
+}
+
+#[cfg(test)]
+mod upcoming_slate_tests {
+    use super::parse_upcoming_slate;
+    use serde_json::json;
+
+    #[test]
+    fn distinguishes_premiere_and_scheduled_live_by_length_seconds() {
+        let premiere = json!({
+            "playabilityStatus": {
+                "status": "LIVE_STREAM_OFFLINE",
+                "liveStreamability": { "liveStreamabilityRenderer": { "offlineSlate": { "liveStreamOfflineSlateRenderer": {
+                    "scheduledStartTime": "1999999999",
+                    "mainText": { "simpleText": "Sắp công chiếu" }
+                }}}}
+            },
+            "videoDetails": { "videoId": "prem1234567", "isUpcoming": true, "lengthSeconds": "615" }
+        });
+        let slate = parse_upcoming_slate(&premiere, None).unwrap();
+        assert!(slate.is_premiere, "lengthSeconds > 0 must classify as Premiere");
+        assert_eq!(slate.start_time, Some(1999999999));
+
+        let scheduled_live = json!({
+            "playabilityStatus": {
+                "status": "LIVE_STREAM_OFFLINE",
+                "liveStreamability": { "liveStreamabilityRenderer": { "offlineSlate": { "liveStreamOfflineSlateRenderer": {
+                    "scheduledStartTime": "1999999999",
+                    "mainText": { "simpleText": "Sắp công chiếu" },
+                    "subtitleText": { "simpleText": "20 thg 12, 20:00" }
+                }}}}
+            },
+            "videoDetails": { "videoId": "live1234567", "isUpcoming": true, "lengthSeconds": "0" }
+        });
+        let slate = parse_upcoming_slate(&scheduled_live, None).unwrap();
+        assert!(!slate.is_premiere, "lengthSeconds == 0 with generic Vietnamese label must classify as Scheduled Live");
+    }
+
+    #[test]
+    fn parse_player_distinguishes_active_premiere_live_and_vod_and_clears_slate() {
+        let active_premiere = json!({
+            "videoDetails": { "videoId": "p1", "isLive": true, "lengthSeconds": "300" }
+        });
+        let info = super::parse_player(&active_premiere);
+        assert!(info.is_live && info.is_premiere);
+
+        let active_live = json!({
+            "videoDetails": { "videoId": "l1", "isLive": true, "lengthSeconds": "0" }
+        });
+        let info = super::parse_player(&active_live);
+        assert!(info.is_live && !info.is_premiere);
+
+        let finished_vod = json!({
+            "videoDetails": { "videoId": "v1", "isLive": false, "lengthSeconds": "300" }
+        });
+        let info = super::parse_player(&finished_vod);
+        assert!(!info.is_live && !info.is_premiere);
+
+        super::store_upcoming_slate(
+            "clear_test_id",
+            crate::api::types::UpcomingSlate {
+                start_time: Some(1999999999),
+                is_premiere: true,
+                ..Default::default()
+            },
+        );
+        assert!(super::upcoming_slate("clear_test_id").is_some());
+        super::clear_upcoming_slate("clear_test_id");
+        assert!(super::upcoming_slate("clear_test_id").is_none());
+        assert!(super::is_confirmed_not_upcoming("clear_test_id"));
+    }
+
+    #[test]
+    fn confirms_aired_premiere_is_not_upcoming_while_offline_overdue_still_parses_slate() {
+        // Real payload shape of an already-aired premiere (e.g. VBlcb4H3fdY)
+        let aired = json!({
+            "playabilityStatus": { "status": "UNPLAYABLE", "reason": "The page needs to be reloaded." },
+            "videoDetails": { "videoId": "VBlcb4H3fdY", "lengthSeconds": "850", "isLiveContent": false },
+            "microformat": { "playerMicroformatRenderer": { "liveBroadcastDetails": {
+                "isLiveNow": false,
+                "startTimestamp": "2026-12-20T12:00:08+00:00",
+                "endTimestamp": "2026-12-20T12:16:17+00:00"
+            }}}
+        });
+        assert!(super::parse_upcoming_slate(&aired, Some("VBlcb4H3fdY")).is_none());
+        assert!(super::player_confirms_not_upcoming(&aired));
+
+        // Real payload shape of an overdue scheduled livestream (e.g. eMrhh_IxRd8)
+        let overdue = json!({
+            "playabilityStatus": {
+                "status": "LIVE_STREAM_OFFLINE",
+                "liveStreamability": { "liveStreamabilityRenderer": { "offlineSlate": { "liveStreamOfflineSlateRenderer": {
+                    "scheduledStartTime": "1797739300",
+                    "mainText": { "runs": [{ "text": "Waiting for " }, { "text": "Channel" }] }
+                }}}}
+            },
+            "videoDetails": { "videoId": "eMrhh_IxRd8", "lengthSeconds": "0", "isLiveContent": true, "isUpcoming": true }
+        });
+        let slate = super::parse_upcoming_slate(&overdue, Some("eMrhh_IxRd8")).unwrap();
+        assert_eq!(slate.start_time, Some(1797739300));
+        assert!(!super::player_confirms_not_upcoming(&overdue));
     }
 }

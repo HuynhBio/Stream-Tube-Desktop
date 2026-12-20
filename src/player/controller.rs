@@ -1374,6 +1374,7 @@ impl Player {
                         if p.duration <= 0.0 {
                             p.duration = info.length_secs as f64;
                         }
+                        p.upcoming = None;
                         if let Some(v) = p.video.as_mut() {
                             if v.channel_id.is_none() && !info.channel_id.is_empty() {
                                 v.channel_id = Some(info.channel_id.clone());
@@ -1384,6 +1385,13 @@ impl Player {
                             if v.channel_name.is_empty() {
                                 v.channel_name = info.author.clone();
                             }
+                            v.is_upcoming = false;
+                            v.is_live = info.is_live;
+                            v.is_premiere = if info.is_live {
+                                info.is_premiere || v.is_premiere
+                            } else {
+                                false
+                            };
                         }
                         if p.channel_id.is_none() && !info.channel_id.is_empty() {
                             p.channel_id = Some(info.channel_id.clone());

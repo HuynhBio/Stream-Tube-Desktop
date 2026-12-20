@@ -6112,19 +6112,10 @@ impl AppView {
 
         let sidebar_channel_status = |st: Option<&crate::feed::ChannelStatus>, av_src: Option<&str>, name: &str, cx: &mut Context<Self>| {
             let is_live = st.is_some_and(|s| s.is_live);
-            let is_premiering = st.is_some_and(|s| s.is_premiering);
-            let sched_count = st.map_or(0, |s| s.scheduled_live_count);
             let up_count = st.map_or(0, |s| s.upcoming_count);
             let new_count = st.map_or(0, |s| s.new_videos);
             let is_dead = st.is_some_and(|s| s.is_dead);
-            let ring_color = if is_live {
-                Some(rgb(0xff0033))
-            } else if is_premiering {
-                Some(rgb(0xa855f7))
-            } else {
-                None
-            };
-            let av = if let Some(rc) = ring_color {
+            let av = if is_live {
                 div()
                     .flex()
                     .items_center()
@@ -6132,7 +6123,7 @@ impl AppView {
                     .size(px(26.))
                     .rounded_full()
                     .border_2()
-                    .border_color(rc)
+                    .border_color(rgb(0xff0033))
                     .child(avatar(av_src, px(20.), name, cx))
                     .into_any_element()
             } else {
@@ -6150,31 +6141,14 @@ impl AppView {
                     None => t("Live now").to_string(),
                 });
             }
-            if is_premiering {
-                tip_parts.push(match st.and_then(|s| s.premiering_title.as_deref()) {
-                    Some(title) => format!("{} · {title}", t("Premiering")),
-                    None => t("Premiering").to_string(),
-                });
-            }
-            if sched_count > 0 {
-                let when = fmt_ts(st.and_then(|s| s.scheduled_live_ts));
-                let title = st.and_then(|s| s.scheduled_live_title.as_deref());
+            if up_count > 0 {
+                let when = fmt_ts(st.and_then(|s| s.upcoming_ts));
+                let title = st.and_then(|s| s.upcoming_title.as_deref());
                 let line = match (when.is_empty(), title) {
                     (false, Some(ttl)) => format!("{} ({when}) · {ttl}", t("Scheduled live")),
                     (false, None) => format!("{} ({when})", t("Scheduled live")),
                     (true, Some(ttl)) => format!("{} · {ttl}", t("Scheduled live")),
                     (true, None) => t("Scheduled live").to_string(),
-                };
-                tip_parts.push(line);
-            }
-            if up_count > 0 {
-                let when = fmt_ts(st.and_then(|s| s.upcoming_ts));
-                let title = st.and_then(|s| s.upcoming_title.as_deref());
-                let line = match (when.is_empty(), title) {
-                    (false, Some(ttl)) => format!("{} ({when}) · {ttl}", t("Upcoming")),
-                    (false, None) => format!("{} ({when})", t("Upcoming")),
-                    (true, Some(ttl)) => tf!("Upcoming · {0}", ttl),
-                    (true, None) => t("Upcoming").to_string(),
                 };
                 tip_parts.push(line);
             }
@@ -6189,12 +6163,8 @@ impl AppView {
             let tip = (!tip_parts.is_empty()).then(|| tip_parts.join("\n"));
             let indicator: Option<AnyElement> = if is_live {
                 Some(icon("radio").size_4().text_color(rgb(0xff0033)).into_any_element())
-            } else if is_premiering {
-                Some(icon("radio").size_4().text_color(rgb(0xa855f7)).into_any_element())
-            } else if sched_count > 0 {
-                Some(icon("radio").size_3p5().text_color(rgb(0xf43f5e)).into_any_element())
             } else if up_count > 0 {
-                Some(icon("clock").size_3p5().text_color(rgb(0xa855f7)).into_any_element())
+                Some(icon("radio").size_3p5().text_color(rgb(0xf43f5e)).into_any_element())
             } else if new_count > 0 {
                 Some(div().flex_none().size(px(6.)).rounded_full().bg(p.link).into_any_element())
             } else if is_dead {
@@ -6202,9 +6172,7 @@ impl AppView {
             } else {
                 None
             };
-            let live_vid = st
-                .and_then(|s| s.live_video_id.clone())
-                .or_else(|| st.and_then(|s| s.premiering_video_id.clone()));
+            let live_vid = st.and_then(|s| s.live_video_id.clone());
             (av, indicator, tip, live_vid)
         };
 

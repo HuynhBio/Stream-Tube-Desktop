@@ -319,6 +319,8 @@ pub struct StreamInfo {
     pub view_count: Option<u64>,
     pub description: String,
     pub is_live: bool,
+    /// True when this stream is an active Premiere (`is_live && length_secs > 0`).
+    pub is_premiere: bool,
     pub hls_url: Option<String>,
     pub video: Vec<StreamFormat>,
     pub audio: Vec<StreamFormat>,

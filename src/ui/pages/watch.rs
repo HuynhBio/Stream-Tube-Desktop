@@ -895,13 +895,27 @@ impl WatchPage {
                                 p.heatmap = heatmap;
                                 let dur = p.video.as_ref().and_then(|v| v.duration_secs);
                                 let was_premiere = p.video.as_ref().is_some_and(|v| v.is_premiere);
-                                let known_premiere = !w.channel.id.is_empty()
-                                    && crate::feed::channel_premiering(&w.channel.id).iter().any(|x| x.id == w.id);
+                                let was_upcoming = p.upcoming.is_some()
+                                    || p.video.as_ref().is_some_and(|v| v.is_upcoming)
+                                    || crate::api::streams::upcoming_slate(&w.id).is_some();
+                                let streams_live = p.streams.as_ref().map(|s| s.is_live);
+                                let streams_premiere = p.streams.as_ref().is_some_and(|s| s.is_premiere);
+                                let is_upcoming = was_upcoming && streams_live.is_none();
                                 let mut v = full.clone();
-                                v.is_premiere = w.is_premiere || was_premiere || known_premiere;
-                                if w.live_chat.is_some() && !v.is_upcoming {
-                                    v.is_live = true;
-                                }
+                                v.is_upcoming = is_upcoming;
+                                v.is_live = if is_upcoming {
+                                    false
+                                } else {
+                                    streams_live.unwrap_or(w.is_live || w.live_chat.is_some())
+                                };
+                                v.is_premiere = if is_upcoming {
+                                    crate::api::streams::upcoming_slate(&w.id)
+                                        .map_or(w.is_premiere || was_premiere, |s| s.is_premiere)
+                                } else if v.is_live {
+                                    streams_premiere || w.is_premiere || was_premiere
+                                } else {
+                                    false
+                                };
                                 v.duration_secs = dur.or(Some(p.duration as u64));
                                 v.duration_text = v.duration_secs.filter(|d| *d > 0).map(crate::api::json::format_duration);
                                 if p.channel_id.is_none() {

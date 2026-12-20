@@ -12,9 +12,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 enum SpecialTab {
     None,
     LiveNow,
-    Premiering,
-    Premieres,
-    ScheduledLive,
+    Upcoming,
 }
 
 pub struct ChannelPage {
@@ -383,28 +381,20 @@ impl Render for ChannelPage {
             .into_iter()
             .filter(|v| !s.hidden_videos.iter().any(|(id, _)| id == &v.id))
             .collect();
-        let mut premiering_vids: Vec<VideoItem> = crate::feed::channel_premiering(&d.info.id)
-            .into_iter()
-            .filter(|v| !s.hidden_videos.iter().any(|(id, _)| id == &v.id))
-            .collect();
         if let Load::Ready(items) = &self.tab_items {
             for it in items {
                 if let Item::Video(v) = it
                     && v.is_live
                     && !v.is_upcoming
                     && !s.hidden_videos.iter().any(|(id, _)| id == &v.id)
+                    && !live_now_vids.iter().any(|p| p.id == v.id)
                 {
-                    if v.is_premiere {
-                        if !premiering_vids.iter().any(|p| p.id == v.id) {
-                            premiering_vids.push(v.clone());
-                        }
-                    } else if !live_now_vids.iter().any(|p| p.id == v.id) {
-                        live_now_vids.push(v.clone());
-                    }
+                    live_now_vids.push(v.clone());
                 }
             }
         }
-        let all_upcoming: Vec<VideoItem> = if !s.hide_upcoming {
+        let now = crate::api::json::now();
+        let mut upcoming_vids: Vec<VideoItem> = if !s.hide_upcoming {
             crate::feed::channel_upcoming(&d.info.id)
                 .into_iter()
                 .filter(|v| !s.hidden_videos.iter().any(|(id, _)| id == &v.id))
@@ -412,12 +402,27 @@ impl Render for ChannelPage {
         } else {
             Vec::new()
         };
-        let (premiere_vids, scheduled_live_vids): (Vec<VideoItem>, Vec<VideoItem>) =
-            all_upcoming.into_iter().partition(|v| v.is_premiere);
+        if let Load::Ready(items) = &self.tab_items {
+            for it in items {
+                if let Item::Video(v) = it
+                    && v.is_upcoming
+                    && !s.hidden_videos.iter().any(|(id, _)| id == &v.id)
+                {
+                    crate::ui::cards::probe_upcoming_video_id(&v.id, cx);
+                    if !s.hide_upcoming
+                        && crate::feed::is_active_upcoming(v, now)
+                        && !upcoming_vids.iter().any(|u| u.id == v.id)
+                    {
+                        upcoming_vids.push(v.clone());
+                    }
+                }
+            }
+        }
+        for v in &upcoming_vids {
+            crate::ui::cards::probe_upcoming_video_id(&v.id, cx);
+        }
         let show_live_now_tab = !live_now_vids.is_empty() || self.special_tab == SpecialTab::LiveNow;
-        let show_premiering_tab = !premiering_vids.is_empty() || self.special_tab == SpecialTab::Premiering;
-        let show_premiere_tab = !premiere_vids.is_empty() || self.special_tab == SpecialTab::Premieres;
-        let show_scheduled_live_tab = !scheduled_live_vids.is_empty() || self.special_tab == SpecialTab::ScheduledLive;
+        let show_upcoming_tab = !upcoming_vids.is_empty() || self.special_tab == SpecialTab::Upcoming;
         let upcoming_insert_after = d
             .tabs
             .iter()
@@ -468,14 +473,8 @@ impl Render for ChannelPage {
                 if show_live_now_tab {
                     tabs = tabs.child(make_special_tab("ct-live-now", SpecialTab::LiveNow, "Live now", live_now_vids.len(), cx));
                 }
-                if show_premiering_tab {
-                    tabs = tabs.child(make_special_tab("ct-premiering", SpecialTab::Premiering, "Premiering", premiering_vids.len(), cx));
-                }
-                if show_premiere_tab {
-                    tabs = tabs.child(make_special_tab("ct-upcoming", SpecialTab::Premieres, "Upcoming", premiere_vids.len(), cx));
-                }
-                if show_scheduled_live_tab {
-                    tabs = tabs.child(make_special_tab("ct-sched-live", SpecialTab::ScheduledLive, "Scheduled live", scheduled_live_vids.len(), cx));
+                if show_upcoming_tab {
+                    tabs = tabs.child(make_special_tab("ct-sched-live", SpecialTab::Upcoming, "Scheduled live", upcoming_vids.len(), cx));
                 }
                 special_inserted = true;
             }
@@ -484,14 +483,8 @@ impl Render for ChannelPage {
             if show_live_now_tab {
                 tabs = tabs.child(make_special_tab("ct-live-now", SpecialTab::LiveNow, "Live now", live_now_vids.len(), cx));
             }
-            if show_premiering_tab {
-                tabs = tabs.child(make_special_tab("ct-premiering", SpecialTab::Premiering, "Premiering", premiering_vids.len(), cx));
-            }
-            if show_premiere_tab {
-                tabs = tabs.child(make_special_tab("ct-upcoming", SpecialTab::Premieres, "Upcoming", premiere_vids.len(), cx));
-            }
-            if show_scheduled_live_tab {
-                tabs = tabs.child(make_special_tab("ct-sched-live", SpecialTab::ScheduledLive, "Scheduled live", scheduled_live_vids.len(), cx));
+            if show_upcoming_tab {
+                tabs = tabs.child(make_special_tab("ct-sched-live", SpecialTab::Upcoming, "Scheduled live", upcoming_vids.len(), cx));
             }
         }
         tabs = tabs.child(
@@ -507,12 +500,10 @@ impl Render for ChannelPage {
         let body: AnyElement = if self.special_tab != SpecialTab::None && self.searching.is_none() {
             let list = match self.special_tab {
                 SpecialTab::LiveNow => &live_now_vids,
-                SpecialTab::Premiering => &premiering_vids,
-                SpecialTab::Premieres => &premiere_vids,
-                SpecialTab::ScheduledLive => &scheduled_live_vids,
+                SpecialTab::Upcoming => &upcoming_vids,
                 SpecialTab::None => unreachable!(),
             };
-            let empty_ic = if matches!(self.special_tab, SpecialTab::LiveNow | SpecialTab::ScheduledLive | SpecialTab::Premiering) { "radio" } else { "clock" };
+            let empty_ic = "radio";
             if list.is_empty() {
                 empty_state(empty_ic, "This channel has no content here", "", cx).into_any_element()
             } else {
@@ -536,7 +527,7 @@ impl Render for ChannelPage {
                             Item::Video(v) => {
                                 // Live streams are separated into the dedicated "Live now" tab
                                 // instead of mixing with past stream replays on the Live tab.
-                                let moved_to_live_tab = tab_kind == "streams" && self.searching.is_none() && v.is_live && !v.is_upcoming && !v.is_premiere;
+                                let moved_to_live_tab = tab_kind == "streams" && self.searching.is_none() && v.is_live && !v.is_upcoming;
                                 !moved_to_live_tab
                                     && (!store::is_filtered(v, &s)
                                         || store::settings_snapshot().blocked_channels.iter().any(|(c, _)| Some(c) == v.channel_id.as_ref()))

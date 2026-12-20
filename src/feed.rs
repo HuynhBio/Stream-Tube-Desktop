@@ -33,30 +33,21 @@ const AUTO_STATUS_REFRESH_INTERVAL_SECS: i64 = 5 * 60;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChannelStatus {
+    /// True when the channel has an active livestream or premiere right now.
     pub is_live: bool,
     pub live_video_id: Option<String>,
     pub live_title: Option<String>,
     pub live_viewers: Option<String>,
-    /// True when a channel has a Premiere actively premiering right now.
-    pub is_premiering: bool,
-    pub premiering_video_id: Option<String>,
-    pub premiering_title: Option<String>,
-    pub premiering_viewers: Option<String>,
     pub new_videos: usize,
     pub latest_video_ts: Option<i64>,
     /// True when this channel has been fetched (observed feed or SQLite feed cache),
     /// distinguishing "checked and has 0 videos" from "never checked".
     pub latest_checked: bool,
-    /// Upcoming premieres found for this channel.
+    /// Scheduled livestreams and upcoming premieres found for this channel.
     pub upcoming_count: usize,
     pub upcoming_video_id: Option<String>,
     pub upcoming_title: Option<String>,
     pub upcoming_ts: Option<i64>,
-    /// Scheduled livestreams found for this channel.
-    pub scheduled_live_count: usize,
-    pub scheduled_live_video_id: Option<String>,
-    pub scheduled_live_title: Option<String>,
-    pub scheduled_live_ts: Option<i64>,
     /// True when YouTube reports this channel was deleted, terminated, or no longer exists.
     pub is_dead: bool,
     pub dead_reason: Option<String>,
@@ -69,10 +60,6 @@ impl ChannelStatus {
 
     pub fn has_upcoming(&self) -> bool {
         self.upcoming_count > 0
-    }
-
-    pub fn has_scheduled_live(&self) -> bool {
-        self.scheduled_live_count > 0
     }
 }
 
@@ -111,12 +98,13 @@ pub fn compact_viewers(views_text: &str) -> Option<String> {
 /// The latest known live and upcoming state of one channel.
 #[derive(Clone, Debug)]
 struct LiveCheck {
-    /// Active live stream discovered on the channel's Live tab (or feed)
-    live: Option<VideoItem>,
-    /// Active Premiere discovered on the channel's Videos tab (or feed)
-    premiering: Option<VideoItem>,
-    /// upcoming premieres / scheduled streams discovered on the channel's Live/Videos tabs
+    /// Active livestreams and premieres discovered on the channel's Live/Videos tabs (or feed).
+    live: Vec<VideoItem>,
+    /// Scheduled livestreams and upcoming premieres discovered on the channel's Live/Videos tabs.
     upcoming: Vec<VideoItem>,
+    /// True when `live` and `upcoming` came from an authoritative probe of the channel's
+    /// Live and Videos tabs (so empty lists prove the channel is not currently live/upcoming).
+    authoritative: bool,
     checked_at: i64,
 }
 
@@ -166,33 +154,70 @@ fn mark_channel_alive(channel_id: &str) {
     }
 }
 
-/// Records a channel's live state. An authoritative check (the channel's own Live tab)
-/// replaces what was known, live or not; a feed that merely shows a live stream can only
-/// say "live", since a stream missing from a feed page proves nothing.
+/// Records a channel's live and upcoming state. An authoritative check (the channel's own
+/// Live & Videos tabs) replaces what was known; a feed that merely shows a live stream can
+/// only add to what is known, since a stream missing from a feed page proves nothing.
 fn record_live_and_upcoming(
     channel_id: &str,
-    live: Option<VideoItem>,
-    premiering: Option<VideoItem>,
+    live: Vec<VideoItem>,
     upcoming: Option<Vec<VideoItem>>,
     authoritative: bool,
 ) {
-    if channel_id.is_empty() || (!authoritative && live.is_none() && premiering.is_none() && upcoming.is_none()) {
+    if channel_id.is_empty()
+        || (!authoritative && live.is_empty() && upcoming.is_none())
+    {
         return;
     }
+    let merge_videos = |incoming: Vec<VideoItem>, existing: Option<&[VideoItem]>| -> Vec<VideoItem> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for v in incoming {
+            if seen.insert(v.id.clone()) {
+                out.push(v);
+            }
+        }
+        if let Some(prev) = existing {
+            for v in prev {
+                if seen.insert(v.id.clone()) {
+                    out.push(v.clone());
+                }
+            }
+        }
+        out
+    };
+    let sig = |list: &[VideoItem]| -> Vec<(String, Option<String>)> {
+        list.iter().map(|v| (v.id.clone(), v.views_text.clone())).collect()
+    };
     let now = crate::api::json::now();
     let changed = {
         let mut map = live_state().write();
         let prev = map.get(channel_id);
-        let prev_live_id = prev.and_then(|c| c.live.as_ref().map(|v| (v.id.clone(), v.views_text.clone())));
-        let prev_prem_id = prev.and_then(|c| c.premiering.as_ref().map(|v| (v.id.clone(), v.views_text.clone())));
+        let prev_live_sig = prev.map(|c| sig(&c.live)).unwrap_or_default();
         let prev_up_len = prev.map_or(0, |c| c.upcoming.len());
-        let next_live = if authoritative { live } else { live.or_else(|| prev.and_then(|c| c.live.clone())) };
-        let next_prem = if authoritative { premiering } else { premiering.or_else(|| prev.and_then(|c| c.premiering.clone())) };
-        let next_up = upcoming.unwrap_or_else(|| prev.map(|c| c.upcoming.clone()).unwrap_or_default());
-        let next_live_id = next_live.as_ref().map(|v| (v.id.clone(), v.views_text.clone()));
-        let next_prem_id = next_prem.as_ref().map(|v| (v.id.clone(), v.views_text.clone()));
-        let changed = prev_live_id != next_live_id || prev_prem_id != next_prem_id || prev_up_len != next_up.len();
-        map.insert(channel_id.to_string(), LiveCheck { live: next_live, premiering: next_prem, upcoming: next_up, checked_at: now });
+        let prev_auth = prev.is_some_and(|c| c.authoritative && now.saturating_sub(c.checked_at) <= LIVE_FRESH_SECS);
+        let next_live = if authoritative {
+            live
+        } else {
+            merge_videos(live, prev.map(|c| c.live.as_slice()))
+        };
+        let next_up = match (authoritative, upcoming) {
+            (true, Some(u)) => u,
+            (false, Some(u)) => merge_videos(u, prev.map(|c| c.upcoming.as_slice())),
+            (_, None) => prev.map(|c| c.upcoming.clone()).unwrap_or_default(),
+        };
+        let next_auth = authoritative || prev_auth;
+        let changed = prev_live_sig != sig(&next_live)
+            || prev_up_len != next_up.len()
+            || prev.map(|c| c.authoritative) != Some(next_auth);
+        map.insert(
+            channel_id.to_string(),
+            LiveCheck {
+                live: next_live,
+                upcoming: next_up,
+                authoritative: next_auth,
+                checked_at: now,
+            },
+        );
         changed
     };
     if changed {
@@ -200,12 +225,13 @@ fn record_live_and_upcoming(
     }
 }
 
-fn live_from_videos<'a>(videos: impl IntoIterator<Item = &'a VideoItem>) -> Option<VideoItem> {
-    videos.into_iter().find(|v| v.is_live && !v.is_upcoming && !v.is_premiere).cloned()
-}
-
-fn premiering_from_videos<'a>(videos: impl IntoIterator<Item = &'a VideoItem>) -> Option<VideoItem> {
-    videos.into_iter().find(|v| v.is_live && !v.is_upcoming && v.is_premiere).cloned()
+fn live_from_videos<'a>(videos: impl IntoIterator<Item = &'a VideoItem>) -> Vec<VideoItem> {
+    let mut seen = HashSet::new();
+    videos
+        .into_iter()
+        .filter(|v| v.is_live && !v.is_upcoming && seen.insert(v.id.clone()))
+        .cloned()
+        .collect()
 }
 
 pub fn status_generation() -> u64 {
@@ -252,9 +278,8 @@ pub fn ingest_videos(videos: &[VideoItem]) {
 
     for (cid, list) in &grouped {
         let live = live_from_videos(list);
-        let prem = premiering_from_videos(list);
-        if live.is_some() || prem.is_some() {
-            record_live_and_upcoming(cid, live, prem, None, false);
+        if !live.is_empty() {
+            record_live_and_upcoming(cid, live, None, false);
         }
     }
     let mut obs = observed_feed().write();
@@ -281,17 +306,24 @@ pub fn update_channel_from_items(channel_id: &str, items: &[Item]) {
         return;
     }
     let live = live_from_videos(&vids);
-    let prem = premiering_from_videos(&vids);
-    if live.is_some() || prem.is_some() {
-        record_live_and_upcoming(channel_id, live, prem, None, false);
+    if !live.is_empty() {
+        record_live_and_upcoming(channel_id, live, None, false);
     }
     let now = crate::api::json::now();
     let mut obs = observed_feed().write();
     let entry = obs.entry(channel_id.to_string()).or_insert_with(|| (Vec::new(), now));
+    let prev_stale = now.saturating_sub(entry.1) > LIVE_STALE_SECS;
     let mut seen: HashSet<String> = vids.iter().map(|v| v.id.clone()).collect();
     let mut merged = vids;
-    for old in entry.0.drain(..) {
+    for mut old in entry.0.drain(..) {
         if seen.insert(old.id.clone()) {
+            // Never revive expired live/upcoming flags when refreshing entry.1 = now
+            if prev_stale {
+                old.is_live = false;
+            }
+            if old.is_upcoming && old.published_ts.is_some_and(|ts| ts < now - 3600) {
+                old.is_upcoming = false;
+            }
             merged.push(old);
         }
     }
@@ -299,6 +331,56 @@ pub fn update_channel_from_items(channel_id: &str, items: &[Item]) {
     entry.1 = now;
     drop(obs);
     bump_status_generation();
+}
+
+/// Returns the best known scheduled start timestamp (unix seconds) for an upcoming video.
+pub fn upcoming_start_time(v: &VideoItem) -> Option<i64> {
+    crate::api::streams::upcoming_slate(&v.id)
+        .and_then(|s| s.start_time)
+        .or(v.published_ts)
+}
+
+/// Returns true when `v` is an upcoming event whose scheduled start time has already passed
+/// (and it has not aired or started playing).
+pub fn is_overdue_upcoming(v: &VideoItem, now: i64) -> bool {
+    v.is_upcoming
+        && !crate::api::streams::is_confirmed_not_upcoming(&v.id)
+        && upcoming_start_time(v).is_some_and(|ts| ts <= now)
+}
+
+/// Returns true only when `v` is genuinely still upcoming (not already aired and not past its start time).
+pub fn is_active_upcoming(v: &VideoItem, now: i64) -> bool {
+    v.is_upcoming
+        && !crate::api::streams::is_confirmed_not_upcoming(&v.id)
+        && !upcoming_start_time(v).is_some_and(|ts| ts <= now)
+}
+
+/// Ensures an upcoming item from a `lockupViewModel` (which omits `upcomingEventData.startTime`)
+/// resolves its `scheduledStartTime` from the Player API (cached per video ID) and clears
+/// `is_upcoming` if YouTube confirms the video has already aired.
+pub(crate) fn resolve_upcoming_start_time(v: &mut VideoItem) {
+    if !v.is_upcoming || v.id.is_empty() {
+        return;
+    }
+    if crate::api::streams::is_confirmed_not_upcoming(&v.id) {
+        v.is_upcoming = false;
+        return;
+    }
+    if let Some(slate) = crate::api::streams::upcoming_slate(&v.id) {
+        if slate.start_time.is_some() {
+            v.published_ts = slate.start_time;
+        }
+        return;
+    }
+    if v.published_ts.is_none() && !crate::offline::is_network_offline() {
+        if let Some(slate) = crate::api::streams::fetch_web_upcoming_slate(&v.id) {
+            if slate.start_time.is_some() {
+                v.published_ts = slate.start_time;
+            }
+        } else if crate::api::streams::is_confirmed_not_upcoming(&v.id) {
+            v.is_upcoming = false;
+        }
+    }
 }
 
 /// Pure status computation for a single channel (used by `channel_statuses` and unit tests).
@@ -319,30 +401,22 @@ pub(crate) fn compute_channel_status(
 
     for v in videos {
         if v.is_live {
-            if live_fresh {
-                if v.is_premiere {
-                    if !st.is_premiering {
-                        st.is_premiering = true;
-                        st.premiering_video_id = Some(v.id.clone());
-                        st.premiering_title = (!v.title.is_empty()).then(|| v.title.clone());
-                        st.premiering_viewers = v.views_text.clone().filter(|s| !s.is_empty());
-                    }
-                } else if !st.is_live {
-                    st.is_live = true;
-                    st.live_video_id = Some(v.id.clone());
-                    st.live_title = (!v.title.is_empty()).then(|| v.title.clone());
-                    st.live_viewers = v.views_text.clone().filter(|s| !s.is_empty());
-                }
+            if live_fresh && !st.is_live {
+                st.is_live = true;
+                st.live_video_id = Some(v.id.clone());
+                st.live_title = (!v.title.is_empty()).then(|| v.title.clone());
+                st.live_viewers = v.views_text.clone().filter(|s| !s.is_empty());
             }
             continue;
         }
         if v.is_upcoming {
-            let up_ts = v
-                .published_ts
-                .filter(|&ts| ts > now - 3600)
-                .or_else(|| crate::api::streams::upcoming_slate(&v.id).and_then(|s| s.start_time))
-                .or(v.published_ts);
-            if v.is_premiere {
+            if crate::api::streams::is_confirmed_not_upcoming(&v.id) {
+                // Already aired — fall through so it can be treated as a normal video.
+            } else if is_overdue_upcoming(v, now) {
+                // Scheduled start time has already passed without going live: hide it.
+                continue;
+            } else {
+                let up_ts = upcoming_start_time(v);
                 st.upcoming_count += 1;
                 let sooner = match (st.upcoming_ts, up_ts) {
                     (None, Some(_)) => true,
@@ -355,21 +429,8 @@ pub(crate) fn compute_channel_status(
                     st.upcoming_title = (!v.title.is_empty()).then(|| v.title.clone());
                     st.upcoming_ts = up_ts;
                 }
-            } else {
-                st.scheduled_live_count += 1;
-                let sooner = match (st.scheduled_live_ts, up_ts) {
-                    (None, Some(_)) => true,
-                    (None, None) => st.scheduled_live_video_id.is_none(),
-                    (Some(cur), Some(ts)) => ts < cur,
-                    (Some(_), None) => false,
-                };
-                if sooner {
-                    st.scheduled_live_video_id = Some(v.id.clone());
-                    st.scheduled_live_title = (!v.title.is_empty()).then(|| v.title.clone());
-                    st.scheduled_live_ts = up_ts;
-                }
+                continue;
             }
-            continue;
         }
         let ts = v.published_ts.or_else(|| {
             v.is_short
@@ -388,8 +449,8 @@ pub(crate) fn compute_channel_status(
     st
 }
 
-/// Returns the known actively live streams (non-premiere) for a single channel
-/// (from the live-tab probe, observed feed, and feed cache), deduplicated by video ID.
+/// Returns the known actively live streams and premieres for a single channel
+/// (from the live/videos probe, observed feed, and feed cache), deduplicated by video ID.
 pub fn channel_live_videos(channel_id: &str) -> Vec<VideoItem> {
     if crate::incognito::active() || channel_id.is_empty() {
         return Vec::new();
@@ -397,8 +458,23 @@ pub fn channel_live_videos(channel_id: &str) -> Vec<VideoItem> {
     let now = crate::api::json::now();
     let mut out = Vec::new();
     let mut seen = HashSet::new();
+    if let Some(check) = live_state()
+        .read()
+        .get(channel_id)
+        .filter(|c| now.saturating_sub(c.checked_at) <= LIVE_FRESH_SECS)
+    {
+        for v in &check.live {
+            if !v.id.is_empty() && seen.insert(v.id.clone()) {
+                out.push(v.clone());
+            }
+        }
+        // An authoritative check proves what is currently live; do not resurface stale cache items.
+        if check.authoritative {
+            return out;
+        }
+    }
     let mut push_if_live = |v: &VideoItem| {
-        if v.is_live && !v.is_upcoming && !v.is_premiere && seen.insert(v.id.clone()) {
+        if v.is_live && !v.is_upcoming && seen.insert(v.id.clone()) {
             out.push(v.clone());
         }
     };
@@ -415,57 +491,6 @@ pub fn channel_live_videos(channel_id: &str) -> Vec<VideoItem> {
         for v in &cached_vids {
             push_if_live(v);
         }
-    }
-    if let Some(check) = live_state()
-        .read()
-        .get(channel_id)
-        .filter(|c| now.saturating_sub(c.checked_at) <= LIVE_FRESH_SECS)
-        && let Some(v) = &check.live
-        && !v.id.is_empty()
-        && seen.insert(v.id.clone())
-    {
-        out.push(v.clone());
-    }
-    out
-}
-
-/// Returns the known actively premiering videos for a single channel
-/// (from the live/videos probe, observed feed, and feed cache), deduplicated by video ID.
-pub fn channel_premiering(channel_id: &str) -> Vec<VideoItem> {
-    if crate::incognito::active() || channel_id.is_empty() {
-        return Vec::new();
-    }
-    let now = crate::api::json::now();
-    let mut out = Vec::new();
-    let mut seen = HashSet::new();
-    let mut push_if_prem = |v: &VideoItem| {
-        if v.is_live && !v.is_upcoming && v.is_premiere && seen.insert(v.id.clone()) {
-            out.push(v.clone());
-        }
-    };
-    if let Some((obs_vids, obs_at)) = observed_feed().read().get(channel_id)
-        && now.saturating_sub(*obs_at) <= LIVE_STALE_SECS
-    {
-        for v in obs_vids {
-            push_if_prem(v);
-        }
-    }
-    if let Some((cached_vids, cache_at)) = store::feed_cache_get(channel_id)
-        && now.saturating_sub(cache_at) <= LIVE_STALE_SECS
-    {
-        for v in &cached_vids {
-            push_if_prem(v);
-        }
-    }
-    if let Some(check) = live_state()
-        .read()
-        .get(channel_id)
-        .filter(|c| now.saturating_sub(c.checked_at) <= LIVE_FRESH_SECS)
-        && let Some(v) = &check.premiering
-        && !v.id.is_empty()
-        && seen.insert(v.id.clone())
-    {
-        out.push(v.clone());
     }
     out
 }
@@ -480,7 +505,7 @@ pub fn channel_upcoming(channel_id: &str) -> Vec<VideoItem> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     let mut push_if_upcoming = |v: &VideoItem| {
-        if v.is_upcoming && seen.insert(v.id.clone()) {
+        if is_active_upcoming(v, now) && seen.insert(v.id.clone()) {
             out.push(v.clone());
         }
     };
@@ -491,6 +516,11 @@ pub fn channel_upcoming(channel_id: &str) -> Vec<VideoItem> {
     {
         for v in &check.upcoming {
             push_if_upcoming(v);
+        }
+        // An authoritative probe checked both Live and Videos tabs; don't resurface canceled/finished cache items.
+        if check.authoritative {
+            out.sort_by_key(|v| upcoming_start_time(v).unwrap_or(i64::MAX));
+            return out;
         }
     }
     if let Some((obs_vids, _)) = observed_feed().read().get(channel_id) {
@@ -503,7 +533,7 @@ pub fn channel_upcoming(channel_id: &str) -> Vec<VideoItem> {
             push_if_upcoming(v);
         }
     }
-    out.sort_by_key(|v| v.published_ts.unwrap_or(i64::MAX));
+    out.sort_by_key(|v| upcoming_start_time(v).unwrap_or(i64::MAX));
     out
 }
 
@@ -532,11 +562,15 @@ pub fn channel_statuses() -> HashMap<String, ChannelStatus> {
         let mut fetched_at: i64 = 0;
 
         let mut has_data = false;
-        // Authoritative upcoming items from the channel's Live tab must be inserted first
-        // so they aren't shadowed by RSS / cached copies of the same video with is_upcoming = false.
-        if let Some(check) = live.get(&sub.channel_id).filter(|c| now.saturating_sub(c.checked_at) <= LIVE_FRESH_SECS) {
+        let fresh_check = live
+            .get(&sub.channel_id)
+            .filter(|c| now.saturating_sub(c.checked_at) <= LIVE_FRESH_SECS);
+        let auth_upcoming = fresh_check.is_some_and(|c| c.authoritative);
+        // Authoritative upcoming items from the channel's Live/Videos tabs must be inserted first
+        // so they aren't shadowed by RSS / cached copies of the same video.
+        if let Some(check) = fresh_check {
             for v in &check.upcoming {
-                if seen_vids.insert(v.id.clone()) {
+                if is_active_upcoming(v, now) && seen_vids.insert(v.id.clone()) {
                     videos.push(v.clone());
                 }
             }
@@ -546,7 +580,11 @@ pub fn channel_statuses() -> HashMap<String, ChannelStatus> {
             fetched_at = fetched_at.max(*obs_at);
             for v in obs_vids {
                 if seen_vids.insert(v.id.clone()) {
-                    videos.push(v.clone());
+                    let mut v = v.clone();
+                    if v.is_upcoming && (auth_upcoming || crate::api::streams::is_confirmed_not_upcoming(&v.id)) {
+                        v.is_upcoming = false;
+                    }
+                    videos.push(v);
                 }
             }
         }
@@ -562,6 +600,9 @@ pub fn channel_statuses() -> HashMap<String, ChannelStatus> {
                     if cache_is_older && now.saturating_sub(cache_at) > LIVE_STALE_SECS {
                         v.is_live = false;
                     }
+                    if v.is_upcoming && (auth_upcoming || crate::api::streams::is_confirmed_not_upcoming(&v.id)) {
+                        v.is_upcoming = false;
+                    }
                     videos.push(v);
                 }
             }
@@ -575,35 +616,22 @@ pub fn channel_statuses() -> HashMap<String, ChannelStatus> {
             now,
         );
         st.latest_checked = has_data;
-        // a recent live check (Live tab probe or a feed showing the stream) wins over cached flags
+        // a recent live check (Live/Videos tab probe or a feed showing the stream) wins over cached flags
         if let Some(check) = live.get(&sub.channel_id).filter(|c| now.saturating_sub(c.checked_at) <= LIVE_FRESH_SECS) {
-            match &check.live {
+            match check.live.first() {
                 Some(v) => {
                     st.is_live = true;
                     st.live_video_id = (!v.id.is_empty()).then(|| v.id.clone()).or(st.live_video_id.take());
                     st.live_title = (!v.title.is_empty()).then(|| v.title.clone()).or(st.live_title.take());
                     st.live_viewers = v.views_text.clone().filter(|s| !s.is_empty()).or(st.live_viewers.take());
                 }
-                None => {
+                None if check.authoritative => {
                     st.is_live = false;
                     st.live_video_id = None;
                     st.live_title = None;
                     st.live_viewers = None;
                 }
-            }
-            match &check.premiering {
-                Some(v) => {
-                    st.is_premiering = true;
-                    st.premiering_video_id = (!v.id.is_empty()).then(|| v.id.clone()).or(st.premiering_video_id.take());
-                    st.premiering_title = (!v.title.is_empty()).then(|| v.title.clone()).or(st.premiering_title.take());
-                    st.premiering_viewers = v.views_text.clone().filter(|s| !s.is_empty()).or(st.premiering_viewers.take());
-                }
-                None => {
-                    st.is_premiering = false;
-                    st.premiering_video_id = None;
-                    st.premiering_title = None;
-                    st.premiering_viewers = None;
-                }
+                None => {}
             }
         }
         if let Some(reason) = dead.get(&sub.channel_id) {
@@ -611,10 +639,9 @@ pub fn channel_statuses() -> HashMap<String, ChannelStatus> {
             st.dead_reason = reason.clone();
             st.latest_checked = true;
             st.is_live = false;
-            st.is_premiering = false;
             st.new_videos = 0;
         }
-        if st.is_live || st.is_premiering || st.has_new() || st.has_upcoming() || st.has_scheduled_live() || st.latest_video_ts.is_some() || st.latest_checked || st.is_dead {
+        if st.is_live || st.has_new() || st.has_upcoming() || st.latest_video_ts.is_some() || st.latest_checked || st.is_dead {
             out.insert(sub.channel_id.clone(), st);
         }
     }
@@ -629,7 +656,7 @@ pub fn sort_subscriptions_by_status(subs: &mut [Subscription], statuses: &HashMa
         let sb = statuses.get(&b.channel_id);
         let rank = |s: Option<&ChannelStatus>| -> u8 {
             match s {
-                Some(st) if st.is_live || st.is_premiering => 0,
+                Some(st) if st.is_live => 0,
                 Some(st) if st.has_new() => 1,
                 _ => 2,
             }
@@ -748,8 +775,8 @@ pub fn probe_live_channels(force: bool) -> bool {
                     break;
                 }
                 // a failed request says nothing about the stream: keep what was known
-                if let Ok((live, premiering, upcoming)) = innertube::channel_live_and_upcoming(id) {
-                    record_live_and_upcoming(id, live, premiering, Some(upcoming), true);
+                if let Ok((live, upcoming)) = innertube::channel_live_and_upcoming(id) {
+                    record_live_and_upcoming(id, live, Some(upcoming), true);
                 }
             })
         })
@@ -797,25 +824,71 @@ fn fetch_channel(sub: &Subscription, full: bool, shorts: bool, live: bool) -> Op
             }
             let rss_dates = None::<()>;
             let _ = rss_dates;
-            out.extend(p.page.items.into_iter().filter_map(|i| match i {
-                Item::Video(v) => Some(v),
-                _ => None,
-            }));
+            let videos_tab_selected = p.tabs.iter().any(|tb| tb.selected && tb.kind == "videos");
+            let mut probe_live: Vec<VideoItem> = Vec::new();
+            let mut probe_upcoming: Vec<VideoItem> = Vec::new();
+            let mut seen_probe_live = std::collections::HashSet::new();
+            let mut seen_probe_upcoming = std::collections::HashSet::new();
+            let now = crate::api::json::now();
+            let mut checked_live_tab = false;
+            for item in p.page.items {
+                if let Item::Video(mut v) = item {
+                    if v.is_upcoming {
+                        resolve_upcoming_start_time(&mut v);
+                    }
+                    if is_overdue_upcoming(&v, now) {
+                        continue;
+                    }
+                    if videos_tab_selected {
+                        if v.is_live && !v.is_upcoming && seen_probe_live.insert(v.id.clone()) {
+                            probe_live.push(v.clone());
+                        } else if is_active_upcoming(&v, now) && seen_probe_upcoming.insert(v.id.clone()) {
+                            probe_upcoming.push(v.clone());
+                        }
+                    }
+                    out.push(v);
+                }
+            }
             for (tab, flag) in [(SHORTS_TAB, shorts), (LIVE_TAB, live)] {
                 if flag
-                    && let Ok(t) = innertube::channel(&sub.channel_id, Some(tab)) {
+                    && let Ok(mut t) = innertube::channel(&sub.channel_id, Some(tab)) {
+                        for it in &mut t.page.items {
+                            if let Item::Video(v) = it
+                                && v.is_upcoming
+                            {
+                                resolve_upcoming_start_time(v);
+                            }
+                        }
                         if tab == LIVE_TAB {
-                            // the channel's own Live tab: what it says is what's live / upcoming now
-                            let videos: Vec<&VideoItem> = t.page.items.iter().filter_map(|i| match i {
-                                Item::Video(v) => Some(v),
-                                _ => None,
-                            }).collect();
-                            let upcoming: Vec<VideoItem> = videos.iter().filter(|v| v.is_upcoming).map(|v| (*v).clone()).collect();
-                            let prem = premiering_from_videos(videos.iter().copied());
-                            record_live_and_upcoming(&sub.channel_id, live_from_videos(videos), prem, Some(upcoming), true);
+                            checked_live_tab = true;
+                            // Only treat LIVE_TAB items as Live-tab entries if YouTube actually selected
+                            // the Live/Streams tab (channels without a Live tab fall back to the Home tab).
+                            let live_tab_selected = t
+                                .tabs
+                                .iter()
+                                .any(|tb| tb.selected && matches!(tb.kind.as_str(), "streams" | "live"));
+                            if live_tab_selected {
+                                let videos: Vec<&VideoItem> = t.page.items.iter().filter_map(|i| match i {
+                                    Item::Video(v) => Some(v),
+                                    _ => None,
+                                }).collect();
+                                for v in live_from_videos(videos.iter().copied()) {
+                                    if seen_probe_live.insert(v.id.clone()) {
+                                        probe_live.push(v);
+                                    }
+                                }
+                                for v in videos {
+                                    if is_active_upcoming(v, now) && seen_probe_upcoming.insert(v.id.clone()) {
+                                        probe_upcoming.push(v.clone());
+                                    }
+                                }
+                            }
                         }
                         out.extend(t.page.items.into_iter().filter_map(|i| match i {
                             Item::Video(mut v) => {
+                                if is_overdue_upcoming(&v, now) {
+                                    return None;
+                                }
                                 if v.channel_name.is_empty() {
                                     v.channel_name = sub.name.clone();
                                 }
@@ -829,6 +902,11 @@ fn fetch_channel(sub: &Subscription, full: bool, shorts: bool, live: bool) -> Op
                             _ => None,
                         }));
                     }
+            }
+            if videos_tab_selected && checked_live_tab {
+                record_live_and_upcoming(&sub.channel_id, probe_live, Some(probe_upcoming), true);
+            } else if videos_tab_selected && (!probe_live.is_empty() || !probe_upcoming.is_empty()) {
+                record_live_and_upcoming(&sub.channel_id, probe_live, Some(probe_upcoming), false);
             }
         }
     if !ok
@@ -1064,5 +1142,106 @@ mod channel_status_tests {
         sort_subscriptions_by_status(&mut subs, &statuses);
         let order: Vec<&str> = subs.iter().map(|s| s.channel_id.as_str()).collect();
         assert_eq!(order, vec!["c_live", "c_new_fresh", "c_new_old", "c_plain"]);
+    }
+
+    #[test]
+    fn authoritative_live_state_supports_multiple_streams_and_clears_ended_streams() {
+        let cid = "UC_audit_multi_live_test";
+        let now = crate::api::json::now();
+        let mut s1 = video("live_a", 10, now);
+        s1.is_live = true;
+        let mut s2 = video("live_b", 20, now);
+        s2.is_live = true;
+
+        // Seed observed_feed with a live stream
+        observed_feed().write().insert(cid.to_string(), (vec![s1.clone()], now));
+
+        // Authoritative probe sees two simultaneous streams
+        record_live_and_upcoming(cid, vec![s1.clone(), s2.clone()], Some(vec![]), true);
+        let active = channel_live_videos(cid);
+        let ids: Vec<&str> = active.iter().map(|v| v.id.as_str()).collect();
+        assert_eq!(ids, vec!["live_a", "live_b"]);
+
+        // Later authoritative probe confirms all streams ended: stale observed_feed must NOT resurface them
+        record_live_and_upcoming(cid, vec![], Some(vec![]), true);
+        assert!(channel_live_videos(cid).is_empty());
+
+        // Cleanup global state used by this test
+        live_state().write().remove(cid);
+        observed_feed().write().remove(cid);
+    }
+
+    #[test]
+    fn merges_premiering_into_live_and_all_upcoming_into_scheduled_live() {
+        let now = 1_750_000_000;
+        let mut prem_live = video("prem_now", 30, now);
+        prem_live.is_live = true;
+        prem_live.is_premiere = true;
+
+        let mut up_prem = video("up_prem", -7200, now);
+        up_prem.is_upcoming = true;
+        up_prem.is_premiere = true;
+
+        let mut up_live = video("up_live", -1800, now);
+        up_live.is_upcoming = true;
+        up_live.is_premiere = false;
+
+        let st = compute_channel_status(
+            &[prem_live, up_prem, up_live],
+            now,
+            None,
+            &HashSet::new(),
+            false,
+            now,
+        );
+        assert!(st.is_live);
+        assert_eq!(st.live_video_id.as_deref(), Some("prem_now"));
+        assert_eq!(st.upcoming_count, 2);
+        // Soonest upcoming event across both scheduled live and upcoming premiere is chosen
+        assert_eq!(st.upcoming_video_id.as_deref(), Some("up_live"));
+        assert_eq!(st.upcoming_ts, Some(now + 1800));
+    }
+
+    #[test]
+    fn hides_overdue_upcoming_and_unmarks_confirmed_aired_videos() {
+        let now = crate::api::json::now();
+        // Overdue scheduled livestream (start_time 9h in the past, like eMrhh_IxRd8)
+        let mut overdue = video("overdue_live_test", 9 * 3600, now);
+        overdue.is_upcoming = true;
+
+        // Already-aired premiere with stale is_upcoming=true from cache (like VBlcb4H3fdY)
+        let mut aired = video("aired_prem_test", 3600, now);
+        aired.is_upcoming = true;
+        crate::api::streams::mark_not_upcoming(&aired.id);
+
+        // Legitimate future upcoming event (1h in the future)
+        let mut future_up = video("future_up_test", -3600, now);
+        future_up.is_upcoming = true;
+
+        assert!(is_overdue_upcoming(&overdue, now));
+        assert!(!is_active_upcoming(&overdue, now));
+        assert!(!is_overdue_upcoming(&aired, now));
+        assert!(!is_active_upcoming(&aired, now));
+        assert!(is_active_upcoming(&future_up, now));
+
+        let st = compute_channel_status(
+            &[overdue.clone(), aired.clone(), future_up.clone()],
+            now,
+            None,
+            &HashSet::new(),
+            false,
+            now,
+        );
+        // Only the future upcoming event counts toward upcoming_count
+        assert_eq!(st.upcoming_count, 1);
+        assert_eq!(st.upcoming_video_id.as_deref(), Some("future_up_test"));
+        // The already-aired video is counted as a normal video, while the overdue event is ignored
+        assert_eq!(st.new_videos, 1);
+
+        // Overdue upcoming events are filtered out globally; already-aired videos are NOT filtered out
+        let settings = store::Settings::default();
+        assert!(store::is_filtered(&overdue, &settings));
+        assert!(!store::is_filtered(&aired, &settings));
+        assert!(!store::is_filtered(&future_up, &settings));
     }
 }

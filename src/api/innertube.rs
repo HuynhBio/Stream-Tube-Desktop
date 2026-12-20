@@ -247,7 +247,6 @@ pub(crate) fn parse_tile(t: &Value) -> Option<VideoItem> {
         || has_live_marker(t)
         || badge.as_deref().is_some_and(is_live_label));
     let is_upcoming = hard_upcoming || (!is_live && badge.as_deref().is_some_and(is_upcoming_label));
-    let is_premiere = (is_upcoming || is_live) && badge.as_deref().is_some_and(is_premiere_label);
     let mut parts: Vec<String> = Vec::new();
     let mut channel_id = None;
     for line in meta.get("lines").and_then(Value::as_array).into_iter().flatten() {
@@ -284,6 +283,12 @@ pub(crate) fn parse_tile(t: &Value) -> Option<VideoItem> {
         .cloned();
     let channel_name = parts.iter().find(|p| Some(*p) != views.as_ref() && Some(*p) != published.as_ref()).cloned().unwrap_or_default();
     let duration_secs = badge.as_deref().and_then(parse_duration);
+    let is_upcoming = is_upcoming
+        || (!is_live && published.is_none() && parts.iter().any(|p| is_upcoming_label(p)));
+    let is_premiere = (is_upcoming || is_live)
+        && (badge.as_deref().is_some_and(is_premiere_label)
+            || parts.iter().any(|p| is_premiere_label(p))
+            || (is_upcoming && duration_secs.is_some_and(|secs| secs > 0)));
     // A show (podcast, series) is a tile too: it opens a playlist, its badge counts
     // episodes instead of giving a length, its title is the show's name and its two lines
     // are the latest episode and the channel. Show that episode like a video, with the
@@ -339,31 +344,59 @@ fn parse_video_renderer(r: &Value) -> Option<VideoItem> {
         .and_then(|o| o.pointer("/runs/0/navigationEndpoint/browseEndpoint/browseId"))
         .and_then(Value::as_str)
         .map(str::to_string);
-    let mut duration_text = opt_text(r.get("lengthText"));
-    if duration_text.is_none() {
-        // overlay time status
-        let mut ov = Vec::new();
-        find_all(r, "thumbnailOverlayTimeStatusRenderer", &mut ov);
-        duration_text = ov.first().and_then(|o| opt_text(o.get("text")));
+    let duration_text = opt_text(r.get("lengthText"));
+    let mut ov = Vec::new();
+    find_all(r, "thumbnailOverlayTimeStatusRenderer", &mut ov);
+    let overlay_text = ov.first().and_then(|o| opt_text(o.get("text")));
+    let effective_duration_text = duration_text.clone().or_else(|| overlay_text.clone());
+    let mut meta_badges = Vec::new();
+    if let Some(b) = r.get("badges") {
+        find_all(b, "metadataBadgeRenderer", &mut meta_badges);
     }
-    let badges = r.get("badges").map(|b| b.to_string()).unwrap_or_default();
+    let badge_labels: Vec<String> = meta_badges
+        .iter()
+        .filter_map(|b| opt_text(b.get("label")))
+        .collect();
+    let badge_has_live = meta_badges.iter().any(|b| {
+        b.get("style")
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.contains("LIVE_NOW"))
+            || opt_text(b.get("label")).as_deref().is_some_and(is_live_label)
+    });
+    let badge_has_upcoming = meta_badges.iter().any(|b| {
+        b.get("style")
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.contains("UPCOMING"))
+            || opt_text(b.get("label")).as_deref().is_some_and(is_upcoming_label)
+    });
     let upcoming_ts = r
         .pointer("/upcomingEventData/startTime")
         .and_then(|v| v.as_str().and_then(|s| s.parse::<i64>().ok()).or_else(|| v.as_i64()));
+    let upcoming_event_text = opt_text(r.pointer("/upcomingEventData/upcomingEventText"));
+    let duration_secs = effective_duration_text.as_deref().and_then(parse_duration);
+    let published_text = opt_text(r.get("publishedTimeText"));
     let hard_upcoming = r.get("upcomingEventData").is_some()
-        || badges.contains("UPCOMING")
+        || badge_has_upcoming
         || has_upcoming_marker(r);
     let is_live = !hard_upcoming
-        && (badges.contains("LIVE_NOW")
-            || badges.contains("\"LIVE\"")
+        && (badge_has_live
             || has_live_marker(r)
+            || overlay_text.as_deref().is_some_and(is_live_label)
             || duration_text.as_deref().is_some_and(is_live_label));
-    let is_upcoming = hard_upcoming || (!is_live && duration_text.as_deref().is_some_and(is_upcoming_label));
+    let is_upcoming = hard_upcoming
+        || (!is_live
+            && (overlay_text.as_deref().is_some_and(is_upcoming_label)
+                || duration_text.as_deref().is_some_and(is_upcoming_label)
+                || (published_text.as_deref().and_then(parse_relative_time).is_none()
+                    && published_text.as_deref().is_some_and(is_upcoming_label))));
     let is_premiere = (is_upcoming || is_live)
-        && (badges.to_lowercase().contains("premiere")
-            || duration_text.as_deref().is_some_and(is_premiere_label));
-    let duration_secs = duration_text.as_deref().and_then(parse_duration);
-    let published_text = opt_text(r.get("publishedTimeText"));
+        && (badge_labels.iter().any(|b| is_premiere_label(b))
+            || overlay_text.as_deref().is_some_and(is_premiere_label)
+            || duration_text.as_deref().is_some_and(is_premiere_label)
+            || published_text.as_deref().is_some_and(is_premiere_label)
+            || upcoming_event_text.as_deref().is_some_and(is_premiere_label)
+            || (is_upcoming && duration_secs.is_some_and(|secs| secs > 0)));
+    let duration_text = effective_duration_text;
     let views_text = opt_text(r.get("shortViewCountText")).or_else(|| opt_text(r.get("viewCountText")));
     let snippet = r
         .pointer("/detailedMetadataSnippets/0/snippetText")
@@ -416,15 +449,32 @@ fn is_live_label(text: &str) -> bool {
 fn is_upcoming_label(text: &str) -> bool {
     const LABELS: &[&str] = &[
         "upcoming", "premieres", "scheduled",
-        "sắp diễn ra", "sắp ra mắt", "sắp công chiếu", "đã lên lịch",
+        "sắp diễn ra", "sắp ra mắt", "sắp công chiếu", "sắp phát trực tiếp", "đã lên lịch",
         "próximamente", "próximo", "à venir", "em breve", "demnächst",
         "wkrótce", "скоро", "незабаром", "yakında", "жақында", "tezliklə", "近日公開", "即将推出", "即將推出", "قريبًا",
     ];
     let t = text.trim().to_lowercase();
+    if t.is_empty()
+        || t.contains("premiered")
+        || t.contains("đã công chiếu")
+        || t.contains("streamed")
+        || t.contains("ago")
+        || t.contains("trước")
+    {
+        return false;
+    }
     if t.starts_with("scheduled ")
         || t.starts_with("premieres ")
+        || t.starts_with("live on ")
+        || t.starts_with("live in ")
         || t.starts_with("công chiếu ")
+        || t.starts_with("sắp công chiếu ")
         || t.starts_with("đã lên lịch ")
+        || t.starts_with("lên lịch ")
+        || t.starts_with("phát trực tiếp vào ")
+        || t.starts_with("phát trực tiếp sau ")
+        || t.starts_with("trực tiếp vào ")
+        || t.starts_with("trực tiếp sau ")
     {
         return true;
     }
@@ -435,10 +485,26 @@ pub(crate) fn is_premiere_label(text: &str) -> bool {
     let t = text.trim().to_lowercase();
     // In Vietnamese, YouTube translates generic "UPCOMING" as "Sắp công chiếu" even on
     // scheduled livestreams, so don't treat "sắp công chiếu" alone as a Premiere marker.
-    if t == "sắp công chiếu" {
+    if t.is_empty() || t == "sắp công chiếu" {
+        return false;
+    }
+    // Past-tense premiered VODs ("Premiered Dec 10, 2025", "Đã công chiếu vào ...")
+    // are regular uploaded videos now, not active/upcoming Premieres.
+    if t.contains("premiered")
+        || t.contains("đã công chiếu")
+        || t.contains("estrenado")
+        || t.contains("estreou")
+        || t.contains("премьера состоялась")
+        || t.contains("прем'єра відбулася")
+        || t.contains("プレミア公開済み")
+        || t.contains("已首播")
+        || t.contains("首播时间")
+        || t.contains("首播時間")
+    {
         return false;
     }
     t.contains("premiere")
+        || t.contains("premiering")
         || t.contains("công chiếu")
         || t.contains("première")
         || t.contains("estrena")
@@ -450,6 +516,28 @@ pub(crate) fn is_premiere_label(text: &str) -> bool {
         || t.contains("prömiyer")
         || t.contains("premyera")
         || t.contains("العرض الأول")
+}
+
+/// Returns true when a view-count snippet indicates viewers waiting for an upcoming event.
+fn is_waiting_label(text: &str) -> bool {
+    let l = text.to_lowercase();
+    l.contains("waiting")
+        || l.contains("đang chờ")
+        || l.contains("ожида")
+        || l.contains("очіку")
+        || l.contains("күтуде")
+        || l.contains("gözləyir")
+        || l.contains("待機")
+        || l.contains("等候")
+        || l.contains("等待")
+        || l.contains("aguardando")
+        || l.contains("esperando")
+        || l.contains("en attente")
+        || l.contains("wartet")
+        || l.contains("warten")
+        || l.contains("bekliyor")
+        || l.contains("oczekuj")
+        || l.contains("انتظار")
 }
 
 /// Language-independent upcoming markers inside a video renderer / tile / lockup:
@@ -652,7 +740,13 @@ fn parse_lockup(l: &Value) -> Option<Item> {
                     channel_id = Some(b.to_string());
                 } else if is_views_label(&tx) {
                     views = Some(tx);
-                } else if low.contains("ago") || low.contains("streamed") || low.contains("premiere") || low.contains("scheduled") {
+                } else if low.contains("ago")
+                    || low.contains("streamed")
+                    || low.contains("premiere")
+                    || low.contains("scheduled")
+                    || is_upcoming_label(&tx)
+                    || parse_relative_time(&tx).is_some()
+                {
                     published = Some(tx);
                 } else {
                     others.push(tx);
@@ -694,24 +788,25 @@ fn parse_lockup(l: &Value) -> Option<Item> {
                         || l.contains("trước")
                         || l.contains("streamed");
                     !is_past
-                        && (l.contains("scheduled")
+                        && (is_upcoming_label(p)
+                            || l.contains("scheduled")
                             || l.contains("premieres")
                             || l.contains("sắp công chiếu")
                             || l.contains("đã lên lịch")
                             || l.contains("sắp diễn ra"))
-                }) || views.as_deref().is_some_and(|v| {
-                    let l = v.to_lowercase();
-                    l.contains("waiting") || l.contains("đang chờ")
-                }) || others.iter().any(|o| is_upcoming_label(o)));
+                }) || views.as_deref().is_some_and(is_waiting_label)
+                    || others.iter().any(|o| is_upcoming_label(o)));
             let hard_upcoming = has_upcoming_marker(l);
+            let duration_text = badge_texts.iter().find(|b| parse_duration(b).is_some()).cloned();
+            let duration_secs = duration_text.as_deref().and_then(parse_duration);
             let is_live = !hard_upcoming && (badge_live || badge_texts.iter().any(|b| is_live_label(b)));
             let is_upcoming = hard_upcoming
                 || (!is_live && (badge_texts.iter().any(|b| is_upcoming_label(b)) || meta_upcoming));
             let is_premiere = (is_upcoming || is_live)
                 && (badge_texts.iter().any(|b| is_premiere_label(b))
                     || published.as_deref().is_some_and(is_premiere_label)
-                    || others.iter().any(|o| is_premiere_label(o)));
-            let duration_text = badge_texts.iter().find(|b| parse_duration(b).is_some()).cloned();
+                    || others.iter().any(|o| is_premiere_label(o))
+                    || (is_upcoming && duration_secs.is_some_and(|secs| secs > 0)));
             let published = published.or_else(|| others.iter().find(|o| parse_relative_time(o).is_some()).cloned());
             let views = views.or_else(|| {
                 // compact form "1B" with PLAY_ARROW icon, or another language: no "views" word;
@@ -732,7 +827,7 @@ fn parse_lockup(l: &Value) -> Option<Item> {
             Some(Item::Video(VideoItem {
                 thumbnail: thumbnail.unwrap_or_else(|| default_thumb(&id)),
                 compact_thumbnail: images.and_then(compact_thumb),
-                duration_secs: duration_text.as_deref().and_then(parse_duration),
+                duration_secs,
                 duration_text,
                 published_ts: if is_upcoming {
                     find(l, "upcomingEventData")
@@ -1163,6 +1258,7 @@ pub fn channel(channel_id: &str, tab_params: Option<&str>) -> Result<ChannelPage
     let mut tabs = Vec::new();
     let mut page = Page::default();
     let mut sort_chips = Vec::new();
+    let mut selected_kind: Option<String> = None;
     if let Some(arr) = r.pointer("/contents/twoColumnBrowseResultsRenderer/tabs").and_then(Value::as_array) {
         for t in arr {
             let tr = t.get("tabRenderer").or_else(|| t.get("expandableTabRenderer"));
@@ -1170,18 +1266,19 @@ pub fn channel(channel_id: &str, tab_params: Option<&str>) -> Result<ChannelPage
             let title = s(tr, "/title").unwrap_or_default();
             let selected = tr.get("selected").and_then(Value::as_bool).unwrap_or(false);
             let params = s(tr, "/endpoint/browseEndpoint/params");
+            let kind = tab_kind(tr, &title);
             if selected
                 && let Some(content) = tr.get("content") {
                     page = collect_items(content);
                     sort_chips = parse_sort_chips(content);
+                    selected_kind = Some(kind.clone());
                 }
             if !title.is_empty() {
-                let kind = tab_kind(tr, &title);
                 tabs.push(ChannelTab { title, kind, params, selected });
             }
         }
     }
-    // Fill channel info on videos that lack it
+    // Fill channel info on videos that lack it, and normalize premiere/live kind from the selected tab.
     for it in page.items.iter_mut() {
         if let Item::Video(v) = it {
             if v.channel_name.is_empty() {
@@ -1192,6 +1289,22 @@ pub fn channel(channel_id: &str, tab_params: Option<&str>) -> Result<ChannelPage
             }
             if v.channel_avatar.is_none() {
                 v.channel_avatar = info.avatar.clone();
+            }
+            match selected_kind.as_deref() {
+                Some("streams" | "live") if v.is_upcoming => {
+                    v.is_premiere = false;
+                }
+                Some("videos") if v.is_upcoming || v.is_live => {
+                    v.is_premiere = true;
+                }
+                _ => {}
+            }
+            if v.is_upcoming {
+                if crate::api::streams::is_confirmed_not_upcoming(&v.id) {
+                    v.is_upcoming = false;
+                } else if v.published_ts.is_none() {
+                    v.published_ts = crate::api::streams::upcoming_slate(&v.id).and_then(|s| s.start_time);
+                }
             }
         }
     }
@@ -1241,17 +1354,16 @@ fn tab_kind(tab: &Value, title: &str) -> String {
         })
 }
 
-/// Extracts the selected tab's content from a channel browse response (falling back to `&r`).
-fn selected_tab_content<'a>(r: &'a Value) -> &'a Value {
-    r.pointer("/contents/twoColumnBrowseResultsRenderer/tabs")
-        .and_then(Value::as_array)
-        .and_then(|arr| {
-            arr.iter()
-                .filter_map(|t| t.get("tabRenderer").or_else(|| t.get("expandableTabRenderer")))
-                .find(|tr| tr.get("selected").and_then(Value::as_bool).unwrap_or(false))
-                .and_then(|tr| tr.get("content"))
-        })
-        .unwrap_or(r)
+/// Extracts the selected tab's kind and content from a channel browse response.
+fn selected_tab(r: &Value) -> Option<(String, &Value)> {
+    let arr = r.pointer("/contents/twoColumnBrowseResultsRenderer/tabs")?.as_array()?;
+    let tr = arr
+        .iter()
+        .filter_map(|t| t.get("tabRenderer").or_else(|| t.get("expandableTabRenderer")))
+        .find(|tr| tr.get("selected").and_then(Value::as_bool).unwrap_or(false))?;
+    let title = s(tr, "/title").unwrap_or_default();
+    let content = tr.get("content")?;
+    Some((tab_kind(tr, &title), content))
 }
 
 /// Fetches the current live viewer count text (e.g. "1,234 watching now") for an active stream.
@@ -1266,57 +1378,69 @@ pub fn live_viewer_count(video_id: &str) -> Option<String> {
 }
 
 /// Checks a channel's Live tab (for active livestreams & scheduled streams) and
-/// Videos tab (for active premieres & upcoming premieres) so all live/upcoming kinds are detected.
-pub fn channel_live_and_upcoming(channel_id: &str) -> Result<(Option<VideoItem>, Option<VideoItem>, Vec<VideoItem>)> {
+/// Videos tab (for active premieres & upcoming premieres) so all live and upcoming
+/// broadcasts are detected and merged into `(live, upcoming)`.
+pub fn channel_live_and_upcoming(channel_id: &str) -> Result<(Vec<VideoItem>, Vec<VideoItem>)> {
     let r_live = browse(channel_id, Some(crate::feed::LIVE_TAB))?;
-    let page_live = collect_items(selected_tab_content(&r_live));
-    let mut live: Option<VideoItem> = None;
-    let mut premiering: Option<VideoItem> = None;
+    let now = crate::api::json::now();
+    let mut live = Vec::new();
     let mut upcoming = Vec::new();
+    let mut seen_live = std::collections::HashSet::new();
     let mut seen_upcoming = std::collections::HashSet::new();
-    for it in page_live.items {
-        if let Item::Video(mut v) = it {
-            if v.channel_id.as_deref().is_some_and(|cid| cid != channel_id) {
-                continue;
-            }
-            if v.is_live && !v.is_upcoming {
-                crate::api::json::one_line(&mut v.title);
-                if v.is_premiere {
-                    if premiering.is_none() {
-                        premiering = Some(v);
-                    }
-                } else if live.is_none() {
-                    live = Some(v);
+    // Only trust LIVE_TAB results when YouTube actually selected the Live/Streams tab;
+    // channels without a Live tab fall back to the Home ("featured") tab.
+    if let Some((kind, content)) = selected_tab(&r_live)
+        && matches!(kind.as_str(), "streams" | "live")
+    {
+        let page_live = collect_items(content);
+        for it in page_live.items {
+            if let Item::Video(mut v) = it {
+                if v.channel_id.as_deref().is_some_and(|cid| cid != channel_id) {
+                    continue;
                 }
-            } else if v.is_upcoming && seen_upcoming.insert(v.id.clone()) {
-                // Items on the Live tab are scheduled livestreams (not uploaded Premieres).
-                v.is_premiere = false;
-                upcoming.push(v);
+                if v.is_live && !v.is_upcoming {
+                    if seen_live.insert(v.id.clone()) {
+                        crate::api::json::one_line(&mut v.title);
+                        live.push(v);
+                    }
+                } else if v.is_upcoming && seen_upcoming.insert(v.id.clone()) {
+                    v.is_premiere = false;
+                    crate::feed::resolve_upcoming_start_time(&mut v);
+                    if crate::feed::is_active_upcoming(&v, now) {
+                        upcoming.push(v);
+                    }
+                }
             }
         }
     }
     // Premieres uploaded as regular videos live on the Videos tab, not the Live tab.
-    if let Ok(r_videos) = browse(channel_id, Some(crate::feed::VIDEOS_TAB)) {
-        let page_videos = collect_items(selected_tab_content(&r_videos));
+    if let Ok(r_videos) = browse(channel_id, Some(crate::feed::VIDEOS_TAB))
+        && let Some((kind, content)) = selected_tab(&r_videos)
+        && kind == "videos"
+    {
+        let page_videos = collect_items(content);
         for it in page_videos.items {
             if let Item::Video(mut v) = it {
                 if v.channel_id.as_deref().is_some_and(|cid| cid != channel_id) {
                     continue;
                 }
                 if v.is_live && !v.is_upcoming {
-                    if premiering.is_none() {
+                    if seen_live.insert(v.id.clone()) {
                         crate::api::json::one_line(&mut v.title);
                         v.is_premiere = true;
-                        premiering = Some(v);
+                        live.push(v);
                     }
                 } else if v.is_upcoming && seen_upcoming.insert(v.id.clone()) {
                     v.is_premiere = true;
-                    upcoming.push(v);
+                    crate::feed::resolve_upcoming_start_time(&mut v);
+                    if crate::feed::is_active_upcoming(&v, now) {
+                        upcoming.push(v);
+                    }
                 }
             }
         }
     }
-    Ok((live, premiering, upcoming))
+    Ok((live, upcoming))
 }
 
 /// Result of checking a channel's existence and latest uploads.
@@ -1625,13 +1749,16 @@ pub fn watch_next(video_id: &str, playlist_id: Option<&str>) -> Result<WatchInfo
             .map(text)
             .unwrap_or_default();
         w.date_text = opt_text(p.get("dateText")).unwrap_or_default();
-        w.is_premiere = is_premiere_label(&w.date_text)
-            || p.get("badges")
-                .is_some_and(|b| b.to_string().to_lowercase().contains("premiere"));
         w.is_live = p
             .pointer("/viewCount/videoViewCountRenderer/isLive")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let badge_premiere = p.get("badges").is_some_and(|b| {
+            let mut m = Vec::new();
+            find_all(b, "metadataBadgeRenderer", &mut m);
+            m.iter().any(|badge| opt_text(badge.get("label")).as_deref().is_some_and(is_premiere_label))
+        });
+        w.is_premiere = is_premiere_label(&w.date_text) || badge_premiere;
         if let Some(like) = find(p, "likeButtonViewModel") {
             w.likes_text = find(like, "defaultButtonViewModel")
                 .and_then(|b| b.pointer("/buttonViewModel/title"))
@@ -2910,5 +3037,95 @@ mod live_detection_tests {
             "header": { "tileHeaderRenderer": { "thumbnailOverlays": [{ "thumbnailOverlayTimeStatusRenderer": { "text": { "simpleText": "TRỰC TIẾP" }, "style": "LIVE" } }] } }
         });
         assert!(parse_tile(&tile).unwrap().is_live);
+    }
+
+    #[test]
+    fn distinguishes_upcoming_premiere_and_scheduled_live() {
+        // Upcoming Premiere with known duration even when badge is generic Vietnamese "SẮP CÔNG CHIẾU"
+        let premiere_with_len = json!({
+            "videoId": "prem1234567",
+            "title": { "runs": [{ "text": "MV Premiere" }] },
+            "lengthText": { "simpleText": "4:20" },
+            "upcomingEventData": { "startTime": "1999999999" },
+            "thumbnailOverlays": [{ "thumbnailOverlayTimeStatusRenderer": { "text": { "simpleText": "SẮP CÔNG CHIẾU" }, "style": "UPCOMING" } }]
+        });
+        let vp = parse_video_renderer(&premiere_with_len).unwrap();
+        assert!(vp.is_upcoming && vp.is_premiere);
+
+        // Upcoming Premiere with localized premiere schedule in publishedTimeText
+        let premiere_with_pub = json!({
+            "videoId": "prem7654321",
+            "title": { "runs": [{ "text": "Episode 1" }] },
+            "publishedTimeText": { "simpleText": "Công chiếu vào 20:00, 20 thg 12" },
+            "upcomingEventData": { "startTime": "1999999999" }
+        });
+        let vp2 = parse_video_renderer(&premiere_with_pub).unwrap();
+        assert!(vp2.is_upcoming && vp2.is_premiere);
+
+        // Scheduled live in Vietnamese with generic "Sắp công chiếu" badge and no duration
+        let vi_live = json!({
+            "videoId": "live1234567",
+            "title": { "runs": [{ "text": "Livestream" }] },
+            "upcomingEventData": { "startTime": "1999999999" },
+            "thumbnailOverlays": [{ "thumbnailOverlayTimeStatusRenderer": { "text": { "simpleText": "Sắp công chiếu" }, "style": "UPCOMING" } }]
+        });
+        let vl = parse_video_renderer(&vi_live).unwrap();
+        assert!(vl.is_upcoming && !vl.is_premiere);
+    }
+
+    #[test]
+    fn selected_tab_distinguishes_home_fallback_from_live_tab() {
+        let fallback_home = json!({
+            "contents": { "twoColumnBrowseResultsRenderer": { "tabs": [
+                { "tabRenderer": {
+                    "title": "Home",
+                    "selected": true,
+                    "endpoint": { "commandMetadata": { "webCommandMetadata": { "url": "/@example/featured" } } },
+                    "content": { "sectionListRenderer": {} }
+                }},
+                { "tabRenderer": {
+                    "title": "Videos",
+                    "selected": false,
+                    "endpoint": { "commandMetadata": { "webCommandMetadata": { "url": "/@example/videos" } } }
+                }}
+            ]}}
+        });
+        let (kind, _) = selected_tab(&fallback_home).unwrap();
+        assert_eq!(kind, "featured");
+    }
+
+    #[test]
+    fn past_premiered_vods_are_not_marked_as_premiere_and_active_premiering_with_length_is_detected() {
+        assert!(!is_premiere_label("Premiered Dec 10, 2025"));
+        assert!(!is_premiere_label("Đã công chiếu vào 10 thg 12, 2025"));
+        assert!(!is_premiere_label("Sắp công chiếu"));
+        assert!(is_premiere_label("Premiering now"));
+        assert!(is_premiere_label("Đang công chiếu"));
+        assert!(is_premiere_label("Công chiếu vào 20:00"));
+
+        // Actively premiering video carrying both lengthText and PREMIERING NOW overlay
+        let premiering = json!({
+            "videoId": "actprem1234",
+            "title": { "runs": [{ "text": "New MV" }] },
+            "lengthText": { "simpleText": "4:20" },
+            "thumbnailOverlays": [{ "thumbnailOverlayTimeStatusRenderer": { "text": { "simpleText": "Đang công chiếu" }, "style": "LIVE" } }]
+        });
+        let v = parse_video_renderer(&premiering).unwrap();
+        assert!(v.is_live && v.is_premiere && !v.is_upcoming);
+
+        // Lockup with Vietnamese "Công chiếu vào ..." metadata and no hard_upcoming marker
+        let vi_lockup = json!({
+            "contentId": "upvi1234567",
+            "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+            "metadata": { "lockupMetadataViewModel": {
+                "title": { "content": "Tập 1" },
+                "metadata": { "contentMetadataViewModel": { "metadataRows": [
+                    { "metadataParts": [{ "text": { "content": "Công chiếu vào 20:00" } }] },
+                    { "metadataParts": [{ "text": { "content": "500 待機中" } }] }
+                ]}}
+            }}
+        });
+        let vl = video(parse_lockup(&vi_lockup));
+        assert!(vl.is_upcoming && vl.is_premiere && !vl.is_live);
     }
 }

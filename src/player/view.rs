@@ -1147,16 +1147,10 @@ impl Render for PlayerView {
             let headline = slate
                 .main_text
                 .clone()
-                .unwrap_or_else(|| {
-                    if slate.is_premiere {
-                        translate("Upcoming").to_string()
-                    } else {
-                        translate("Scheduled live").to_string()
-                    }
-                });
+                .unwrap_or_else(|| translate("Scheduled live").to_string());
             let subline = local_time.or_else(|| slate.subtitle_text.clone());
-            let slate_icon = if slate.is_premiere { "clock" } else { "radio" };
-            let slate_color = if slate.is_premiere { rgb(0xa855f7) } else { rgb(0xf43f5e) };
+            let slate_icon = "radio";
+            let slate_color = rgb(0xf43f5e);
             let retry_player = self.player.clone();
             let card = div()
                 .flex()
@@ -1371,13 +1365,11 @@ impl Render for PlayerView {
             );
         }
 
-        let is_prem_vid = video.as_ref().is_some_and(|v| v.is_premiere);
-        let allow_live_viewers = if is_prem_vid { settings.show_premiere_viewers } else { settings.show_live_viewers };
         let live_viewers = if self.music_result.is_none()
             && !settings.hide_view_counts
-            && allow_live_viewers
+            && settings.show_live_viewers
             && (self.player.read(cx).streams.as_ref().is_some_and(|s| s.is_live)
-                || video.as_ref().is_some_and(|v| (v.is_live || v.is_premiere) && !v.is_upcoming))
+                || video.as_ref().is_some_and(|v| v.is_live && !v.is_upcoming))
         {
             video.as_ref().and_then(|v| {
                 let raw = v.views_text.as_deref()?;

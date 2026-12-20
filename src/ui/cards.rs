@@ -109,10 +109,8 @@ pub fn meta_line(v: &VideoItem) -> String {
         if parts.is_empty() {
             parts.push(t("LIVE").into());
         }
-    } else if v.is_upcoming
-        && let Some(ts) = v
-            .published_ts
-            .or_else(|| crate::api::streams::upcoming_slate(&v.id).and_then(|s| s.start_time))
+    } else if crate::feed::is_active_upcoming(v, crate::api::json::now())
+        && let Some(ts) = crate::feed::upcoming_start_time(v)
         && let Some(dt) = {
             use chrono::{Local, TimeZone};
             Local.timestamp_opt(ts, 0).single()
@@ -344,44 +342,25 @@ fn bottom_left_badges(v: &VideoItem, has_progress: bool) -> Option<AnyElement> {
 
 fn badge(v: &VideoItem, cx: &App) -> Option<AnyElement> {
     let _ = cx;
-    let slate = if v.is_upcoming {
-        crate::api::streams::upcoming_slate(&v.id)
+    let now = crate::api::json::now();
+    let is_upcoming = crate::feed::is_active_upcoming(v, now);
+    let upcoming_ts = if is_upcoming {
+        crate::feed::upcoming_start_time(v)
     } else {
         None
     };
-    let upcoming_ts = if v.is_upcoming {
-        let now = crate::api::json::now();
-        let slate_ts = slate.as_ref().and_then(|s| s.start_time);
-        match (slate_ts, v.published_ts) {
-            (Some(st), _) if st > now - 3600 => Some(st),
-            (_, Some(pt)) if pt > now - 3600 => Some(pt),
-            (Some(st), _) => Some(st),
-            (None, pt) => pt,
-        }
-    } else {
-        None
-    };
-    let is_premiere = v.is_premiere || slate.as_ref().is_some_and(|s| s.is_premiere);
     let (text, bg, badge_icon): (String, Hsla, Option<&'static str>) = if v.is_live {
         let st = store::settings_snapshot();
-        let show_cnt = !st.hide_view_counts && if v.is_premiere { st.show_premiere_viewers } else { st.show_live_viewers };
+        let show_cnt = !st.hide_view_counts && st.show_live_viewers;
         let viewers = show_cnt
             .then(|| v.views_text.as_deref().and_then(crate::feed::compact_viewers))
             .flatten();
-        if v.is_premiere {
-            let label = match viewers {
-                Some(cnt) => format!("{} · {cnt}", t("PREMIERING")),
-                None => t("PREMIERING").into(),
-            };
-            (label, rgb(0x9333ea).into(), Some("radio"))
-        } else {
-            let label = match viewers {
-                Some(cnt) => format!("{} · {cnt}", t("LIVE")),
-                None => t("LIVE").into(),
-            };
-            (label, rgb(0xcc0000).into(), None)
-        }
-    } else if v.is_upcoming {
+        let label = match viewers {
+            Some(cnt) => format!("{} · {cnt}", t("LIVE")),
+            None => t("LIVE").into(),
+        };
+        (label, rgb(0xcc0000).into(), None)
+    } else if is_upcoming {
         let label = upcoming_ts
             .and_then(|ts| {
                 use chrono::{Datelike, Local, TimeZone};
@@ -391,31 +370,27 @@ fn badge(v: &VideoItem, cx: &App) -> Option<AnyElement> {
                     let diff = ts - now_dt.timestamp();
                     if diff <= 0 {
                         let when = dt.format("%H:%M");
-                        Some(if is_premiere { tf!("Premieres on {0}", when) } else { tf!("Live on {0}", when) })
+                        Some(tf!("Live on {0}", when))
                     } else if diff < 3600 {
                         let mins = (diff / 60).max(1);
-                        Some(if is_premiere { tf!("Premieres in {0}m", mins) } else { tf!("Live in {0}m", mins) })
+                        Some(tf!("Live in {0}m", mins))
                     } else {
                         let hrs = diff / 3600;
                         let mins = (diff % 3600) / 60;
                         if mins == 0 {
-                            Some(if is_premiere { tf!("Premieres in {0}h", hrs) } else { tf!("Live in {0}h", hrs) })
+                            Some(tf!("Live in {0}h", hrs))
                         } else {
-                            Some(if is_premiere { tf!("Premieres in {0}h {1}m", hrs, mins) } else { tf!("Live in {0}h {1}m", hrs, mins) })
+                            Some(tf!("Live in {0}h {1}m", hrs, mins))
                         }
                     }
                 } else {
                     let fmt = if dt.year() == now_dt.year() { "%d/%m %H:%M" } else { "%d/%m/%Y %H:%M" };
                     let when = dt.format(fmt);
-                    Some(if is_premiere { tf!("Premieres on {0}", when) } else { tf!("Live on {0}", when) })
+                    Some(tf!("Live on {0}", when))
                 }
             })
-            .unwrap_or_else(|| if is_premiere { t("UPCOMING").into() } else { t("Scheduled live").into() });
-        if is_premiere {
-            (label, rgb(0x7c3aed).into(), Some("clock"))
-        } else {
-            (label, rgb(0xe11d48).into(), Some("radio"))
-        }
+            .unwrap_or_else(|| t("Scheduled live").into());
+        (label, rgb(0xe11d48).into(), Some("radio"))
     } else if v.is_short && v.duration_text.is_none() {
         ("SHORTS".into(), hsla(0., 0., 0., 0.8), None)
     } else {
@@ -527,18 +502,24 @@ fn upcoming_probe_state() -> &'static Mutex<UpcomingProbeState> {
     STATE.get_or_init(Default::default)
 }
 
-/// Fast background probe (max 6 concurrent) to fetch `scheduledStartTime` for visible
-/// upcoming thumbnails that arrived without a timestamp (e.g. from lockupViewModel / TV feed).
+/// Fast background probe (max 6 concurrent) to fetch `scheduledStartTime` and authoritative
+/// Premiere vs Scheduled Live classification (`lengthSeconds > 0`) for visible upcoming thumbnails.
 fn ensure_upcoming_time_probed(v: &VideoItem, cx: &mut App) {
-    let now = crate::api::json::now();
-    if !v.is_upcoming
-        || v.id.is_empty()
-        || v.published_ts.is_some_and(|ts| ts > now)
-        || crate::offline::is_network_offline()
-    {
+    if !v.is_upcoming {
         return;
     }
-    if crate::api::streams::upcoming_slate(&v.id).is_some() {
+    probe_upcoming_video_id(&v.id, cx);
+}
+
+/// Schedules a deduplicated, rate-limited background `fetch_web_upcoming_slate` probe for an
+/// upcoming video ID so both cards and channel lists get authoritative timestamps and Premiere flags.
+pub fn probe_upcoming_video_id(video_id: &str, cx: &mut App) {
+    if video_id.is_empty() || crate::offline::is_network_offline() {
+        return;
+    }
+    if crate::api::streams::upcoming_slate(video_id).is_some()
+        || crate::api::streams::is_confirmed_not_upcoming(video_id)
+    {
         return;
     }
     const MAX_CONCURRENT: usize = 6;
@@ -548,7 +529,7 @@ fn ensure_upcoming_time_probed(v: &VideoItem, cx: &mut App) {
         if st.attempted.len() >= 1000 {
             st.attempted.clear();
         }
-        if !st.attempted.insert(v.id.clone()) {
+        if !st.attempted.insert(video_id.to_string()) {
             return;
         }
         while st.queue.len() >= MAX_QUEUED {
@@ -556,7 +537,7 @@ fn ensure_upcoming_time_probed(v: &VideoItem, cx: &mut App) {
                 st.attempted.remove(&evicted);
             }
         }
-        st.queue.push_back(v.id.clone());
+        st.queue.push_back(video_id.to_string());
         if st.active >= MAX_CONCURRENT {
             return;
         }
@@ -578,8 +559,10 @@ fn ensure_upcoming_time_probed(v: &VideoItem, cx: &mut App) {
             let Some(id) = next else {
                 break;
             };
-            let found = blocking(move || crate::api::streams::fetch_web_upcoming_slate(&id)).await;
-            if found.is_some() {
+            let probe_id = id.clone();
+            let found = blocking(move || crate::api::streams::fetch_web_upcoming_slate(&probe_id)).await;
+            if found.is_some() || crate::api::streams::is_confirmed_not_upcoming(&id) {
+                crate::feed::bump_status_generation();
                 static UP_REDRAW_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
                 if !UP_REDRAW_PENDING.swap(true, std::sync::atomic::Ordering::SeqCst) {
                     cx.spawn(async move |cx| {

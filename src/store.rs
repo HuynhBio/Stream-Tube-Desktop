@@ -217,12 +217,9 @@ pub struct Settings {
     /// show view count on Shorts cards & player
     #[serde(default = "default_true")]
     pub show_shorts_views: bool,
-    /// show concurrent viewer count on live streams (thumbnails, manage channels, player & PiP)
+    /// show concurrent viewer count on live streams & premieres (thumbnails, manage channels, player & PiP)
     #[serde(default = "default_true")]
     pub show_live_viewers: bool,
-    /// show concurrent viewer count on active premieres (thumbnails, manage channels, player & PiP)
-    #[serde(default = "default_true")]
-    pub show_premiere_viewers: bool,
     /// show archived annotations (notes and links YouTube removed in 2019)
     pub annotations: bool,
     /// crop or zoom of the picture, a value of `player::aspect::MODES` ("original", "auto", "21:9"...)
@@ -417,7 +414,6 @@ impl Default for Settings {
             show_shorts_date: true,
             show_shorts_views: true,
             show_live_viewers: true,
-            show_premiere_viewers: true,
             download_dir_chosen: false,
             download_format: "1080".into(),
             download_name: String::new(),
@@ -1849,8 +1845,14 @@ pub fn is_filtered(v: &VideoItem, s: &Settings) -> bool {
     if s.hide_live && v.is_live {
         return true;
     }
-    if s.hide_upcoming && v.is_upcoming {
-        return true;
+    if v.is_upcoming {
+        let now = crate::api::json::now();
+        if crate::feed::is_overdue_upcoming(v, now) {
+            return true;
+        }
+        if s.hide_upcoming && crate::feed::is_active_upcoming(v, now) {
+            return true;
+        }
     }
     if s.hide_members_only && v.is_members_only {
         return true;
