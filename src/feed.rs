@@ -38,6 +38,12 @@ pub struct ChannelStatus {
     pub live_title: Option<String>,
     pub new_videos: usize,
     pub latest_video_ts: Option<i64>,
+    /// True when this channel has been fetched (observed feed or SQLite feed cache),
+    /// distinguishing "checked and has 0 videos" from "never checked".
+    pub latest_checked: bool,
+    /// True when YouTube reports this channel was deleted, terminated, or no longer exists.
+    pub is_dead: bool,
+    pub dead_reason: Option<String>,
 }
 
 impl ChannelStatus {
@@ -62,6 +68,47 @@ struct LiveCheck {
 fn live_state() -> &'static RwLock<HashMap<String, LiveCheck>> {
     static MAP: OnceLock<RwLock<HashMap<String, LiveCheck>>> = OnceLock::new();
     MAP.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn dead_channels() -> &'static RwLock<HashMap<String, Option<String>>> {
+    static MAP: OnceLock<RwLock<HashMap<String, Option<String>>>> = OnceLock::new();
+    MAP.get_or_init(|| {
+        let loaded = store::kv_get("dead_channels")
+            .and_then(|s| serde_json::from_str::<HashMap<String, Option<String>>>(&s).ok())
+            .unwrap_or_default();
+        RwLock::new(loaded)
+    })
+}
+
+fn save_dead_channels(map: &HashMap<String, Option<String>>) {
+    if let Ok(json) = serde_json::to_string(map) {
+        store::kv_set("dead_channels", &json);
+    }
+}
+
+fn mark_channel_dead(channel_id: &str, reason: Option<String>) {
+    if channel_id.is_empty() {
+        return;
+    }
+    let mut map = dead_channels().write();
+    if map.get(channel_id) != Some(&reason) {
+        map.insert(channel_id.to_string(), reason);
+        save_dead_channels(&map);
+    }
+}
+
+pub fn forget_dead_channel(channel_id: &str) {
+    mark_channel_alive(channel_id);
+}
+
+fn mark_channel_alive(channel_id: &str) {
+    if channel_id.is_empty() {
+        return;
+    }
+    let mut map = dead_channels().write();
+    if map.remove(channel_id).is_some() {
+        save_dead_channels(&map);
+    }
 }
 
 /// Records a channel's live state. An authoritative check (the channel's own Live tab)
@@ -234,6 +281,7 @@ pub fn channel_statuses() -> HashMap<String, ChannelStatus> {
     let hide_shorts = store::settings_snapshot().hide_shorts;
     let obs = observed_feed().read();
     let live = live_state().read();
+    let dead = dead_channels().read();
     let mut out = HashMap::with_capacity(subs.len());
 
     for sub in &subs {
@@ -241,7 +289,9 @@ pub fn channel_statuses() -> HashMap<String, ChannelStatus> {
         let mut seen_vids: HashSet<String> = HashSet::new();
         let mut fetched_at: i64 = 0;
 
+        let mut has_data = false;
         if let Some((obs_vids, obs_at)) = obs.get(&sub.channel_id) {
+            has_data = true;
             fetched_at = fetched_at.max(*obs_at);
             for v in obs_vids {
                 if seen_vids.insert(v.id.clone()) {
@@ -250,6 +300,7 @@ pub fn channel_statuses() -> HashMap<String, ChannelStatus> {
             }
         }
         if let Some((cached_vids, cache_at)) = store::feed_cache_get(&sub.channel_id) {
+            has_data = true;
             // live flags in the cache only count from the cache's own time
             let cache_is_older = fetched_at > cache_at;
             if fetched_at == 0 {
@@ -272,6 +323,7 @@ pub fn channel_statuses() -> HashMap<String, ChannelStatus> {
             hide_shorts,
             now,
         );
+        st.latest_checked = has_data;
         // a recent live check (Live tab probe or a feed showing the stream) wins over cached flags
         if let Some(check) = live.get(&sub.channel_id).filter(|c| now.saturating_sub(c.checked_at) <= LIVE_FRESH_SECS) {
             match &check.live {
@@ -287,7 +339,14 @@ pub fn channel_statuses() -> HashMap<String, ChannelStatus> {
                 }
             }
         }
-        if st.is_live || st.has_new() || st.latest_video_ts.is_some() {
+        if let Some(reason) = dead.get(&sub.channel_id) {
+            st.is_dead = true;
+            st.dead_reason = reason.clone();
+            st.latest_checked = true;
+            st.is_live = false;
+            st.new_videos = 0;
+        }
+        if st.is_live || st.has_new() || st.latest_video_ts.is_some() || st.latest_checked || st.is_dead {
             out.insert(sub.channel_id.clone(), st);
         }
     }
@@ -566,6 +625,80 @@ pub fn refresh(channel_filter: Option<Vec<String>>, progress: impl Fn(usize, usi
     let (feed, _) = cached_feed(filter);
     ingest_videos(&feed);
     (feed, failed.load(Ordering::SeqCst))
+}
+
+/// Scans all subscribed channels in parallel to find each channel's most recent upload date.
+/// Uses YouTube's lightweight RSS feed first and falls back to the channel's Videos tab via Innertube.
+/// Results are saved in the SQLite feed cache so `channel_statuses()` reflects them immediately
+/// and across restarts. Returns `(checked_ok, failed)`.
+pub fn scan_channel_activity(progress: impl Fn(usize, usize) + Send + Sync + 'static) -> (usize, usize) {
+    if crate::incognito::active() {
+        return (0, 0);
+    }
+    let subs = store::subscriptions();
+    let total = subs.len();
+    if total == 0 {
+        return (0, 0);
+    }
+    let subs = Arc::new(subs);
+    let next = Arc::new(AtomicUsize::new(0));
+    let done = Arc::new(AtomicUsize::new(0));
+    let ok_count = Arc::new(AtomicUsize::new(0));
+    let failed = Arc::new(AtomicUsize::new(0));
+    let progress = Arc::new(progress);
+    let workers = 8.min(total);
+    let mut handles = Vec::with_capacity(workers);
+    for _ in 0..workers {
+        let (subs, next, done, ok_count, failed, progress) = (
+            subs.clone(),
+            next.clone(),
+            done.clone(),
+            ok_count.clone(),
+            failed.clone(),
+            progress.clone(),
+        );
+        handles.push(std::thread::spawn(move || loop {
+            let i = next.fetch_add(1, Ordering::SeqCst);
+            let Some(sub) = subs.get(i) else { break };
+            if crate::incognito::active() {
+                break;
+            }
+            let probe = match services::channel_rss(&sub.channel_id) {
+                Ok((_, vids)) if !vids.is_empty() => innertube::ChannelProbe::Active(vids),
+                _ => innertube::probe_channel_videos(&sub.channel_id, VIDEOS_TAB),
+            };
+            match probe {
+                innertube::ChannelProbe::Active(mut vids) => {
+                    mark_channel_alive(&sub.channel_id);
+                    for v in vids.iter_mut() {
+                        if v.channel_name.is_empty() {
+                            v.channel_name = sub.name.clone();
+                        }
+                        v.channel_id.get_or_insert(sub.channel_id.clone());
+                        if v.channel_avatar.is_none() {
+                            v.channel_avatar = sub.avatar.clone();
+                        }
+                    }
+                    store::feed_cache_put(&sub.channel_id, &vids);
+                    ok_count.fetch_add(1, Ordering::Relaxed);
+                }
+                innertube::ChannelProbe::Dead(reason) => {
+                    mark_channel_dead(&sub.channel_id, reason);
+                    ok_count.fetch_add(1, Ordering::Relaxed);
+                }
+                innertube::ChannelProbe::Error => {
+                    failed.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            let d = done.fetch_add(1, Ordering::SeqCst) + 1;
+            progress(d, total);
+        }));
+    }
+    for h in handles {
+        let _ = h.join();
+    }
+    bump_status_generation();
+    (ok_count.load(Ordering::Relaxed), failed.load(Ordering::Relaxed))
 }
 
 #[cfg(test)]

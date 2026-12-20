@@ -495,6 +495,26 @@ enum ChannelStatusFilter {
     All,
     Live,
     NewVideos,
+    Inactive,
+    Dead,
+}
+
+const INACTIVE_THRESHOLDS: &[(i64, &str)] = &[
+    (90, "> 3 months"),
+    (180, "> 6 months"),
+    (365, "> 1 year"),
+    (730, "> 2 years"),
+];
+
+fn is_channel_inactive(st: Option<&crate::feed::ChannelStatus>, cutoff_ts: i64) -> bool {
+    match st {
+        Some(s) if s.is_live || s.is_dead => false,
+        Some(s) => match s.latest_video_ts {
+            Some(ts) => ts <= cutoff_ts,
+            None => s.latest_checked,
+        },
+        None => false,
+    }
 }
 
 pub struct ChannelsPage {
@@ -502,7 +522,10 @@ pub struct ChannelsPage {
     scroll: ScrollHandle,
     profile: Option<i64>,
     status_filter: ChannelStatusFilter,
+    inactive_days: i64,
     refreshing: bool,
+    scanning_activity: bool,
+    scan_progress: Arc<(AtomicUsize, AtomicUsize)>,
 }
 
 impl ChannelsPage {
@@ -514,7 +537,10 @@ impl ChannelsPage {
             scroll: ScrollHandle::new(),
             profile: None,
             status_filter: ChannelStatusFilter::All,
+            inactive_days: 180,
             refreshing: false,
+            scanning_activity: false,
+            scan_progress: Arc::new((AtomicUsize::new(0), AtomicUsize::new(0))),
         };
         if !crate::incognito::active() && (crate::api::auth::signed_in() || !store::subscriptions().is_empty()) {
             s.refresh_statuses(false, cx);
@@ -540,6 +566,57 @@ impl ChannelsPage {
         })
         .detach();
     }
+
+    fn scan_activity(&mut self, cx: &mut Context<Self>) {
+        if self.scanning_activity || crate::offline::is_network_offline() {
+            return;
+        }
+        let total = store::subscriptions().len();
+        if total == 0 {
+            return;
+        }
+        self.scanning_activity = true;
+        self.scan_progress.0.store(0, Ordering::SeqCst);
+        self.scan_progress.1.store(total, Ordering::SeqCst);
+        cx.notify();
+        let prog = self.scan_progress.clone();
+        // Periodic UI refresh so the progress counter updates live while workers scan.
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
+            let running = this
+                .update(cx, |this, cx| {
+                    if this.scanning_activity {
+                        cx.notify();
+                    }
+                    this.scanning_activity
+                })
+                .unwrap_or(false);
+            if !running {
+                break;
+            }
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            let (ok, failed) = blocking(move || {
+                crate::feed::scan_channel_activity(move |done, total| {
+                    prog.0.store(done, Ordering::SeqCst);
+                    prog.1.store(total, Ordering::SeqCst);
+                })
+            })
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                this.scanning_activity = false;
+                if failed > 0 {
+                    toast(cx, tf!("Checked {0} channels ({1} failed)", ok, failed));
+                } else {
+                    toast(cx, tf!("Checked activity for {0} channels", ok));
+                }
+                cx.notify();
+                cx.refresh_windows();
+            });
+        })
+        .detach();
+    }
 }
 
 impl Render for ChannelsPage {
@@ -552,8 +629,24 @@ impl Render for ChannelsPage {
         let q = self.filter.read(cx).value().to_lowercase();
         let all_subs = store::subscriptions();
         let statuses = crate::feed::channel_statuses();
+        let now = crate::api::json::now();
+        let cutoff_ts = now.saturating_sub(self.inactive_days * 86400);
         let live_total = all_subs.iter().filter(|s| statuses.get(&s.channel_id).is_some_and(|st| st.is_live)).count();
         let new_total = all_subs.iter().filter(|s| statuses.get(&s.channel_id).is_some_and(|st| st.has_new())).count();
+        let inactive_total = all_subs
+            .iter()
+            .filter(|s| is_channel_inactive(statuses.get(&s.channel_id), cutoff_ts))
+            .count();
+        let dead_ids: Vec<String> = all_subs
+            .iter()
+            .filter(|s| statuses.get(&s.channel_id).is_some_and(|st| st.is_dead))
+            .map(|s| s.channel_id.clone())
+            .collect();
+        let dead_total = dead_ids.len();
+        let unchecked_total = all_subs
+            .iter()
+            .filter(|s| statuses.get(&s.channel_id).is_none_or(|st| !st.latest_checked && st.latest_video_ts.is_none() && !st.is_dead))
+            .count();
         let mut subs: Vec<store::Subscription> = all_subs
             .iter()
             .filter(|s| q.is_empty() || s.name.to_lowercase().contains(&q))
@@ -561,10 +654,21 @@ impl Render for ChannelsPage {
                 ChannelStatusFilter::All => true,
                 ChannelStatusFilter::Live => statuses.get(&s.channel_id).is_some_and(|st| st.is_live),
                 ChannelStatusFilter::NewVideos => statuses.get(&s.channel_id).is_some_and(|st| st.has_new()),
+                ChannelStatusFilter::Inactive => is_channel_inactive(statuses.get(&s.channel_id), cutoff_ts),
+                ChannelStatusFilter::Dead => statuses.get(&s.channel_id).is_some_and(|st| st.is_dead),
             })
             .cloned()
             .collect();
-        crate::feed::sort_subscriptions_by_status(&mut subs, &statuses);
+        if self.status_filter == ChannelStatusFilter::Inactive {
+            // Longest inactive first (no videos first, then oldest upload timestamp).
+            subs.sort_by(|a, b| {
+                let ta = statuses.get(&a.channel_id).and_then(|st| st.latest_video_ts).unwrap_or(0);
+                let tb = statuses.get(&b.channel_id).and_then(|st| st.latest_video_ts).unwrap_or(0);
+                ta.cmp(&tb).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            });
+        } else {
+            crate::feed::sort_subscriptions_by_status(&mut subs, &statuses);
+        }
         let profiles = store::profiles();
         let cur_profile = self.profile.and_then(|id| profiles.iter().find(|p| p.id == id).cloned());
         let mut pbar = div()
@@ -605,6 +709,36 @@ impl Render for ChannelsPage {
                 })
                 .on_click(cx.listener(|t, _, _, cx| {
                     t.status_filter = ChannelStatusFilter::NewVideos;
+                    cx.notify();
+                })),
+            )
+            .child(
+                chip(
+                    "cs-inactive",
+                    if inactive_total > 0 { format!("{} ({inactive_total})", t("Inactive")) } else { t("Inactive").to_string() },
+                    self.status_filter == ChannelStatusFilter::Inactive,
+                    cx,
+                )
+                .when(inactive_total > 0, |d| {
+                    d.flex().items_center().gap_1p5().child(icon("clock").size_3p5().text_color(rgb(0xf59e0b)))
+                })
+                .on_click(cx.listener(|t, _, _, cx| {
+                    t.status_filter = ChannelStatusFilter::Inactive;
+                    cx.notify();
+                })),
+            )
+            .child(
+                chip(
+                    "cs-dead",
+                    if dead_total > 0 { format!("{} ({dead_total})", t("Deleted / Terminated")) } else { t("Deleted / Terminated").to_string() },
+                    self.status_filter == ChannelStatusFilter::Dead,
+                    cx,
+                )
+                .when(dead_total > 0, |d| {
+                    d.flex().items_center().gap_1p5().child(icon("ban").size_3p5().text_color(rgb(0xef4444)))
+                })
+                .on_click(cx.listener(|t, _, _, cx| {
+                    t.status_filter = ChannelStatusFilter::Dead;
                     cx.notify();
                 })),
             )
@@ -658,6 +792,26 @@ impl Render for ChannelsPage {
             let live_vid = st.and_then(|st| st.live_video_id.clone());
             let live_tip = st.and_then(|st| st.live_title.as_deref()).map(|title| tf!("Live now · {0}", title)).unwrap_or_else(|| t("Live now").to_string());
             let new_count = st.map_or(0, |st| st.new_videos);
+            let is_dead = st.is_some_and(|st| st.is_dead);
+            let dead_reason = st.and_then(|st| st.dead_reason.clone());
+            let last_ts = st.and_then(|st| st.latest_video_ts);
+            let checked = st.is_some_and(|st| st.latest_checked);
+            let inactive_here = is_channel_inactive(st, cutoff_ts);
+            let last_label: Option<(String, Hsla)> = if is_dead {
+                Some((
+                    dead_reason.unwrap_or_else(|| t("Channel deleted or terminated").to_string()),
+                    Hsla::from(rgb(0xef4444)),
+                ))
+            } else {
+                match last_ts {
+                    Some(ts) => Some((
+                        tf!("Last upload: {0}", crate::api::json::relative_from_ts(ts)),
+                        if inactive_here { Hsla::from(rgb(0xf59e0b)) } else { p.text2 },
+                    )),
+                    None if checked => Some((t("No videos").to_string(), Hsla::from(rgb(0xf59e0b)))),
+                    None => None,
+                }
+            };
             let av = if is_live {
                 div()
                     .flex()
@@ -689,63 +843,96 @@ impl Render for ChannelsPage {
                             .flex_1()
                             .min_w_0()
                             .flex()
-                            .items_center()
-                            .gap_2()
-                            .flex_wrap()
+                            .flex_col()
+                            .gap_0p5()
                             .cursor_pointer()
                             .on_click(move |_, window, cx| navigate(Route::Channel(cid.clone()), window, cx))
-                            .child(div().text_base().text_color(p.text).truncate().child(s.name.clone()))
-                            .when(is_live, |d| {
-                                let vid = live_vid.clone();
-                                let tip = live_tip.clone();
-                                d.child(
-                                    div()
-                                        .id(SharedString::from(format!("mc-live-{}", s.channel_id)))
-                                        .flex()
-                                        .flex_none()
-                                        .items_center()
-                                        .gap_1()
-                                        .px_2()
-                                        .py_0p5()
-                                        .rounded_full()
-                                        .bg(rgb(0xcc0000))
-                                        .hover(|st| st.bg(rgb(0xff0033)))
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(white())
-                                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).max_w(px(360.)).build(window, cx))
-                                        .when_some(vid, |b, vid| {
-                                            b.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                                .on_click(move |_, window, cx| {
-                                                    cx.stop_propagation();
-                                                    navigate(Route::Watch { id: vid.clone(), playlist: None, start: None }, window, cx);
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .flex_wrap()
+                                    .child(div().text_base().text_color(p.text).truncate().child(s.name.clone()))
+                                    .when(is_live, |d| {
+                                        let vid = live_vid.clone();
+                                        let tip = live_tip.clone();
+                                        d.child(
+                                            div()
+                                                .id(SharedString::from(format!("mc-live-{}", s.channel_id)))
+                                                .flex()
+                                                .flex_none()
+                                                .items_center()
+                                                .gap_1()
+                                                .px_2()
+                                                .py_0p5()
+                                                .rounded_full()
+                                                .bg(rgb(0xcc0000))
+                                                .hover(|st| st.bg(rgb(0xff0033)))
+                                                .text_xs()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(white())
+                                                .tooltip(move |window, cx| Tooltip::new(tip.clone()).max_w(px(360.)).build(window, cx))
+                                                .when_some(vid, |b, vid| {
+                                                    b.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                                        .on_click(move |_, window, cx| {
+                                                            cx.stop_propagation();
+                                                            navigate(Route::Watch { id: vid.clone(), playlist: None, start: None }, window, cx);
+                                                        })
                                                 })
-                                        })
-                                        .child(icon("radio").size_3().text_color(white()))
-                                        .child(t("LIVE")),
-                                )
-                            })
-                            .when(new_count > 0, |d| {
-                                let label = if new_count == 1 {
-                                    t("New video").to_string()
-                                } else {
-                                    tf!("{0} new videos", new_count)
-                                };
+                                                .child(icon("radio").size_3().text_color(white()))
+                                                .child(t("LIVE")),
+                                        )
+                                    })
+                                    .when(is_dead, |d| {
+                                        let red: Hsla = rgb(0xef4444).into();
+                                        d.child(
+                                            div()
+                                                .flex()
+                                                .flex_none()
+                                                .items_center()
+                                                .gap_1()
+                                                .px_2()
+                                                .py_0p5()
+                                                .rounded_full()
+                                                .bg(red.opacity(0.16))
+                                                .text_xs()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(red)
+                                                .child(icon("ban").size_3().text_color(red))
+                                                .child(t("Deleted")),
+                                        )
+                                    })
+                                    .when(new_count > 0, |d| {
+                                        let label = if new_count == 1 {
+                                            t("New video").to_string()
+                                        } else {
+                                            tf!("{0} new videos", new_count)
+                                        };
+                                        d.child(
+                                            div()
+                                                .flex()
+                                                .flex_none()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .px_2()
+                                                .py_0p5()
+                                                .rounded_full()
+                                                .bg(p.link.opacity(0.15))
+                                                .text_xs()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(p.link)
+                                                .child(div().size(px(6.)).rounded_full().bg(p.link))
+                                                .child(label),
+                                        )
+                                    }),
+                            )
+                            .when_some(last_label, |d, (lbl, col)| {
                                 d.child(
                                     div()
-                                        .flex()
-                                        .flex_none()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .px_2()
-                                        .py_0p5()
-                                        .rounded_full()
-                                        .bg(p.link.opacity(0.15))
                                         .text_xs()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(p.link)
-                                        .child(div().size(px(6.)).rounded_full().bg(p.link))
-                                        .child(label),
+                                        .text_color(col)
+                                        .child(lbl),
                                 )
                             }),
                     )
@@ -778,6 +965,7 @@ impl Render for ChannelsPage {
                             let n = name.clone();
                             items.push(MenuItem::new("user-minus", t("Unsubscribe"), move |_, cx| {
                                 store::unsubscribe(&c);
+                                crate::feed::forget_dead_channel(&c);
                                 crate::ui::cards::sync_subscription(c.clone(), false, cx);
                                 toast(cx, tf!("Unsubscribed from {0}", n));
                                 cx.refresh_windows();
@@ -787,6 +975,97 @@ impl Render for ChannelsPage {
                     ),
             );
         }
+        let (scan_done, scan_total) = (
+            self.scan_progress.0.load(Ordering::SeqCst),
+            self.scan_progress.1.load(Ordering::SeqCst),
+        );
+        let scan_label = if self.scanning_activity {
+            if scan_total > 0 {
+                tf!("Checking {0}/{1}…", scan_done, scan_total)
+            } else {
+                t("Checking…").to_string()
+            }
+        } else {
+            t("Check activity").to_string()
+        };
+        let inactive_bar = (self.status_filter == ChannelStatusFilter::Inactive).then(|| {
+            let mut row = div().flex().items_center().gap_2().flex_wrap();
+            for &(days, label) in INACTIVE_THRESHOLDS {
+                row = row.child(
+                    chip(SharedString::from(format!("inact-{days}")), t(label), self.inactive_days == days, cx)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.inactive_days = days;
+                            cx.notify();
+                        })),
+                );
+            }
+            if unchecked_total > 0 && !self.scanning_activity {
+                row = row.child(
+                    div()
+                        .ml_2()
+                        .text_xs()
+                        .text_color(p.text2)
+                        .child(tf!("{0} channels not checked yet", unchecked_total)),
+                );
+            }
+            row
+        });
+        let dead_bar = (self.status_filter == ChannelStatusFilter::Dead).then(|| {
+            let mut row = div().flex().items_center().gap_3().flex_wrap();
+            if dead_total > 0 {
+                let ids = dead_ids.clone();
+                let count = dead_total;
+                let red: Hsla = rgb(0xef4444).into();
+                row = row.child(
+                    div()
+                        .id("chans-unsub-dead")
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .px_3()
+                        .py_1p5()
+                        .rounded_full()
+                        .bg(red.opacity(0.16))
+                        .border_1()
+                        .border_color(red.opacity(0.4))
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(red)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(red.opacity(0.24)))
+                        .child(icon("trash-2").size_4().text_color(red))
+                        .child(tf!("Unsubscribe all deleted ({0})", count))
+                        .on_click(move |_, window, cx| {
+                            let ids = ids.clone();
+                            confirm(
+                                &t("Unsubscribe deleted channels?"),
+                                &tf!("Remove {0} deleted or terminated channels from your subscriptions?", count),
+                                &t("Unsubscribe"),
+                                window,
+                                cx,
+                                move |_, cx| {
+                                    for cid in &ids {
+                                        store::unsubscribe(cid);
+                                        crate::feed::forget_dead_channel(cid);
+                                        crate::ui::cards::sync_subscription(cid.clone(), false, cx);
+                                    }
+                                    toast(cx, tf!("Unsubscribed from {0} deleted channels", ids.len()));
+                                    cx.refresh_windows();
+                                },
+                            );
+                        }),
+                );
+            }
+            if unchecked_total > 0 && !self.scanning_activity {
+                row = row.child(
+                    div()
+                        .text_xs()
+                        .text_color(p.text2)
+                        .child(tf!("{0} channels not checked yet", unchecked_total)),
+                );
+            }
+            row
+        });
         page_scroll("chans-scroll", &self.scroll).child(
             div().flex().justify_center().px_6().pt_6().pb_24().child(
                 div()
@@ -807,6 +1086,26 @@ impl Render for ChannelsPage {
                                     .items_center()
                                     .gap_2()
                                     .child(
+                                        div()
+                                            .id("chans-scan-act")
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .px_3()
+                                            .py_1p5()
+                                            .rounded_full()
+                                            .bg(p.chip)
+                                            .text_sm()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(p.text)
+                                            .when(!self.scanning_activity, |d| d.cursor_pointer().hover(move |s| s.bg(p.hover)))
+                                            .child(icon(if self.scanning_activity { "loader-circle" } else { "clock" }).size_4().text_color(p.text))
+                                            .child(scan_label)
+                                            .when(!self.scanning_activity, |d| {
+                                                d.on_click(cx.listener(|t, _, _, cx| t.scan_activity(cx)))
+                                            }),
+                                    )
+                                    .child(
                                         pill(
                                             "chans-refresh",
                                             Some("refresh-cw"),
@@ -815,10 +1114,12 @@ impl Render for ChannelsPage {
                                         )
                                         .when(!self.refreshing, |d| d.on_click(cx.listener(|t, _, _, cx| t.refresh_statuses(true, cx)))),
                                     )
-                                    .child(div().w(px(260.)).px_3().py_1().rounded_full().border_1().border_color(p.border).child(Input::new(&self.filter).appearance(false).cleanable(true))),
+                                    .child(div().w(px(240.)).px_3().py_1().rounded_full().border_1().border_color(p.border).child(Input::new(&self.filter).appearance(false).cleanable(true))),
                             ),
                     )
                     .child(pbar)
+                    .children(inactive_bar)
+                    .children(dead_bar)
                     .child(list),
             ),
         )

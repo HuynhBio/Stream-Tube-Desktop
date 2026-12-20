@@ -1086,6 +1086,68 @@ fn tab_kind(tab: &Value, title: &str) -> String {
         })
 }
 
+/// Result of checking a channel's existence and latest uploads.
+pub enum ChannelProbe {
+    /// Channel exists and returned its videos (empty if it has never uploaded).
+    Active(Vec<VideoItem>),
+    /// Channel was deleted, terminated, or does not exist (with optional YouTube reason).
+    Dead(Option<String>),
+    /// Temporary network or server error; channel state is unknown.
+    Error,
+}
+
+/// Checks whether a channel still exists and returns its latest videos tab items.
+/// Detects terminated/deleted channels via YouTube's language-independent `alertRenderer`
+/// `type == "ERROR"` or missing channel metadata/header/tabs.
+pub fn probe_channel_videos(channel_id: &str, videos_tab: &str) -> ChannelProbe {
+    let r = match browse(channel_id, Some(videos_tab)) {
+        Ok(r) => r,
+        Err(e) => {
+            let msg = e.to_string();
+            return if msg.contains("HTTP 404") || msg.contains("404 Not Found") {
+                ChannelProbe::Dead(None)
+            } else {
+                ChannelProbe::Error
+            };
+        }
+    };
+    if let Some(alerts) = r.get("alerts").and_then(Value::as_array) {
+        for alert in alerts {
+            let ar = alert.get("alertRenderer").or_else(|| alert.get("alertWithButtonRenderer"));
+            if let Some(ar) = ar
+                && ar.get("type").and_then(Value::as_str) == Some("ERROR")
+            {
+                let reason = opt_text(ar.get("text"));
+                return ChannelProbe::Dead(reason);
+            }
+        }
+    }
+    let has_meta = r.pointer("/metadata/channelMetadataRenderer").is_some();
+    let has_header = r.pointer("/header/pageHeaderRenderer").is_some()
+        || r.pointer("/header/c4TabbedHeaderRenderer").is_some();
+    let has_tabs = r.pointer("/contents/twoColumnBrowseResultsRenderer/tabs").is_some();
+    if !has_meta && !has_header && !has_tabs {
+        return ChannelProbe::Dead(None);
+    }
+    let mut vids = Vec::new();
+    if let Some(arr) = r.pointer("/contents/twoColumnBrowseResultsRenderer/tabs").and_then(Value::as_array) {
+        for t in arr {
+            let tr = t.get("tabRenderer").or_else(|| t.get("expandableTabRenderer"));
+            let Some(tr) = tr else { continue };
+            if tr.get("selected").and_then(Value::as_bool).unwrap_or(false)
+                && let Some(content) = tr.get("content")
+            {
+                let page = collect_items(content);
+                vids.extend(page.items.into_iter().filter_map(|it| match it {
+                    Item::Video(v) => Some(v),
+                    _ => None,
+                }));
+            }
+        }
+    }
+    ChannelProbe::Active(vids)
+}
+
 /// Just a channel's avatar, for feeds whose items don't include one.
 pub fn channel_avatar(channel_id: &str) -> Result<Option<String>> {
     let r = browse(channel_id, None)?;
