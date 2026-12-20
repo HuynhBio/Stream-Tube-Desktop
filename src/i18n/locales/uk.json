@@ -1185,5 +1185,6 @@
   "Unsubscribe all deleted ({0})": "Відписатися від усіх видалених ({0})",
   "Unsubscribe deleted channels?": "Відписатися від видалених каналів?",
   "Remove {0} deleted or terminated channels from your subscriptions?": "Видалити {0} видалених або закритих каналів із підписок?",
-  "Unsubscribed from {0} deleted channels": "Відписано від {0} видалених каналів"
+  "Unsubscribed from {0} deleted channels": "Відписано від {0} видалених каналів",
+  "Auto-scroll": "Автоперехід"
 }

@@ -1185,5 +1185,6 @@
   "Unsubscribe all deleted ({0})": "Silinen tümünden abonelikten çık ({0})",
   "Unsubscribe deleted channels?": "Silinen kanallardan abonelikten çıkılsın mı?",
   "Remove {0} deleted or terminated channels from your subscriptions?": "Silinen veya kapatılan {0} kanal aboneliklerinizden kaldırılsın mı?",
-  "Unsubscribed from {0} deleted channels": "{0} silinen kanaldan abonelikten çıkıldı"
+  "Unsubscribed from {0} deleted channels": "{0} silinen kanaldan abonelikten çıkıldı",
+  "Auto-scroll": "Otomatik geç"
 }

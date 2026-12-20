@@ -1185,5 +1185,6 @@
   "Unsubscribe all deleted ({0})": "Se désabonner de toutes les supprimées ({0})",
   "Unsubscribe deleted channels?": "Se désabonner des chaînes supprimées ?",
   "Remove {0} deleted or terminated channels from your subscriptions?": "Retirer {0} chaînes supprimées ou clôturées de vos abonnements ?",
-  "Unsubscribed from {0} deleted channels": "Désabonné de {0} chaînes supprimées"
+  "Unsubscribed from {0} deleted channels": "Désabonné de {0} chaînes supprimées",
+  "Auto-scroll": "Défilement auto"
 }

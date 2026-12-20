@@ -1185,5 +1185,6 @@
   "Unsubscribe all deleted ({0})": "Hủy đăng ký tất cả kênh đã xóa ({0})",
   "Unsubscribe deleted channels?": "Hủy đăng ký các kênh đã xóa?",
   "Remove {0} deleted or terminated channels from your subscriptions?": "Xóa {0} kênh đã bị xóa hoặc bị chấm dứt khỏi danh sách đăng ký của bạn?",
-  "Unsubscribed from {0} deleted channels": "Đã hủy đăng ký {0} kênh đã xóa"
+  "Unsubscribed from {0} deleted channels": "Đã hủy đăng ký {0} kênh đã xóa",
+  "Auto-scroll": "Tự lướt"
 }

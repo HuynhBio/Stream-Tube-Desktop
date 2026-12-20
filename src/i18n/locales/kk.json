@@ -1185,5 +1185,6 @@
   "Unsubscribe all deleted ({0})": "Барлық жойылғандардан бас тарту ({0})",
   "Unsubscribe deleted channels?": "Жойылған арналардан жазылымнан бас тарту керек пе?",
   "Remove {0} deleted or terminated channels from your subscriptions?": "Жойылған немесе жабылған {0} арнаны жазылымдардан өшіру керек пе?",
-  "Unsubscribed from {0} deleted channels": "{0} жойылған арнадан жазылым тоқтатылды"
+  "Unsubscribed from {0} deleted channels": "{0} жойылған арнадан жазылым тоқтатылды",
+  "Auto-scroll": "Авто-ауыстыру"
 }

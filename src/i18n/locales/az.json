@@ -1185,5 +1185,6 @@
   "Unsubscribe all deleted ({0})": "Bütün silinmişlərdən abunəni ləğv et ({0})",
   "Unsubscribe deleted channels?": "Silinmiş kanallardan abunə ləğv edilsin?",
   "Remove {0} deleted or terminated channels from your subscriptions?": "{0} silinmiş və ya bağlanmış kanal abunəliklərinizdən çıxarılsın?",
-  "Unsubscribed from {0} deleted channels": "{0} silinmiş kanaldan abunə ləğv edildi"
+  "Unsubscribed from {0} deleted channels": "{0} silinmiş kanaldan abunə ləğv edildi",
+  "Auto-scroll": "Avto-keçid"
 }

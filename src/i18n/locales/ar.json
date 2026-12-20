@@ -1185,5 +1185,6 @@
   "Unsubscribe all deleted ({0})": "إلغاء الاشتراك في جميع المحذوفة ({0})",
   "Unsubscribe deleted channels?": "إلغاء الاشتراك في القنوات المحذوفة؟",
   "Remove {0} deleted or terminated channels from your subscriptions?": "إزالة {0} قناة محذوفة أو مغلقة من اشتراكاتك؟",
-  "Unsubscribed from {0} deleted channels": "تم إلغاء الاشتراك من {0} قناة محذوفة"
+  "Unsubscribed from {0} deleted channels": "تم إلغاء الاشتراك من {0} قناة محذوفة",
+  "Auto-scroll": "تمرير تلقائي"
 }

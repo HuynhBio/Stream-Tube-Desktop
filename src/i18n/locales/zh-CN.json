@@ -1185,5 +1185,6 @@
   "Unsubscribe all deleted ({0})": "一键取消订阅已删除频道 ({0})",
   "Unsubscribe deleted channels?": "取消订阅已删除的频道？",
   "Remove {0} deleted or terminated channels from your subscriptions?": "从订阅列表中移除 {0} 个已删除或已终止的频道？",
-  "Unsubscribed from {0} deleted channels": "已取消订阅 {0} 个已删除的频道"
+  "Unsubscribed from {0} deleted channels": "已取消订阅 {0} 个已删除的频道",
+  "Auto-scroll": "自动连播"
 }

@@ -1252,6 +1252,25 @@ impl Render for ShortsPage {
                         }))
                     })
                     .child(action("sh-share", "share-2", t("Share").into(), cx).on_click(move |_, _, cx| copy_to_clipboard(format!("https://youtube.com/shorts/{share_id}"), cx)))
+                    .child({
+                        let auto_scroll = st.shorts_autoadvance;
+                        action_on(
+                            "sh-autoscroll",
+                            if auto_scroll { "arrow-down" } else { "repeat" },
+                            t("Auto-scroll").into(),
+                            auto_scroll,
+                            cx,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let next = !store::settings_snapshot().shorts_autoadvance;
+                            store::update_settings(|s| s.shorts_autoadvance = next);
+                            this.player.update(cx, |p, cx| {
+                                p.set_loop(!next);
+                                cx.notify();
+                            });
+                            cx.notify();
+                        }))
+                    })
                     .child(action("sh-watch", "monitor-play", t("Open video").into(), cx).on_click(move |_, window, cx| {
                         navigate(Route::Watch { id: watch_id.clone(), playlist: None, start: None }, window, cx)
                     })),

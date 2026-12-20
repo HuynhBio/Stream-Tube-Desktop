@@ -1185,5 +1185,6 @@
   "Unsubscribe all deleted ({0})": "削除済みをすべて登録解除 ({0})",
   "Unsubscribe deleted channels?": "削除済みチャンネルの登録を解除しますか？",
   "Remove {0} deleted or terminated channels from your subscriptions?": "削除・停止された {0} チャンネルを登録リストから削除しますか？",
-  "Unsubscribed from {0} deleted channels": "{0} 件の削除済みチャンネルを登録解除しました"
+  "Unsubscribed from {0} deleted channels": "{0} 件の削除済みチャンネルを登録解除しました",
+  "Auto-scroll": "自動送り"
 }

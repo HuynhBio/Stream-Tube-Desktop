@@ -1185,5 +1185,6 @@
   "Unsubscribe all deleted ({0})": "Cancelar suscripción de todos los eliminados ({0})",
   "Unsubscribe deleted channels?": "¿Cancelar suscripción de canales eliminados?",
   "Remove {0} deleted or terminated channels from your subscriptions?": "¿Quitar {0} canales eliminados o cerrados de tus suscripciones?",
-  "Unsubscribed from {0} deleted channels": "Se canceló la suscripción de {0} canales eliminados"
+  "Unsubscribed from {0} deleted channels": "Se canceló la suscripción de {0} canales eliminados",
+  "Auto-scroll": "Autoavance"
 }
