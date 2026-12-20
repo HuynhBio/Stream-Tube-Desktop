@@ -447,107 +447,140 @@ impl WatchPage {
         if !live {
             return None;
         }
+        let mode_chip = |id: &'static str, label: &'static str, active: bool| {
+            div()
+                .id(id)
+                .flex_none()
+                .px_2()
+                .py_0p5()
+                .rounded_md()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .when(active, |d| d.bg(p.chip_active_bg).text_color(p.chip_active_fg))
+                .when(!active, |d| d.bg(p.chip).text_color(p.text).hover(move |s| s.bg(p.hover)))
+                .child(translate(label))
+        };
         let header = div()
             .flex()
             .items_center()
-            .gap_2()
+            .justify_between()
+            .gap_1p5()
             .px_3()
             .py_2()
             .border_b_1()
             .border_color(p.border)
-            .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(translate("Live chat")))
-            .child(chip("chat-top", translate("Top"), chat.top, cx).on_click(cx.listener(|this, _, _, cx| {
-                if let Some(c) = &mut this.chat
-                    && !c.top {
-                        c.top = true;
-                        this.start_chat(cx);
-                    }
-            })))
-            .child(chip("chat-all", translate("All"), !chat.top, cx).on_click(cx.listener(|this, _, _, cx| {
-                if let Some(c) = &mut this.chat
-                    && c.top {
-                        c.top = false;
-                        this.start_chat(cx);
-                    }
-            })))
-            .when(!crate::offline::is_network_offline(), |d| {
-                let s_chat = store::settings_snapshot();
-                let (_, raw_lang) = crate::api::translate::configured_chat_target();
-                let eng_label = crate::api::translate::ENGINES
-                    .iter()
-                    .find(|&&(k, _)| k == s_chat.chat_translate_engine)
-                    .map(|&(_, l)| l)
-                    .unwrap_or("Google Translate");
-                let tip = format!("{}: {} · {}", translate("Live chat translation"), translate(raw_lang), eng_label);
-                let page_weak = cx.entity().downgrade();
-                d.child(
-                    icon_button("chat-tr-btn", "globe", cx)
-                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                        .on_click(move |ev: &ClickEvent, window, cx| {
-                            let s = store::settings_snapshot();
-                            let bi = s.chat_bilingual;
-                            let cur_eng = s.chat_translate_engine.clone();
-                            let cur_lang = s.chat_translate_lang.clone();
-                            let pw_bi = page_weak.clone();
-                            let mut items = vec![MenuItem::new(
-                                if bi { "check" } else { "languages" },
-                                format!(
-                                    "{}: {}",
-                                    translate("Bilingual live chat"),
-                                    translate(if bi { "On" } else { "Off" })
-                                ),
-                                move |_, cx| {
-                                    store::update_settings(|s| s.chat_bilingual = !bi);
-                                    if let Some(page) = pw_bi.upgrade() {
-                                        page.update(cx, |_, cx| cx.notify());
-                                    }
-                                    cx.refresh_windows();
-                                },
-                            )];
-                            for (idx, &(code, label)) in crate::api::translate::ENGINES.iter().enumerate() {
-                                let active = cur_eng == code || (cur_eng.is_empty() && code == "google");
-                                let pw = page_weak.clone();
-                                let item = MenuItem::new(
-                                    if active { "check" } else { "settings" },
-                                    label,
-                                    move |_, cx| {
-                                        store::update_settings(|s| s.chat_translate_engine = code.to_string());
-                                        if let Some(page) = pw.upgrade() {
-                                            page.update(cx, |_, cx| cx.notify());
-                                        }
-                                        cx.refresh_windows();
-                                    },
-                                );
-                                items.push(if idx == 0 { item.divider(true) } else { item });
-                            }
-                            for (idx, &(code, name)) in crate::locale::translation_languages().iter().enumerate() {
-                                let active = cur_lang == code || (cur_lang.is_empty() && code == crate::locale::AUTO_TRANSLATE_LANG);
-                                let pw = page_weak.clone();
-                                let item = MenuItem::new(
-                                    if active { "check" } else { "globe" },
-                                    translate(name),
-                                    move |_, cx| {
-                                        store::update_settings(|s| s.chat_translate_lang = code.to_string());
-                                        if let Some(page) = pw.upgrade() {
-                                            page.update(cx, |_, cx| cx.notify());
-                                        }
-                                        cx.refresh_windows();
-                                    },
-                                );
-                                items.push(if idx == 0 { item.divider(true) } else { item });
-                            }
-                            open_menu(ev.position(), items, window, cx);
-                        }),
-                )
-            })
             .child(
-                icon_button("chat-hide", if chat.hidden { "chevron-down" } else { "chevron-up" }, cx)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(c) = &mut this.chat {
-                            c.hidden ^= true;
-                        }
-                        cx.notify();
-                    })),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.text)
+                    .child(translate("Live chat")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_1()
+                    .child(mode_chip("chat-top", "Top", chat.top).on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(c) = &mut this.chat
+                            && !c.top {
+                                c.top = true;
+                                this.start_chat(cx);
+                            }
+                    })))
+                    .child(mode_chip("chat-all", "All", !chat.top).on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(c) = &mut this.chat
+                            && c.top {
+                                c.top = false;
+                                this.start_chat(cx);
+                            }
+                    })))
+                    .when(!crate::offline::is_network_offline(), |d| {
+                        let s_chat = store::settings_snapshot();
+                        let (_, raw_lang) = crate::api::translate::configured_chat_target();
+                        let eng_label = crate::api::translate::ENGINES
+                            .iter()
+                            .find(|&&(k, _)| k == s_chat.chat_translate_engine)
+                            .map(|&(_, l)| l)
+                            .unwrap_or("Google Translate");
+                        let tip = format!("{}: {} · {}", translate("Live chat translation"), translate(raw_lang), eng_label);
+                        let page_weak = cx.entity().downgrade();
+                        d.child(
+                            icon_button("chat-tr-btn", "globe", cx)
+                                .size_7()
+                                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                                .on_click(move |ev: &ClickEvent, window, cx| {
+                                    let s = store::settings_snapshot();
+                                    let bi = s.chat_bilingual;
+                                    let cur_eng = s.chat_translate_engine.clone();
+                                    let cur_lang = s.chat_translate_lang.clone();
+                                    let pw_bi = page_weak.clone();
+                                    let mut items = vec![MenuItem::new(
+                                        if bi { "check" } else { "languages" },
+                                        format!(
+                                            "{}: {}",
+                                            translate("Bilingual live chat"),
+                                            translate(if bi { "On" } else { "Off" })
+                                        ),
+                                        move |_, cx| {
+                                            store::update_settings(|s| s.chat_bilingual = !bi);
+                                            if let Some(page) = pw_bi.upgrade() {
+                                                page.update(cx, |_, cx| cx.notify());
+                                            }
+                                            cx.refresh_windows();
+                                        },
+                                    )];
+                                    for (idx, &(code, label)) in crate::api::translate::ENGINES.iter().enumerate() {
+                                        let active = cur_eng == code || (cur_eng.is_empty() && code == "google");
+                                        let pw = page_weak.clone();
+                                        let item = MenuItem::new(
+                                            if active { "check" } else { "settings" },
+                                            label,
+                                            move |_, cx| {
+                                                store::update_settings(|s| s.chat_translate_engine = code.to_string());
+                                                if let Some(page) = pw.upgrade() {
+                                                    page.update(cx, |_, cx| cx.notify());
+                                                }
+                                                cx.refresh_windows();
+                                            },
+                                        );
+                                        items.push(if idx == 0 { item.divider(true) } else { item });
+                                    }
+                                    for (idx, &(code, name)) in crate::locale::translation_languages().iter().enumerate() {
+                                        let active = cur_lang == code || (cur_lang.is_empty() && code == crate::locale::AUTO_TRANSLATE_LANG);
+                                        let pw = page_weak.clone();
+                                        let item = MenuItem::new(
+                                            if active { "check" } else { "globe" },
+                                            translate(name),
+                                            move |_, cx| {
+                                                store::update_settings(|s| s.chat_translate_lang = code.to_string());
+                                                if let Some(page) = pw.upgrade() {
+                                                    page.update(cx, |_, cx| cx.notify());
+                                                }
+                                                cx.refresh_windows();
+                                            },
+                                        );
+                                        items.push(if idx == 0 { item.divider(true) } else { item });
+                                    }
+                                    open_menu(ev.position(), items, window, cx);
+                                }),
+                        )
+                    })
+                    .child(
+                        icon_button("chat-hide", if chat.hidden { "chevron-down" } else { "chevron-up" }, cx)
+                            .size_7()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(c) = &mut this.chat {
+                                    c.hidden ^= true;
+                                }
+                                cx.notify();
+                            })),
+                    ),
             );
         let mut panel = div()
             .flex()
@@ -606,6 +639,8 @@ impl WatchPage {
             };
             let msg_body = if let Some(tr) = translated {
                 div()
+                    .w_full()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .gap_0p5()
@@ -623,6 +658,8 @@ impl WatchPage {
                     .into_any_element()
             } else {
                 div()
+                    .w_full()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .gap_0p5()
@@ -634,6 +671,8 @@ impl WatchPage {
             };
             let mut row = div()
                 .group("chat-row")
+                .w_full()
+                .min_w_0()
                 .flex()
                 .items_start()
                 .gap_2()
