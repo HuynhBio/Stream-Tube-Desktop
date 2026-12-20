@@ -96,6 +96,10 @@ pub(crate) fn owner(cx: &App) -> Option<Entity<Player>> {
 }
 
 pub fn open(cx: &mut App) {
+    if crate::store::settings_snapshot().pause_when_unfocused {
+        crate::ui::toast(cx, crate::i18n::t("Disable 'Pause when window is minimized or unfocused' in Settings to use Picture-in-Picture"));
+        return;
+    }
     open_pip(cx, true);
 }
 
@@ -103,7 +107,8 @@ pub fn open(cx: &mut App) {
 /// main window is minimized now (a video with a picture plays, no PiP window yet),
 /// which the caller must leave playing.
 pub(crate) fn auto_pip_player(cx: &App) -> Option<Entity<Player>> {
-    if !crate::store::settings_snapshot().auto_pip || handle(cx).is_some() {
+    let s = crate::store::settings_snapshot();
+    if !s.auto_pip || s.pause_when_unfocused || handle(cx).is_some() {
         return None;
     }
     let active = player(cx);

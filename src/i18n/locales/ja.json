@@ -1206,5 +1206,8 @@
   "Show Shorts upload date": "ショート動画の投稿日を表示",
   "Show Shorts view count": "ショート動画の視聴回数を表示",
   "Show live viewer count": "ライブ配信の視聴者数を表示",
-  "Show premiere viewer count": "プレミア公開の視聴者数を表示"
+  "Show premiere viewer count": "プレミア公開の視聴者数を表示",
+  "Pause when window is minimized or unfocused": "ウィンドウ最小化・背面時に自動一時停止",
+  "Automatically pause video when the window is minimized or covered by another window, and resume when brought back to front. Cannot be enabled together with Picture-in-Picture.": "ウィンドウが最小化されたり他のウィンドウに隠れたときに自動で一時停止し、前面に戻すと再生を再開します。ピクチャーインピクチャーとは同時に使用できません。",
+  "Disable 'Pause when window is minimized or unfocused' in Settings to use Picture-in-Picture": "ピクチャーインピクチャーを使うには設定で「ウィンドウ最小化・背面時に自動一時停止」をオフにしてください"
 }

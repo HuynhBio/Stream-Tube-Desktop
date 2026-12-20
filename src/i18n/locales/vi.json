@@ -1206,5 +1206,8 @@
   "Show Shorts upload date": "Hiển thị ngày đăng Shorts",
   "Show Shorts view count": "Hiển thị lượt xem Shorts",
   "Show live viewer count": "Hiển thị số người đang xem trực tiếp",
-  "Show premiere viewer count": "Hiển thị số người đang xem công chiếu"
+  "Show premiere viewer count": "Hiển thị số người đang xem công chiếu",
+  "Pause when window is minimized or unfocused": "Tự dừng khi cửa sổ thu nhỏ hoặc bị che",
+  "Automatically pause video when the window is minimized or covered by another window, and resume when brought back to front. Cannot be enabled together with Picture-in-Picture.": "Tự động dừng phát video khi cửa sổ thu nhỏ hoặc bị cửa sổ khác nằm lên, và tự phát lại khi mở ra hoặc đưa lên trên. Không thể bật cùng lúc với Hình trong hình (PiP).",
+  "Disable 'Pause when window is minimized or unfocused' in Settings to use Picture-in-Picture": "Hãy tắt 'Tự dừng khi cửa sổ thu nhỏ hoặc bị che' trong Cài đặt để dùng Hình trong hình"
 }

@@ -1206,5 +1206,8 @@
   "Show Shorts upload date": "Показувати дату публікації Shorts",
   "Show Shorts view count": "Показувати перегляди Shorts",
   "Show live viewer count": "Показувати кількість глядачів трансляції",
-  "Show premiere viewer count": "Показувати кількість глядачів прем'єри"
+  "Show premiere viewer count": "Показувати кількість глядачів прем'єри",
+  "Pause when window is minimized or unfocused": "Пауза при згортанні або втраті фокусу",
+  "Automatically pause video when the window is minimized or covered by another window, and resume when brought back to front. Cannot be enabled together with Picture-in-Picture.": "Автоматично ставити відео на паузу при згортанні або перекритті іншим вікном і відновлювати при поверненні на передній план. Несумісно з «Картинка в картинці».",
+  "Disable 'Pause when window is minimized or unfocused' in Settings to use Picture-in-Picture": "Вимкніть «Пауза при згортанні або втраті фокусу» в налаштуваннях, щоб використовувати «Картинка в картинці»"
 }

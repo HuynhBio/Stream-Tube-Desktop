@@ -1206,5 +1206,8 @@
   "Show Shorts upload date": "Mostrar data de envio dos Shorts",
   "Show Shorts view count": "Mostrar visualizações dos Shorts",
   "Show live viewer count": "Mostrar espectadores ao vivo",
-  "Show premiere viewer count": "Mostrar espectadores da estreia"
+  "Show premiere viewer count": "Mostrar espectadores da estreia",
+  "Pause when window is minimized or unfocused": "Pausar ao minimizar ou cobrir a janela",
+  "Automatically pause video when the window is minimized or covered by another window, and resume when brought back to front. Cannot be enabled together with Picture-in-Picture.": "Pausa o vídeo automaticamente quando a janela é minimizada ou coberta por outra e retoma ao voltar para a frente. Não pode ser ativado junto com Picture-in-Picture.",
+  "Disable 'Pause when window is minimized or unfocused' in Settings to use Picture-in-Picture": "Desative 'Pausar ao minimizar ou cobrir a janela' nas Configurações para usar Picture-in-Picture"
 }

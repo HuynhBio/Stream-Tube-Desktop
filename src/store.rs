@@ -83,6 +83,10 @@ pub struct Settings {
     /// open picture-in-picture when the main window loses focus while a video plays,
     /// and close it again when the window gets it back (like Chrome)
     pub auto_pip: bool,
+    /// automatically pause video when the window is minimized or covered by another window,
+    /// and resume when brought back to front (mutually exclusive with PiP)
+    #[serde(default)]
+    pub pause_when_unfocused: bool,
     pub default_quality: u32,
     pub codec_pref: String,
     pub default_speed: f64,
@@ -330,6 +334,7 @@ impl Default for Settings {
             theater_full_height: false,
             pip_always_on_top: false,
             auto_pip: false,
+            pause_when_unfocused: false,
             default_quality: 1080,
             codec_pref: "vp9".into(),
             default_speed: 1.0,

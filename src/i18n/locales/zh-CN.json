@@ -1206,5 +1206,8 @@
   "Show Shorts upload date": "显示 Shorts 发布日期",
   "Show Shorts view count": "显示 Shorts 观看次数",
   "Show live viewer count": "显示直播观看人数",
-  "Show premiere viewer count": "显示首播观看人数"
+  "Show premiere viewer count": "显示首播观看人数",
+  "Pause when window is minimized or unfocused": "窗口最小化或被遮挡时自动暂停",
+  "Automatically pause video when the window is minimized or covered by another window, and resume when brought back to front. Cannot be enabled together with Picture-in-Picture.": "窗口最小化或被其他窗口遮挡时自动暂停视频，恢复或置于前台时自动继续播放。无法与画中画同时开启。",
+  "Disable 'Pause when window is minimized or unfocused' in Settings to use Picture-in-Picture": "请在设置中关闭“窗口最小化或被遮挡时自动暂停”后再使用画中画"
 }

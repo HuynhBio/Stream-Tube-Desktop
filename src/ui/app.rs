@@ -2543,9 +2543,13 @@ impl AppView {
                 crate::save_window_bounds(window, cx);
             }
         }));
-        // "Background play" off: pause when the window is minimized, resume when restored
+        // "Background play" off: pause when the window is minimized, resume when restored.
+        // "Pause when minimized or unfocused" on: also pause whenever another window covers/steals focus,
+        // and resume when this window comes back to the front.
         // a hold-for-2x can't outlive the window losing focus (the key/button release goes elsewhere)
-        subs.push(cx.observe_window_activation(window, |this: &mut Self, window, cx| {
+        let paused_by_unfocus = std::rc::Rc::new(std::cell::RefCell::new(Vec::<WeakEntity<Player>>::new()));
+        let paused_by_unfocus_act = paused_by_unfocus.clone();
+        subs.push(cx.observe_window_activation(window, move |this: &mut Self, window, cx| {
             if window.is_window_active() {
                 cx.set_global(AppHandle(cx.entity().downgrade()));
                 let active_player = this.current_player(cx);
@@ -2555,17 +2559,38 @@ impl AppView {
                     this.sidebar_cache = None;
                 }
                 super::history::refresh_current(cx, false);
+                let paused = std::mem::take(&mut *paused_by_unfocus_act.borrow_mut());
+                for pl in paused.into_iter().filter_map(|pl| pl.upgrade()) {
+                    pl.update(cx, |p, cx| {
+                        if p.video.is_some() && p.paused {
+                            p.set_paused(false, cx);
+                        }
+                    });
+                }
                 cx.notify();
             } else {
                 this.space_down = false;
-                this.current_player(cx).update(cx, |p, cx| {
+                let cur = this.current_player(cx);
+                cur.update(cx, |p, cx| {
                     p.end_boost();
                     cx.notify();
                 });
+                if store::settings_snapshot().pause_when_unfocused && crate::ui::pip::handle(cx).is_none() {
+                    let playback = cur.read(cx);
+                    if !playback.paused && playback.video.is_some() {
+                        cur.update(cx, |p, cx| p.set_paused(true, cx));
+                        let weak = cur.downgrade();
+                        let mut list = paused_by_unfocus_act.borrow_mut();
+                        if !list.iter().any(|w| w.entity_id() == weak.entity_id()) {
+                            list.push(weak);
+                        }
+                    }
+                }
             }
         }));
         subs.push(window.observe_window_visibility({
             let paused_by_us = std::rc::Rc::new(std::cell::RefCell::new(Vec::<WeakEntity<Player>>::new()));
+            let paused_by_unfocus_vis = paused_by_unfocus.clone();
             move |vis, window, cx| {
                 crate::idle_inhibit::set_main_visible(cx, vis.is_visible());
                 // automatic picture-in-picture on minimize (deferred: it opens or closes
@@ -2583,7 +2608,21 @@ impl AppView {
                     player.update(cx, |p, cx| p.set_window_hidden(hidden, cx));
                 }
                 if !vis.is_visible() {
-                    if store::settings_snapshot().background_play || !window_minimized(window) {
+                    let s = store::settings_snapshot();
+                    if s.pause_when_unfocused && crate::ui::pip::handle(cx).is_none() {
+                        for player in tab_players(cx) {
+                            let playback = player.read(cx);
+                            if playback.paused || playback.video.is_none() { continue; }
+                            player.update(cx, |p, cx| p.set_paused(true, cx));
+                            let weak = player.downgrade();
+                            let mut list = paused_by_unfocus_vis.borrow_mut();
+                            if !list.iter().any(|w| w.entity_id() == weak.entity_id()) {
+                                list.push(weak);
+                            }
+                        }
+                        return;
+                    }
+                    if s.background_play || !window_minimized(window) {
                         return;
                     }
                     let pip = crate::ui::pip::owner(cx).or(auto_pip);
@@ -2599,6 +2638,14 @@ impl AppView {
                         player.update(cx, |p, cx| {
                             if p.video.is_some() { p.set_paused(false, cx); }
                         });
+                    }
+                    if window.is_window_active() {
+                        let paused = std::mem::take(&mut *paused_by_unfocus_vis.borrow_mut());
+                        for player in paused.into_iter().filter_map(|player| player.upgrade()) {
+                            player.update(cx, |p, cx| {
+                                if p.video.is_some() && p.paused { p.set_paused(false, cx); }
+                            });
+                        }
                     }
                 }
             }

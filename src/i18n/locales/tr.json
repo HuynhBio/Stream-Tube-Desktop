@@ -1206,5 +1206,8 @@
   "Show Shorts upload date": "Shorts yükleme tarihini göster",
   "Show Shorts view count": "Shorts görüntülenme sayısını göster",
   "Show live viewer count": "Canlı yayın izleyici sayısını göster",
-  "Show premiere viewer count": "İlk gösterim izleyici sayısını göster"
+  "Show premiere viewer count": "İlk gösterim izleyici sayısını göster",
+  "Pause when window is minimized or unfocused": "Pencere küçültüldüğünde veya arka plandayken duraklat",
+  "Automatically pause video when the window is minimized or covered by another window, and resume when brought back to front. Cannot be enabled together with Picture-in-Picture.": "Pencere küçültüldüğünde veya başka bir pencere tarafından kapatıldığında videoyu otomatik duraklatır, öne getirildiğinde devam ettirir. Resim içinde Resim ile birlikte açılamaz.",
+  "Disable 'Pause when window is minimized or unfocused' in Settings to use Picture-in-Picture": "Resim içinde Resim için Ayarlar'dan 'Pencere küçültüldüğünde veya arka plandayken duraklat' seçeneğini kapatın"
 }

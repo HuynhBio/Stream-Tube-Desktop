@@ -1206,5 +1206,8 @@
   "Show Shorts upload date": "Shorts yüklənmə tarixini göstər",
   "Show Shorts view count": "Shorts baxış sayını göstər",
   "Show live viewer count": "Canlı izləyici sayını göstər",
-  "Show premiere viewer count": "Premyera izləyici sayını göstər"
+  "Show premiere viewer count": "Premyera izləyici sayını göstər",
+  "Pause when window is minimized or unfocused": "Pəncərə kiçildildikdə və ya arxada qaldıqda dayandır",
+  "Automatically pause video when the window is minimized or covered by another window, and resume when brought back to front. Cannot be enabled together with Picture-in-Picture.": "Pəncərə kiçildildikdə və ya başqa pəncərə ilə örtüldükdə videonu avtomatik dayandırır, önə gətirildikdə davam etdirir. Şəkil içində şəkil (PiP) ilə birlikdə aktiv edilə bilməz.",
+  "Disable 'Pause when window is minimized or unfocused' in Settings to use Picture-in-Picture": "Şəkil içində şəkil (PiP) üçün Ayarlarda 'Pəncərə kiçildildikdə və ya arxada qaldıqda dayandır' seçimini söndürün"
 }

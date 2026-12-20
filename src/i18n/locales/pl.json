@@ -1206,5 +1206,8 @@
   "Show Shorts upload date": "Pokaż datę publikacji Shorts",
   "Show Shorts view count": "Pokaż liczbę wyświetleń Shorts",
   "Show live viewer count": "Pokaż liczbę widzów na żywo",
-  "Show premiere viewer count": "Pokaż liczbę widzów premiery"
+  "Show premiere viewer count": "Pokaż liczbę widzów premiery",
+  "Pause when window is minimized or unfocused": "Wstrzymaj po zminimalizowaniu lub zasłonięciu okna",
+  "Automatically pause video when the window is minimized or covered by another window, and resume when brought back to front. Cannot be enabled together with Picture-in-Picture.": "Automatycznie wstrzymuje wideo po zminimalizowaniu lub zasłonięciu przez inne okno i wznawia po powrocie na wierzch. Nie można włączyć razem z trybem Obraz w obrazie.",
+  "Disable 'Pause when window is minimized or unfocused' in Settings to use Picture-in-Picture": "Wyłącz opcję 'Wstrzymaj po zminimalizowaniu lub zasłonięciu okna' w Ustawieniach, aby użyć trybu Obraz w obrazie"
 }

@@ -1106,7 +1106,23 @@ impl SettingsPage {
             .child(row(
                 "Automatic picture-in-picture",
                 "Open picture-in-picture when you minimize the window while a video plays, and close it when you bring the window back",
-                switch("auto-pip", s.auto_pip, |s, v| s.auto_pip = v, cx),
+                switch("auto-pip", s.auto_pip, |s, v| {
+                    s.auto_pip = v;
+                    if v {
+                        s.pause_when_unfocused = false;
+                    }
+                }, cx),
+                cx,
+            ))
+            .child(row(
+                "Pause when window is minimized or unfocused",
+                "Automatically pause video when the window is minimized or covered by another window, and resume when brought back to front. Cannot be enabled together with Picture-in-Picture.",
+                switch("pause-unfocused", s.pause_when_unfocused, |s, v| {
+                    s.pause_when_unfocused = v;
+                    if v {
+                        s.auto_pip = false;
+                    }
+                }, cx),
                 cx,
             ))
             .child(row("Show video title in player", "Display the title in the upper-left corner of the player", switch("spt", s.show_player_title, |s, v| s.show_player_title = v, cx), cx))

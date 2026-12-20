@@ -1206,5 +1206,8 @@
   "Show Shorts upload date": "Shorts жарияланған күнін көрсету",
   "Show Shorts view count": "Shorts қаралым санын көрсету",
   "Show live viewer count": "Тікелей эфир көрермендер санын көрсету",
-  "Show premiere viewer count": "Премьера көрермендер санын көрсету"
+  "Show premiere viewer count": "Премьера көрермендер санын көрсету",
+  "Pause when window is minimized or unfocused": "Терезе жиылғанда немесе жабылғанда кідірту",
+  "Automatically pause video when the window is minimized or covered by another window, and resume when brought back to front. Cannot be enabled together with Picture-in-Picture.": "Терезе жиылғанда немесе басқа тереземен жабылғанда бейнені автоматты түрде кідіртеді, алдыңғы қатарға шыққанда жалғастырады. Сурет ішіндегі суретпен бірге қосылмайды.",
+  "Disable 'Pause when window is minimized or unfocused' in Settings to use Picture-in-Picture": "Сурет ішіндегі суретті пайдалану үшін параметрлерде «Терезе жиылғанда немесе жабылғанда кідірту» опциясын өшіріңіз"
 }

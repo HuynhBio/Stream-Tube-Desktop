@@ -1206,5 +1206,8 @@
   "Show Shorts upload date": "إظهار تاريخ نشر Shorts",
   "Show Shorts view count": "إظهار عدد مشاهدات Shorts",
   "Show live viewer count": "إظهار عدد مشاهدي البث المباشر",
-  "Show premiere viewer count": "إظهار عدد مشاهدي العرض الأول"
+  "Show premiere viewer count": "إظهار عدد مشاهدي العرض الأول",
+  "Pause when window is minimized or unfocused": "إيقاف مؤقت عند تصغير النافذة أو تغطيتها",
+  "Automatically pause video when the window is minimized or covered by another window, and resume when brought back to front. Cannot be enabled together with Picture-in-Picture.": "إيقاف الفيديو مؤقتًا تلقائيًا عند تصغير النافذة أو تغطيتها بنافذة أخرى، واستئنافه عند إعادتها للأمام. لا يمكن تفعيله مع وضع صورة داخل صورة.",
+  "Disable 'Pause when window is minimized or unfocused' in Settings to use Picture-in-Picture": "عطّل 'إيقاف مؤقت عند تصغير النافذة أو تغطيتها' في الإعدادات لاستخدام صورة داخل صورة"
 }
