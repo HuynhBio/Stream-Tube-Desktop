@@ -252,6 +252,61 @@ pub(crate) fn begin_window_move(window: &Window) {
     window.start_window_move();
 }
 
+/// Starts resizing the PiP window from the given edge or corner.
+/// On Windows, posts `WM_NCLBUTTONDOWN` with the matching `HT*` hit-test code
+/// (ensuring `WS_THICKFRAME` is set so borderless popups resize smoothly);
+/// on Linux, delegates to GPUI's `start_window_resize`.
+fn begin_window_resize(window: &Window, edge: ResizeEdge) {
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        #[repr(C)]
+        struct Pt {
+            x: i32,
+            y: i32,
+        }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn ReleaseCapture() -> i32;
+            fn GetCursorPos(p: *mut Pt) -> i32;
+            fn GetWindowLongW(hwnd: isize, index: i32) -> i32;
+            fn SetWindowLongW(hwnd: isize, index: i32, new_long: i32) -> i32;
+            fn PostMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> i32;
+        }
+        const GWL_STYLE: i32 = -16;
+        const WS_THICKFRAME: i32 = 0x0004_0000;
+        const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+        let hit: usize = match edge {
+            ResizeEdge::Left => 10,        // HTLEFT
+            ResizeEdge::Right => 11,       // HTRIGHT
+            ResizeEdge::Top => 12,         // HTTOP
+            ResizeEdge::TopLeft => 13,     // HTTOPLEFT
+            ResizeEdge::TopRight => 14,    // HTTOPRIGHT
+            ResizeEdge::Bottom => 15,      // HTBOTTOM
+            ResizeEdge::BottomLeft => 16,  // HTBOTTOMLEFT
+            ResizeEdge::BottomRight => 17, // HTBOTTOMRIGHT
+        };
+        if let Ok(h) = HasWindowHandle::window_handle(window)
+            && let RawWindowHandle::Win32(w) = h.as_raw()
+        {
+            unsafe {
+                let hwnd = w.hwnd.get();
+                let style = GetWindowLongW(hwnd, GWL_STYLE);
+                if (style & WS_THICKFRAME) == 0 {
+                    SetWindowLongW(hwnd, GWL_STYLE, style | WS_THICKFRAME);
+                }
+                let mut p = Pt { x: 0, y: 0 };
+                GetCursorPos(&mut p);
+                let lparam = ((p.y as u16 as isize) << 16) | (p.x as u16 as isize);
+                ReleaseCapture();
+                PostMessageW(hwnd, WM_NCLBUTTONDOWN, hit, lparam);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    window.start_window_resize(edge);
+}
+
 /// The PiP window was closed some other way (e.g. Alt+F4): forget it so the
 /// main window shows the video again.
 pub fn window_closed(id: WindowId, cx: &mut App) {
@@ -430,6 +485,35 @@ impl Render for PipView {
                             }),
                     ),
             )
+            // Resize handles along all 4 edges and 4 corners
+            .child(pip_resize_handle("pip-rz-t", ResizeEdge::Top))
+            .child(pip_resize_handle("pip-rz-b", ResizeEdge::Bottom))
+            .child(pip_resize_handle("pip-rz-l", ResizeEdge::Left))
+            .child(pip_resize_handle("pip-rz-r", ResizeEdge::Right))
+            .child(pip_resize_handle("pip-rz-tl", ResizeEdge::TopLeft))
+            .child(pip_resize_handle("pip-rz-tr", ResizeEdge::TopRight))
+            .child(pip_resize_handle("pip-rz-bl", ResizeEdge::BottomLeft))
+            .child(pip_resize_handle("pip-rz-br", ResizeEdge::BottomRight))
             .children(menu)
     }
+}
+
+fn pip_resize_handle(id: &'static str, edge: ResizeEdge) -> Stateful<Div> {
+    let edge_px = px(6.);
+    let corner_px = px(12.);
+    let d = div().id(id).absolute();
+    let d = match edge {
+        ResizeEdge::Top => d.top_0().left(corner_px).right(corner_px).h(edge_px).cursor_ns_resize(),
+        ResizeEdge::Bottom => d.bottom_0().left(corner_px).right(corner_px).h(edge_px).cursor_ns_resize(),
+        ResizeEdge::Left => d.left_0().top(corner_px).bottom(corner_px).w(edge_px).cursor_ew_resize(),
+        ResizeEdge::Right => d.right_0().top(corner_px).bottom(corner_px).w(edge_px).cursor_ew_resize(),
+        ResizeEdge::TopLeft => d.top_0().left_0().size(corner_px).cursor_nwse_resize(),
+        ResizeEdge::TopRight => d.top_0().right_0().size(corner_px).cursor_nesw_resize(),
+        ResizeEdge::BottomLeft => d.bottom_0().left_0().size(corner_px).cursor_nesw_resize(),
+        ResizeEdge::BottomRight => d.bottom_0().right_0().size(corner_px).cursor_nwse_resize(),
+    };
+    d.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+        cx.stop_propagation();
+        begin_window_resize(window, edge);
+    })
 }

@@ -1,0 +1,28 @@
+libmpv (mpv media player) — Third-Party License Notice
+======================================================
+
+This application dynamically loads `libmpv-2.dll` from the mpv media player
+project (built via shinchiro/mpv-winbuild-cmake).
+
+Upstream projects & source code:
+- mpv: https://github.com/mpv-player/mpv
+- Windows build scripts (mpv-winbuild-cmake): https://github.com/shinchiro/mpv-winbuild-cmake
+- FFmpeg: https://ffmpeg.org/
+
+License:
+mpv is free software licensed under the GNU General Public License version 2
+or later (GPLv2+), with parts licensed under LGPLv2.1+. Prebuilt Windows
+binaries from mpv-winbuild-cmake include GPLv3-licensed FFmpeg components, so
+the redistributed `libmpv-2.dll` binary is subject to the terms of the GNU
+General Public License, Version 3 (GPLv3).
+
+Full license text:
+- GNU GPL v3: https://www.gnu.org/licenses/gpl-3.0.txt
+- GNU GPL v2: https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt
+- GNU LGPL v2.1: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt
+
+Copyright (C) mpv developers and respective library authors.
+This software is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
