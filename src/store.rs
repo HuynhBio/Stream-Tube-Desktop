@@ -143,8 +143,6 @@ pub struct Settings {
     // Privacy
     pub history_enabled: bool,
     pub search_history_enabled: bool,
-    /// look for a new version on GitHub at startup
-    pub check_updates: bool,
     // Subscriptions
     pub subscription_filter: SubscriptionFilter,
     pub feed_source: String,
@@ -242,8 +240,6 @@ pub struct Settings {
     /// hide local playlists in the "Save to playlist" menu when signed in (#335)
     #[serde(default)]
     pub only_youtube_playlists_in_save: bool,
-    /// delete the downloaded installer/package after updating
-    pub delete_installer_after_update: bool,
     /// custom keyboard shortcut overrides: action id -> canonical binding ("" = unassigned)
     #[serde(default)]
     pub shortcuts: HashMap<String, String>,
@@ -389,7 +385,6 @@ impl Default for Settings {
             hide_button_on_cards: true,
             history_enabled: true,
             search_history_enabled: true,
-            check_updates: true,
             feed_source: "full".into(),
             feed_include_shorts: false,
             feed_include_live: true,
@@ -400,7 +395,6 @@ impl Default for Settings {
             normalize_volume: false,
             always_show_tab_bar: false,
             only_youtube_playlists_in_save: false,
-            delete_installer_after_update: true,
             download_dir: dirs::download_dir()
                 .map(|d| d.join("Stream Tube").to_string_lossy().into_owned())
                 .unwrap_or_default(),

@@ -1111,8 +1111,6 @@ pub enum Dialog {
     Confirm { title: String, body: String, confirm: String, on_confirm: WindowAction },
     /// changing offline storage folder when existing offline videos are present
     OfflineDirChange { new_dir: String, count: usize },
-    /// a newer version is on GitHub
-    Update,
 }
 
 /// State of the TV device-code sign-in shown in the sign-in dialog.
@@ -1508,7 +1506,6 @@ mod tab_playback_smoke {
             s.start_page = "history".into();
             s.volume = 0.;
             s.sponsorblock = false;
-            s.check_updates = false;
             s.default_quality = 360;
         });
         let result = Rc::new(RefCell::new(Err(anyhow::anyhow!("test did not finish"))));
@@ -1574,7 +1571,6 @@ mod watch_page_live {
         crate::store::update_settings(|s| {
             s.volume = 0.;
             s.sponsorblock = false;
-            s.check_updates = false;
             s.default_quality = 360;
             setup(s);
         });
@@ -2634,7 +2630,6 @@ impl AppView {
         subs.push(cx.observe_global::<crate::downloads::Downloads>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<crate::offline::OfflineLibrary>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<crate::offline::NetworkStatus>(|_, cx| cx.notify()));
-        subs.push(cx.observe_global::<crate::updater::Updates>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<crate::ui::pip::PipWindow>(|_, cx| cx.notify()));
         subs.push(cx.observe_window_bounds(window, |this: &mut Self, window, cx| {
             // persist placement at most twice a second while the user drags/resizes
@@ -2752,7 +2747,6 @@ impl AppView {
                 }
             }).detach();
             crate::perf::mark("start page");
-            crate::updater::check_on_startup(cx);
         }
         if let Route::Search(q) = &start {
             let q = q.clone();
@@ -6576,204 +6570,10 @@ impl AppView {
         menu_element(window, cx)
     }
 
-    fn render_update(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        use crate::updater::Status;
-        let p = pal(cx);
-        let Some(status) = cx.try_global::<crate::updater::Updates>().map(|u| u.status.clone()) else {
-            return div().into_any_element();
-        };
-        let (rel, progress) = match status {
-            Status::Available(r) => (r, None),
-            Status::Downloading(r, f) => (r, Some(f)),
-            _ => {
-                return div().p_5().text_sm().text_color(p.text2).child(t("No update available")).into_any_element();
-            }
-        };
-        // release notes are Markdown; long ones are cut at a line break
-        let mut notes = strip_download_section(&rel.notes.replace("\r\n", "\n"));
-        if notes.chars().count() > 1400 {
-            let cut: String = notes.chars().take(1400).collect();
-            notes = cut.rsplit_once('\n').map(|(a, _)| a.to_string()).unwrap_or(cut) + "\n\n…";
-        }
-        let has_installer = cfg!(windows) && rel.asset.is_some();
-        let size = rel.asset.as_ref().map(|a| a.size).filter(|s| *s > 0).map(|s| format!("{:.0} MB", s as f64 / 1_048_576.0));
-        let version = rel.name.trim_start_matches("Stream Tube").trim().trim_start_matches('v').to_string();
-        let accent = crate::ui::app_icon::icon_accent(store::settings_snapshot().accent);
-        let [c0, _, c2] = crate::ui::app_icon::accent_stops(accent);
-        let mut meta = vec![tf!("You have {0}", crate::updater::current_version())];
-        if rel.prerelease {
-            meta.push(t("Pre-release").into());
-        }
-        if let Some(sz) = size {
-            meta.push(sz);
-        }
-
-        // hero: accent gradient, glowing logo, the new version in big type
-        let hero = div()
-            .relative()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_2()
-            .pt_8()
-            .pb_6()
-            .px_6()
-            .overflow_hidden()
-            .bg(linear_gradient(135., linear_color_stop(rgb(c0), 0.), linear_color_stop(rgb(c2), 1.)))
-            // soft light spots
-            .child(div().absolute().top(px(-60.)).left(px(-40.)).size(px(180.)).rounded_full().bg(hsla(0., 0., 1., 0.12)))
-            .child(div().absolute().bottom(px(-80.)).right(px(-30.)).size(px(220.)).rounded_full().bg(hsla(0., 0., 0., 0.12)))
-            .child(
-                div()
-                    .relative()
-                    .size(px(84.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        div().absolute().inset_0().rounded_full().bg(hsla(0., 0., 1., 0.25)).with_animation(
-                            "upd-glow",
-                            Animation::new(std::time::Duration::from_millis(1800)).repeat().with_easing(pulsating_between(0.0, 1.0)),
-                            |d, t| d.opacity(0.25 + 0.55 * t),
-                        ),
-                    )
-                    .child(crate::ui::logo(px(64.))),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .mt_2()
-                    .px_3()
-                    .py_0p5()
-                    .rounded_full()
-                    .bg(hsla(0., 0., 1., 0.18))
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(white())
-                    .child(icon("sparkles").size_3p5().text_color(white()))
-                    .child(t("New version")),
-            )
-            .child(div().text_3xl().font_weight(FontWeight::BOLD).text_color(white()).child(format!("Stream Tube {version}")))
-            .child(div().text_sm().text_color(hsla(0., 0., 1., 0.85)).child(meta.join(", ")));
-
-        let mut body = div().flex().flex_col().gap_4().p_6();
-        if !notes.trim().is_empty() {
-            body = body.child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text2).child(t("WHAT'S NEW"))).child(
-                div()
-                    .id("upd-notes")
-                    .when(notes.len() > 280, |d| d.h(px(230.)))
-                    .flex_none()
-                    .overflow_y_scroll()
-                    .pr_2()
-                    .text_sm()
-                    .text_color(p.text)
-                    .child(gpui_kit::base::TextView::markdown("upd-notes-md", notes).on_link_click(|url, _, _, _| {
-                        open_web(url.as_ref());
-                    })),
-            );
-        }
-        if let Some(f) = progress {
-            let f = f.clamp(0.0, 1.0);
-            body = body.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .text_sm()
-                            .child(div().text_color(p.text).font_weight(FontWeight::MEDIUM).child(if f >= 0.999 { t("Installing…") } else { t("Downloading…") }))
-                            .child(div().text_color(p.text2).child(format!("{:.0}%", f * 100.0))),
-                    )
-                    .child(
-                        div().relative().w_full().h(px(8.)).rounded_full().overflow_hidden().bg(p.hover).child(
-                            div()
-                                .relative()
-                                .h_full()
-                                .rounded_full()
-                                .w(relative(f.max(0.02)))
-                                .bg(linear_gradient(90., linear_color_stop(rgb(c0), 0.), linear_color_stop(rgb(c2), 1.)))
-                                .overflow_hidden()
-                                // moving shine
-                                .child(
-                                    div().absolute().top_0().bottom_0().w(px(60.)).bg(linear_gradient(
-                                        90.,
-                                        linear_color_stop(hsla(0., 0., 1., 0.), 0.),
-                                        linear_color_stop(hsla(0., 0., 1., 0.45), 1.),
-                                    ))
-                                    .with_animation(
-                                        "upd-shine",
-                                        Animation::new(std::time::Duration::from_millis(1200)).repeat(),
-                                        |d, t| d.left(relative(-0.3 + 1.3 * t)),
-                                    ),
-                                ),
-                        ),
-                    )
-                    .child(div().text_xs().text_color(p.text2).child(t("Stream Tube restarts by itself when it's done."))),
-            );
-            return div().flex().flex_col().child(hero).child(body).into_any_element();
-        }
-        body = body.child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .pt_1()
-                .child(
-                    div()
-                        .flex()
-                        .gap_4()
-                        .text_sm()
-                        .text_color(p.text2)
-                        .child(div().id("upd-skip").cursor_pointer().hover(|s| s.text_color(p.text)).child(t("Skip this version")).on_click(cx.listener(|this, _, _, cx| {
-                            crate::updater::skip(cx);
-                            this.dialog = None;
-                            cx.notify();
-                        })))
-                        .child(div().id("upd-later").cursor_pointer().hover(|s| s.text_color(p.text)).child(t("Later")).on_click(cx.listener(|this, _, _, cx| {
-                            this.dialog = None;
-                            cx.notify();
-                        }))),
-                )
-                .child(
-                    div()
-                        .id("upd-go")
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .h(px(44.))
-                        .px_6()
-                        .rounded_full()
-                        .cursor_pointer()
-                        .bg(linear_gradient(90., linear_color_stop(rgb(c0), 0.), linear_color_stop(rgb(c2), 1.)))
-                        .shadow_lg()
-                        .hover(|s| s.opacity(0.92))
-                        .active(|s| s.opacity(0.8))
-                        .text_color(white())
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(icon(if has_installer { "download" } else { "external-link" }).size_4().text_color(white()))
-                        .child(if has_installer { t("Update now") } else { t("Download") })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if !has_installer {
-                                this.dialog = None;
-                            }
-                            crate::updater::install(cx);
-                            cx.notify();
-                        })),
-                ),
-        );
-        div().flex().flex_col().child(hero).child(body).into_any_element()
-    }
-
     fn render_dialog(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = pal(cx);
         let d = self.dialog.as_ref()?;
         let wide = matches!(d, Dialog::SignIn | Dialog::WebSignIn);
-        let hero = matches!(d, Dialog::Update);
         let body: AnyElement = match d {
             Dialog::SignIn => self.render_sign_in(cx),
             Dialog::WebSignIn => self.render_web_sign_in(cx),
@@ -6964,7 +6764,6 @@ impl AppView {
                     ),
                 )
                 .into_any_element(),
-            Dialog::Update => self.render_update(cx),
             Dialog::Confirm { title, body, confirm, .. } => div()
                 .flex()
                 .flex_col()
@@ -7049,11 +6848,11 @@ impl AppView {
                     .child(
                         div()
                             .id("dialog")
-                            .w(px(if hero { 520. } else if wide { 420. } else { 380. }))
-                            .max_h(px(if hero { 640. } else { 520. }))
-                            .when(!hero, |d| d.overflow_y_scroll().p_5())
-                            .when(hero, |d| d.overflow_hidden())
-                            .rounded(px(if hero { 20. } else { 12. }))
+                            .w(px(if wide { 420. } else { 380. }))
+                            .max_h(px(520.))
+                            .overflow_y_scroll()
+                            .p_5()
+                            .rounded(px(12.))
                             .bg(p.surface2)
                             .shadow_2xl()
                             .on_click(|_, _, cx| cx.stop_propagation())
@@ -7634,21 +7433,6 @@ pub fn toggle_maximize(window: &mut Window) {
                 unsafe { ShowWindowAsync(w.hwnd.get(), SW_RESTORE) };
             }
     }
-}
-
-/// Release notes without their "Download" section (the app installs the update itself).
-fn strip_download_section(notes: &str) -> String {
-    let mut out = Vec::new();
-    let mut skipping = false;
-    for line in notes.lines() {
-        if line.starts_with("## ") {
-            skipping = line.trim_start_matches('#').trim().eq_ignore_ascii_case("download");
-        }
-        if !skipping {
-            out.push(line);
-        }
-    }
-    out.join("\n").trim().to_string()
 }
 
 fn hide_to_tray(window: &Window) -> bool {

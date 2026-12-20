@@ -27,7 +27,6 @@ mod store;
 #[cfg(windows)]
 mod tray;
 mod ui;
-mod updater;
 
 use gpui_kit::*;
 

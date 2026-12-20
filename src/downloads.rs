@@ -1196,11 +1196,28 @@ fn download_github_asset_progress(
             true
         })?;
     }
-    if crate::updater::file_sha256(dest)? != sha {
+    if file_sha256(dest)? != sha {
         let _ = std::fs::remove_file(dest);
         anyhow::bail!("the downloaded {name} doesn't match its checksum");
     }
     Ok(())
+}
+
+/// SHA-256 of a file, as lowercase hex.
+fn file_sha256(path: &std::path::Path) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut f = std::fs::File::open(path)?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 fn ffmpeg_dir() -> std::path::PathBuf {
