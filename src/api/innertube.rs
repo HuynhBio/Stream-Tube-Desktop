@@ -165,6 +165,62 @@ pub fn continuation_token(c: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Returns true when a metadata snippet is a view count or live viewer count
+/// (in English or any localized YouTube UI language).
+fn is_views_label(text: &str) -> bool {
+    let low = text.to_lowercase();
+    low.contains("view")
+        || low.contains("watching")
+        || low.contains("waiting")
+        || low.contains("lượt xem")
+        || low.contains("đang xem")
+        || low.contains("đang chờ")
+        || low.contains("просмотр")
+        || low.contains("смотрят")
+        || low.contains("зрител")
+        || low.contains("ожида")
+        || low.contains("перегляд")
+        || low.contains("дивляться")
+        || low.contains("глядач")
+        || low.contains("очіку")
+        || low.contains("қаралым")
+        || low.contains("көріп")
+        || low.contains("күтуде")
+        || low.contains("baxış")
+        || low.contains("izləyir")
+        || low.contains("gözləyir")
+        || low.contains("視聴")
+        || low.contains("待機")
+        || low.contains("次观看")
+        || low.contains("次觀看")
+        || low.contains("正在观看")
+        || low.contains("正在觀看")
+        || low.contains("等候")
+        || low.contains("等待")
+        || low.contains("visualizaç")
+        || low.contains("assistindo")
+        || low.contains("aguardando")
+        || low.contains("vistas")
+        || low.contains("viendo")
+        || low.contains("mirando")
+        || low.contains("espectador")
+        || low.contains("vues")
+        || low.contains("spectateur")
+        || low.contains("regarde")
+        || low.contains("aufrufe")
+        || low.contains("zuschauer")
+        || low.contains("schauen")
+        || low.contains("görüntüleme")
+        || low.contains("izliyor")
+        || low.contains("bekliyor")
+        || low.contains("wyświetle")
+        || low.contains("ogląda")
+        || low.contains("oczekuj")
+        || low.contains("مشاهدة")
+        || low.contains("يشاهد")
+        || low.contains("انتظار")
+}
+
 /// TV client tiles (home / subscriptions feeds of a signed-in account).
 pub(crate) fn parse_tile(t: &Value) -> Option<VideoItem> {
     if is_ad(t) {
@@ -221,7 +277,7 @@ pub(crate) fn parse_tile(t: &Value) -> Option<VideoItem> {
         .cloned();
     let views = parts
         .iter()
-        .find(|p| p.to_lowercase().contains("view") || p.to_lowercase().contains("watching"))
+        .find(|p| is_views_label(p))
         .or_else(|| {
             parts.iter().skip(1).find(|p| Some(*p) != published.as_ref() && p.chars().next().is_some_and(|c| c.is_ascii_digit()))
         })
@@ -593,7 +649,7 @@ fn parse_lockup(l: &Value) -> Option<Item> {
                 if let Some(b) = browse.filter(|b| b.starts_with("UC")) {
                     channel_name = Some(tx);
                     channel_id = Some(b.to_string());
-                } else if low.contains("view") || low.contains("watching") || low.contains("waiting") {
+                } else if is_views_label(&tx) {
                     views = Some(tx);
                 } else if low.contains("ago") || low.contains("streamed") || low.contains("premiere") || low.contains("scheduled") {
                     published = Some(tx);
@@ -1197,33 +1253,42 @@ fn selected_tab_content<'a>(r: &'a Value) -> &'a Value {
         .unwrap_or(r)
 }
 
+/// Fetches the current live viewer count text (e.g. "1,234 watching now") for an active stream.
+pub fn live_viewer_count(video_id: &str) -> Option<String> {
+    let r = ai_probe_next(video_id).ok()?;
+    let mut primaries = Vec::new();
+    find_all(&r, "videoPrimaryInfoRenderer", &mut primaries);
+    let p = primaries.first()?;
+    opt_text(p.pointer("/viewCount/videoViewCountRenderer/viewCount"))
+        .or_else(|| opt_text(p.pointer("/viewCount/videoViewCountRenderer/shortViewCount")))
+        .filter(|s| !s.trim().is_empty())
+}
+
 /// Checks a channel's Live tab (for active livestreams & scheduled streams) and
 /// Videos tab (for active premieres & upcoming premieres) so all live/upcoming kinds are detected.
-pub fn channel_live_and_upcoming(channel_id: &str) -> Result<(Option<(String, String)>, Option<(String, String)>, Vec<VideoItem>)> {
+pub fn channel_live_and_upcoming(channel_id: &str) -> Result<(Option<VideoItem>, Option<VideoItem>, Vec<VideoItem>)> {
     let r_live = browse(channel_id, Some(crate::feed::LIVE_TAB))?;
     let page_live = collect_items(selected_tab_content(&r_live));
-    let mut live = None;
-    let mut premiering = None;
+    let mut live: Option<VideoItem> = None;
+    let mut premiering: Option<VideoItem> = None;
     let mut upcoming = Vec::new();
     let mut seen_upcoming = std::collections::HashSet::new();
     for it in page_live.items {
-        if let Item::Video(v) = it {
+        if let Item::Video(mut v) = it {
             if v.channel_id.as_deref().is_some_and(|cid| cid != channel_id) {
                 continue;
             }
             if v.is_live && !v.is_upcoming {
-                let mut title = v.title;
-                crate::api::json::one_line(&mut title);
+                crate::api::json::one_line(&mut v.title);
                 if v.is_premiere {
                     if premiering.is_none() {
-                        premiering = Some((v.id, title));
+                        premiering = Some(v);
                     }
                 } else if live.is_none() {
-                    live = Some((v.id, title));
+                    live = Some(v);
                 }
             } else if v.is_upcoming && seen_upcoming.insert(v.id.clone()) {
                 // Items on the Live tab are scheduled livestreams (not uploaded Premieres).
-                let mut v = v;
                 v.is_premiere = false;
                 upcoming.push(v);
             }
@@ -1233,18 +1298,17 @@ pub fn channel_live_and_upcoming(channel_id: &str) -> Result<(Option<(String, St
     if let Ok(r_videos) = browse(channel_id, Some(crate::feed::VIDEOS_TAB)) {
         let page_videos = collect_items(selected_tab_content(&r_videos));
         for it in page_videos.items {
-            if let Item::Video(v) = it {
+            if let Item::Video(mut v) = it {
                 if v.channel_id.as_deref().is_some_and(|cid| cid != channel_id) {
                     continue;
                 }
                 if v.is_live && !v.is_upcoming {
                     if premiering.is_none() {
-                        let mut title = v.title;
-                        crate::api::json::one_line(&mut title);
-                        premiering = Some((v.id, title));
+                        crate::api::json::one_line(&mut v.title);
+                        v.is_premiere = true;
+                        premiering = Some(v);
                     }
                 } else if v.is_upcoming && seen_upcoming.insert(v.id.clone()) {
-                    let mut v = v;
                     v.is_premiere = true;
                     upcoming.push(v);
                 }
@@ -1560,6 +1624,9 @@ pub fn watch_next(video_id: &str, playlist_id: Option<&str>) -> Result<WatchInfo
             .map(text)
             .unwrap_or_default();
         w.date_text = opt_text(p.get("dateText")).unwrap_or_default();
+        w.is_premiere = is_premiere_label(&w.date_text)
+            || p.get("badges")
+                .is_some_and(|b| b.to_string().to_lowercase().contains("premiere"));
         w.is_live = p
             .pointer("/viewCount/videoViewCountRenderer/isLive")
             .and_then(Value::as_bool)

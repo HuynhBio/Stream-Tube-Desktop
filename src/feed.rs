@@ -36,10 +36,12 @@ pub struct ChannelStatus {
     pub is_live: bool,
     pub live_video_id: Option<String>,
     pub live_title: Option<String>,
+    pub live_viewers: Option<String>,
     /// True when a channel has a Premiere actively premiering right now.
     pub is_premiering: bool,
     pub premiering_video_id: Option<String>,
     pub premiering_title: Option<String>,
+    pub premiering_viewers: Option<String>,
     pub new_videos: usize,
     pub latest_video_ts: Option<i64>,
     /// True when this channel has been fetched (observed feed or SQLite feed cache),
@@ -79,13 +81,40 @@ static LAST_STATUS_REFRESH: AtomicI64 = AtomicI64::new(0);
 static STATUS_REFRESHING: AtomicBool = AtomicBool::new(false);
 static LIVE_PROBING: AtomicBool = AtomicBool::new(false);
 
+/// Extracts a compact viewer count (e.g. "1.2K", "1,2N", "452") from YouTube's
+/// localized live viewer string ("1.2K watching", "1,2 N người đang xem", "452 đang xem").
+pub fn compact_viewers(views_text: &str) -> Option<String> {
+    let mut tokens = views_text.split_whitespace();
+    let num = tokens.find(|t| t.chars().any(|c| c.is_ascii_digit()))?;
+    // Trim trailing punctuation like "," or "."
+    let num = num.trim_end_matches(|c: char| !c.is_alphanumeric());
+    if num.is_empty() {
+        return None;
+    }
+    // Some locales put a space before the unit ("1,2 N", "1,2 Tr", "1,2 тыс.")
+    let unit = tokens.next().filter(|u| {
+        let low = u.trim_end_matches('.').to_lowercase();
+        matches!(
+            low.as_str(),
+            "n" | "tr" | "t" | "k" | "m" | "b"
+                | "тыс" | "млн" | "млрд" | "тис" | "мың"
+                | "bin" | "mn" | "tys" | "mln" | "tsd" | "mio" | "mrd"
+                | "mil" | "mi" | "ألف" | "مليون"
+        )
+    });
+    Some(match unit {
+        Some(u) => format!("{num}{u}"),
+        None => num.to_string(),
+    })
+}
+
 /// The latest known live and upcoming state of one channel.
 #[derive(Clone, Debug)]
 struct LiveCheck {
-    /// (video id, title) while live; the id may be empty when only the channel avatar says live
-    live: Option<(String, String)>,
-    /// (video id, title) while a Premiere is actively premiering right now
-    premiering: Option<(String, String)>,
+    /// Active live stream discovered on the channel's Live tab (or feed)
+    live: Option<VideoItem>,
+    /// Active Premiere discovered on the channel's Videos tab (or feed)
+    premiering: Option<VideoItem>,
     /// upcoming premieres / scheduled streams discovered on the channel's Live/Videos tabs
     upcoming: Vec<VideoItem>,
     checked_at: i64,
@@ -140,14 +169,10 @@ fn mark_channel_alive(channel_id: &str) {
 /// Records a channel's live state. An authoritative check (the channel's own Live tab)
 /// replaces what was known, live or not; a feed that merely shows a live stream can only
 /// say "live", since a stream missing from a feed page proves nothing.
-fn record_live(channel_id: &str, live: Option<(String, String)>, authoritative: bool) {
-    record_live_and_upcoming(channel_id, live, None, None, authoritative);
-}
-
 fn record_live_and_upcoming(
     channel_id: &str,
-    live: Option<(String, String)>,
-    premiering: Option<(String, String)>,
+    live: Option<VideoItem>,
+    premiering: Option<VideoItem>,
     upcoming: Option<Vec<VideoItem>>,
     authoritative: bool,
 ) {
@@ -158,13 +183,16 @@ fn record_live_and_upcoming(
     let changed = {
         let mut map = live_state().write();
         let prev = map.get(channel_id);
-        let prev_live = prev.and_then(|c| c.live.clone());
-        let prev_prem = prev.and_then(|c| c.premiering.clone());
+        let prev_live_id = prev.and_then(|c| c.live.as_ref().map(|v| (v.id.clone(), v.views_text.clone())));
+        let prev_prem_id = prev.and_then(|c| c.premiering.as_ref().map(|v| (v.id.clone(), v.views_text.clone())));
         let prev_up_len = prev.map_or(0, |c| c.upcoming.len());
-        let next_prem = if authoritative { premiering } else { premiering.or_else(|| prev_prem.clone()) };
+        let next_live = if authoritative { live } else { live.or_else(|| prev.and_then(|c| c.live.clone())) };
+        let next_prem = if authoritative { premiering } else { premiering.or_else(|| prev.and_then(|c| c.premiering.clone())) };
         let next_up = upcoming.unwrap_or_else(|| prev.map(|c| c.upcoming.clone()).unwrap_or_default());
-        let changed = prev_live != live || prev_prem != next_prem || prev_up_len != next_up.len();
-        map.insert(channel_id.to_string(), LiveCheck { live, premiering: next_prem, upcoming: next_up, checked_at: now });
+        let next_live_id = next_live.as_ref().map(|v| (v.id.clone(), v.views_text.clone()));
+        let next_prem_id = next_prem.as_ref().map(|v| (v.id.clone(), v.views_text.clone()));
+        let changed = prev_live_id != next_live_id || prev_prem_id != next_prem_id || prev_up_len != next_up.len();
+        map.insert(channel_id.to_string(), LiveCheck { live: next_live, premiering: next_prem, upcoming: next_up, checked_at: now });
         changed
     };
     if changed {
@@ -172,12 +200,12 @@ fn record_live_and_upcoming(
     }
 }
 
-fn live_from_videos<'a>(videos: impl IntoIterator<Item = &'a VideoItem>) -> Option<(String, String)> {
-    videos.into_iter().find(|v| v.is_live && !v.is_upcoming && !v.is_premiere).map(|v| (v.id.clone(), v.title.clone()))
+fn live_from_videos<'a>(videos: impl IntoIterator<Item = &'a VideoItem>) -> Option<VideoItem> {
+    videos.into_iter().find(|v| v.is_live && !v.is_upcoming && !v.is_premiere).cloned()
 }
 
-fn premiering_from_videos<'a>(videos: impl IntoIterator<Item = &'a VideoItem>) -> Option<(String, String)> {
-    videos.into_iter().find(|v| v.is_live && !v.is_upcoming && v.is_premiere).map(|v| (v.id.clone(), v.title.clone()))
+fn premiering_from_videos<'a>(videos: impl IntoIterator<Item = &'a VideoItem>) -> Option<VideoItem> {
+    videos.into_iter().find(|v| v.is_live && !v.is_upcoming && v.is_premiere).cloned()
 }
 
 pub fn status_generation() -> u64 {
@@ -297,11 +325,13 @@ pub(crate) fn compute_channel_status(
                         st.is_premiering = true;
                         st.premiering_video_id = Some(v.id.clone());
                         st.premiering_title = (!v.title.is_empty()).then(|| v.title.clone());
+                        st.premiering_viewers = v.views_text.clone().filter(|s| !s.is_empty());
                     }
                 } else if !st.is_live {
                     st.is_live = true;
                     st.live_video_id = Some(v.id.clone());
                     st.live_title = (!v.title.is_empty()).then(|| v.title.clone());
+                    st.live_viewers = v.views_text.clone().filter(|s| !s.is_empty());
                 }
             }
             continue;
@@ -390,18 +420,11 @@ pub fn channel_live_videos(channel_id: &str) -> Vec<VideoItem> {
         .read()
         .get(channel_id)
         .filter(|c| now.saturating_sub(c.checked_at) <= LIVE_FRESH_SECS)
-        && let Some((vid, title)) = &check.live
-        && !vid.is_empty()
-        && seen.insert(vid.clone())
+        && let Some(v) = &check.live
+        && !v.id.is_empty()
+        && seen.insert(v.id.clone())
     {
-        out.push(VideoItem {
-            id: vid.clone(),
-            title: title.clone(),
-            thumbnail: innertube::default_thumb(vid),
-            channel_id: Some(channel_id.to_string()),
-            is_live: true,
-            ..Default::default()
-        });
+        out.push(v.clone());
     }
     out
 }
@@ -438,19 +461,11 @@ pub fn channel_premiering(channel_id: &str) -> Vec<VideoItem> {
         .read()
         .get(channel_id)
         .filter(|c| now.saturating_sub(c.checked_at) <= LIVE_FRESH_SECS)
-        && let Some((vid, title)) = &check.premiering
-        && !vid.is_empty()
-        && seen.insert(vid.clone())
+        && let Some(v) = &check.premiering
+        && !v.id.is_empty()
+        && seen.insert(v.id.clone())
     {
-        out.push(VideoItem {
-            id: vid.clone(),
-            title: title.clone(),
-            thumbnail: innertube::default_thumb(vid),
-            channel_id: Some(channel_id.to_string()),
-            is_live: true,
-            is_premiere: true,
-            ..Default::default()
-        });
+        out.push(v.clone());
     }
     out
 }
@@ -563,27 +578,31 @@ pub fn channel_statuses() -> HashMap<String, ChannelStatus> {
         // a recent live check (Live tab probe or a feed showing the stream) wins over cached flags
         if let Some(check) = live.get(&sub.channel_id).filter(|c| now.saturating_sub(c.checked_at) <= LIVE_FRESH_SECS) {
             match &check.live {
-                Some((id, title)) => {
+                Some(v) => {
                     st.is_live = true;
-                    st.live_video_id = (!id.is_empty()).then(|| id.clone()).or(st.live_video_id.take());
-                    st.live_title = (!title.is_empty()).then(|| title.clone()).or(st.live_title.take());
+                    st.live_video_id = (!v.id.is_empty()).then(|| v.id.clone()).or(st.live_video_id.take());
+                    st.live_title = (!v.title.is_empty()).then(|| v.title.clone()).or(st.live_title.take());
+                    st.live_viewers = v.views_text.clone().filter(|s| !s.is_empty()).or(st.live_viewers.take());
                 }
                 None => {
                     st.is_live = false;
                     st.live_video_id = None;
                     st.live_title = None;
+                    st.live_viewers = None;
                 }
             }
             match &check.premiering {
-                Some((id, title)) => {
+                Some(v) => {
                     st.is_premiering = true;
-                    st.premiering_video_id = (!id.is_empty()).then(|| id.clone()).or(st.premiering_video_id.take());
-                    st.premiering_title = (!title.is_empty()).then(|| title.clone()).or(st.premiering_title.take());
+                    st.premiering_video_id = (!v.id.is_empty()).then(|| v.id.clone()).or(st.premiering_video_id.take());
+                    st.premiering_title = (!v.title.is_empty()).then(|| v.title.clone()).or(st.premiering_title.take());
+                    st.premiering_viewers = v.views_text.clone().filter(|s| !s.is_empty()).or(st.premiering_viewers.take());
                 }
                 None => {
                     st.is_premiering = false;
                     st.premiering_video_id = None;
                     st.premiering_title = None;
+                    st.premiering_viewers = None;
                 }
             }
         }

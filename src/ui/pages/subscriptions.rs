@@ -942,6 +942,14 @@ impl Render for ChannelsPage {
                 (Some(title), None) => tf!("Upcoming · {0}", title),
                 _ => t("Upcoming").to_string(),
             };
+            let s_cfg = store::settings_snapshot();
+            let hide_views = s_cfg.hide_view_counts;
+            let live_viewers_short = (!hide_views && s_cfg.show_live_viewers)
+                .then(|| st.and_then(|st| st.live_viewers.as_deref()).and_then(crate::feed::compact_viewers))
+                .flatten();
+            let prem_viewers_short = (!hide_views && s_cfg.show_premiere_viewers)
+                .then(|| st.and_then(|st| st.premiering_viewers.as_deref()).and_then(crate::feed::compact_viewers))
+                .flatten();
             let is_premiering = st.is_some_and(|st| st.is_premiering);
             let premiering_vid = st.and_then(|st| st.premiering_video_id.clone());
             let premiering_tip = st
@@ -1075,7 +1083,10 @@ impl Render for ChannelsPage {
                                                         })
                                                 })
                                                 .child(icon("radio").size_3().text_color(white()))
-                                                .child(t("LIVE")),
+                                                .child(match &live_viewers_short {
+                                                    Some(cnt) => format!("{} · {cnt}", t("LIVE")),
+                                                    None => t("LIVE").to_string(),
+                                                }),
                                         )
                                     })
                                     .when(show_premiering, |d| {
@@ -1105,7 +1116,10 @@ impl Render for ChannelsPage {
                                                         })
                                                 })
                                                 .child(icon("radio").size_3().text_color(white()))
-                                                .child(t("PREMIERING")),
+                                                .child(match &prem_viewers_short {
+                                                    Some(cnt) => format!("{} · {cnt}", t("PREMIERING")),
+                                                    None => t("PREMIERING").to_string(),
+                                                }),
                                         )
                                     })
                                     .when(show_sched_live, |d| {

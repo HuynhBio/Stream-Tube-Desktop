@@ -1371,6 +1371,59 @@ impl Render for PlayerView {
             );
         }
 
+        let is_prem_vid = video.as_ref().is_some_and(|v| v.is_premiere);
+        let allow_live_viewers = if is_prem_vid { settings.show_premiere_viewers } else { settings.show_live_viewers };
+        let live_viewers = if self.music_result.is_none()
+            && !settings.hide_view_counts
+            && allow_live_viewers
+            && (self.player.read(cx).streams.as_ref().is_some_and(|s| s.is_live)
+                || video.as_ref().is_some_and(|v| (v.is_live || v.is_premiere) && !v.is_upcoming))
+        {
+            video.as_ref().and_then(|v| {
+                let raw = v.views_text.as_deref()?;
+                let cnt = crate::feed::compact_viewers(raw)?;
+                Some((cnt, raw.to_string()))
+            })
+        } else {
+            None
+        };
+        if let Some((cnt, raw)) = live_viewers {
+            let red = rgb(0xff0033);
+            let compact = mini || self.pip;
+            let right_offset = if (mini && show) || (self.pip && self.hovering) {
+                px(36.)
+            } else if compact {
+                px(8.)
+            } else {
+                px(12.)
+            };
+            root = root.child(
+                div()
+                    .id("player-live-viewers")
+                    .absolute()
+                    .top(if compact { px(8.) } else { px(12.) })
+                    .right(right_offset)
+                    .flex()
+                    .items_center()
+                    .gap(if compact { px(4.) } else { px(6.) })
+                    .px(if compact { px(8.) } else { px(10.) })
+                    .py(if compact { px(2.) } else { px(4.) })
+                    .rounded_full()
+                    .bg(hsla(0., 0., 0., 0.65))
+                    .border_1()
+                    .border_color(hsla(0., 0., 1., 0.14))
+                    .tooltip(move |window, cx| component::tooltip::Tooltip::new(raw.clone()).build(window, cx))
+                    .child(icon("eye").size(if compact { px(14.) } else { px(16.) }).text_color(red))
+                    .child(
+                        div()
+                            .text_size(if compact { px(12.) } else { px(14.) })
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(red)
+                            .child(cnt),
+                    ),
+            );
+        }
+
         if mini {
             return root.child(self.render_mini_controls(show, paused, time, duration, radius, cx)).into_any_element();
         }

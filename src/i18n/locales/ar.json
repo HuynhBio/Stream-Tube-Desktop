@@ -1202,5 +1202,9 @@
   "Live on {0}": "بث مباشر في {0}",
   "Premiering": "يُعرض الآن",
   "PREMIERING": "يُعرض الآن",
-  "Watch premiere": "مشاهدة العرض الأول"
+  "Watch premiere": "مشاهدة العرض الأول",
+  "Show Shorts upload date": "إظهار تاريخ نشر Shorts",
+  "Show Shorts view count": "إظهار عدد مشاهدات Shorts",
+  "Show live viewer count": "إظهار عدد مشاهدي البث المباشر",
+  "Show premiere viewer count": "إظهار عدد مشاهدي العرض الأول"
 }

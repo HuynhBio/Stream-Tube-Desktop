@@ -1202,5 +1202,9 @@
   "Live on {0}": "将于 {0} 直播",
   "Premiering": "正在首播",
   "PREMIERING": "正在首播",
-  "Watch premiere": "观看首播"
+  "Watch premiere": "观看首播",
+  "Show Shorts upload date": "显示 Shorts 发布日期",
+  "Show Shorts view count": "显示 Shorts 观看次数",
+  "Show live viewer count": "显示直播观看人数",
+  "Show premiere viewer count": "显示首播观看人数"
 }

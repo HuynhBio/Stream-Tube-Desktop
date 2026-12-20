@@ -88,13 +88,17 @@ pub fn branded(v: &VideoItem, cx: &mut App) -> (String, String) {
 
 pub fn meta_line(v: &VideoItem) -> String {
     let s = store::settings_snapshot();
-    let short_meta = if v.is_short && (v.published_text.is_none() && v.published_ts.is_none() || v.views_text.is_none()) {
+    let short_meta = if v.is_short
+        && ((s.show_shorts_date && v.published_text.is_none() && v.published_ts.is_none())
+            || (s.show_shorts_views && v.views_text.is_none()))
+    {
         crate::api::streams::cached_short_meta(&v.id)
     } else {
         None
     };
     let mut parts = Vec::new();
-    if !s.hide_view_counts {
+    let allow_views = !s.hide_view_counts && (!v.is_short || s.show_shorts_views);
+    if allow_views {
         if let Some(vw) = &v.views_text {
             parts.push(vw.clone());
         } else if let Some(vw) = short_meta.as_ref().and_then(|(vw, _)| vw.as_ref()) {
@@ -115,10 +119,12 @@ pub fn meta_line(v: &VideoItem) -> String {
         }
     {
         parts.push(dt.format("%H:%M • %d/%m/%Y").to_string());
-    } else if let Some(p) = &v.published_text {
-        parts.push(p.clone());
-    } else if let Some(ts) = v.published_ts.or_else(|| short_meta.and_then(|(_, ts)| ts)) {
-        parts.push(crate::api::json::relative_from_ts(ts));
+    } else if !v.is_short || s.show_shorts_date {
+        if let Some(p) = &v.published_text {
+            parts.push(p.clone());
+        } else if let Some(ts) = v.published_ts.or_else(|| short_meta.and_then(|(_, ts)| ts)) {
+            parts.push(crate::api::json::relative_from_ts(ts));
+        }
     }
     parts.join(", ")
 }
@@ -357,10 +363,23 @@ fn badge(v: &VideoItem, cx: &App) -> Option<AnyElement> {
     };
     let is_premiere = v.is_premiere || slate.as_ref().is_some_and(|s| s.is_premiere);
     let (text, bg, badge_icon): (String, Hsla, Option<&'static str>) = if v.is_live {
+        let st = store::settings_snapshot();
+        let show_cnt = !st.hide_view_counts && if v.is_premiere { st.show_premiere_viewers } else { st.show_live_viewers };
+        let viewers = show_cnt
+            .then(|| v.views_text.as_deref().and_then(crate::feed::compact_viewers))
+            .flatten();
         if v.is_premiere {
-            (t("PREMIERING").into(), rgb(0x9333ea).into(), Some("radio"))
+            let label = match viewers {
+                Some(cnt) => format!("{} · {cnt}", t("PREMIERING")),
+                None => t("PREMIERING").into(),
+            };
+            (label, rgb(0x9333ea).into(), Some("radio"))
         } else {
-            (t("LIVE").into(), rgb(0xcc0000).into(), None)
+            let label = match viewers {
+                Some(cnt) => format!("{} · {cnt}", t("LIVE")),
+                None => t("LIVE").into(),
+            };
+            (label, rgb(0xcc0000).into(), None)
         }
     } else if v.is_upcoming {
         let label = upcoming_ts
@@ -1259,11 +1278,13 @@ fn short_meta_probe_state() -> &'static Mutex<ShortMetaProbeState> {
 
 /// Lightweight background probe (max 4 concurrent) to fetch upload date & views for visible Shorts cards.
 fn ensure_short_meta_probed(v: &VideoItem, cx: &mut App) {
+    let st_cfg = store::settings_snapshot();
+    let need_date = st_cfg.show_shorts_date && v.published_text.is_none() && v.published_ts.is_none();
+    let need_views = !st_cfg.hide_view_counts && st_cfg.show_shorts_views && v.views_text.is_none();
     if !v.is_short
         || v.id.is_empty()
         || v.is_upcoming
-        || v.published_text.is_some()
-        || v.published_ts.is_some()
+        || (!need_date && !need_views)
         || crate::offline::is_network_offline()
     {
         return;

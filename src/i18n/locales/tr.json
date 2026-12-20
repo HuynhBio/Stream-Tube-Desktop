@@ -1202,5 +1202,9 @@
   "Live on {0}": "Canlı: {0}",
   "Premiering": "İlk gösterimde",
   "PREMIERING": "İLK GÖSTERİM",
-  "Watch premiere": "İlk gösterimi izle"
+  "Watch premiere": "İlk gösterimi izle",
+  "Show Shorts upload date": "Shorts yükleme tarihini göster",
+  "Show Shorts view count": "Shorts görüntülenme sayısını göster",
+  "Show live viewer count": "Canlı yayın izleyici sayısını göster",
+  "Show premiere viewer count": "İlk gösterim izleyici sayısını göster"
 }

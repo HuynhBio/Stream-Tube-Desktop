@@ -93,6 +93,8 @@ pub struct WatchPage {
     /// repaints the chapters panel when playback moves into another chapter
     chapters_ticker: Option<Task<()>>,
     chapters_shown: Option<usize>,
+    /// Periodically refreshes the concurrent viewer count on live streams.
+    live_viewers_task: Option<Task<()>>,
     _sub: Subscription,
     _music: Subscription,
 }
@@ -239,6 +241,7 @@ impl WatchPage {
             fullscreen_chat: false,
             chapters_ticker: None,
             chapters_shown: None,
+            live_viewers_task: None,
             _sub: sub,
             _music: cx.observe_global::<crate::ui::music::MusicMode>(|_, cx| cx.notify()),
         };
@@ -285,6 +288,46 @@ impl WatchPage {
     }
 
     /// Starts (or restarts, after a view switch) polling the live chat.
+    /// Periodically refreshes the live concurrent viewer count while watching a live stream.
+    fn start_live_viewers_poll(&mut self, cx: &mut Context<Self>) {
+        let id = self.id.clone();
+        self.live_viewers_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_secs(45)).await;
+                if crate::offline::is_network_offline() {
+                    continue;
+                }
+                let vid = id.clone();
+                let fresh = blocking(move || innertube::live_viewer_count(&vid)).await;
+                let keep = this
+                    .update(cx, |this, cx| {
+                        let Some(w) = this.info.ready_mut() else { return false };
+                        if !w.is_live && w.live_chat.is_none() {
+                            return false;
+                        }
+                        if let Some(vw) = fresh
+                            && w.views_text != vw
+                        {
+                            w.views_text = vw.clone();
+                            let id_cur = this.id.clone();
+                            this.player.update(cx, |p, cx| {
+                                if let Some(v) = p.video.as_mut().filter(|v| v.id == id_cur) {
+                                    v.views_text = Some(vw);
+                                    cx.notify();
+                                }
+                            });
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        }));
+    }
+
     fn start_chat(&mut self, cx: &mut Context<Self>) {
         let Some((top_tok, all_tok)) = self.info.ready().and_then(|w| w.live_chat.clone()) else { return };
         let Some(chat) = &mut self.chat else { return };
@@ -843,6 +886,7 @@ impl WatchPage {
                             views_text: Some(w.views_text.clone()),
                             published_text: Some(w.date_text.clone()),
                             is_live: w.is_live,
+                            is_premiere: w.is_premiere,
                             ..Default::default()
                         };
                         pl.update(cx, |p, cx| {
@@ -850,7 +894,14 @@ impl WatchPage {
                                 p.chapters = chapters;
                                 p.heatmap = heatmap;
                                 let dur = p.video.as_ref().and_then(|v| v.duration_secs);
+                                let was_premiere = p.video.as_ref().is_some_and(|v| v.is_premiere);
+                                let known_premiere = !w.channel.id.is_empty()
+                                    && crate::feed::channel_premiering(&w.channel.id).iter().any(|x| x.id == w.id);
                                 let mut v = full.clone();
+                                v.is_premiere = w.is_premiere || was_premiere || known_premiere;
+                                if w.live_chat.is_some() && !v.is_upcoming {
+                                    v.is_live = true;
+                                }
                                 v.duration_secs = dur.or(Some(p.duration as u64));
                                 v.duration_text = v.duration_secs.filter(|d| *d > 0).map(crate::api::json::format_duration);
                                 if p.channel_id.is_none() {
@@ -885,6 +936,7 @@ impl WatchPage {
                         });
                         let comments_token = w.comments_token.clone();
                         let has_chat = w.live_chat.is_some();
+                        let is_live = w.is_live;
                         if let (Some(pid), Some(list)) = (this.playlist_id.clone(), w.playlist.as_ref()) {
                             crate::ui::music::note_playlist_title(&pid, &list.title, cx);
                         }
@@ -892,6 +944,9 @@ impl WatchPage {
                         this.info = Load::Ready(w);
                         if has_chat {
                             this.start_chat(cx);
+                        }
+                        if is_live || has_chat {
+                            this.start_live_viewers_poll(cx);
                         }
                         if !s.hide_comments
                             && let Some(t) = comments_token {

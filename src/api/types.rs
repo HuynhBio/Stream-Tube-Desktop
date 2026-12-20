@@ -114,6 +114,7 @@ pub struct WatchInfo {
     pub comments_sort: (Option<String>, Option<String>),
     pub comment_count_text: Option<String>,
     pub is_live: bool,
+    pub is_premiere: bool,
     /// Live chat continuation tokens for a running stream: (top chat, all messages).
     pub live_chat: Option<(String, String)>,
     /// When watching in a playlist context.

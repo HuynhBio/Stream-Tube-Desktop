@@ -1155,8 +1155,15 @@ impl Render for ShortsPage {
             } else {
                 None
             };
+            let s_cfg = store::settings_snapshot();
             let meta_line = meta.and_then(|m| {
-                let parts: Vec<&str> = [m.views_text.as_str(), m.date_text.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
+                let mut parts: Vec<&str> = Vec::new();
+                if !s_cfg.hide_view_counts && s_cfg.show_shorts_views && !m.views_text.is_empty() {
+                    parts.push(m.views_text.as_str());
+                }
+                if s_cfg.show_shorts_date && !m.date_text.is_empty() {
+                    parts.push(m.date_text.as_str());
+                }
                 (!parts.is_empty()).then(|| parts.join(" • "))
             });
             div()

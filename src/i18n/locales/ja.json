@@ -1202,5 +1202,9 @@
   "Live on {0}": "{0} ライブ配信",
   "Premiering": "プレミア公開中",
   "PREMIERING": "プレミア公開中",
-  "Watch premiere": "プレミア公開を見る"
+  "Watch premiere": "プレミア公開を見る",
+  "Show Shorts upload date": "ショート動画の投稿日を表示",
+  "Show Shorts view count": "ショート動画の視聴回数を表示",
+  "Show live viewer count": "ライブ配信の視聴者数を表示",
+  "Show premiere viewer count": "プレミア公開の視聴者数を表示"
 }

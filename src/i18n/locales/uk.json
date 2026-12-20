@@ -1202,5 +1202,9 @@
   "Live on {0}": "Ефір {0}",
   "Premiering": "Триває прем'єра",
   "PREMIERING": "ПРЕМ'ЄРА",
-  "Watch premiere": "Дивитися прем'єру"
+  "Watch premiere": "Дивитися прем'єру",
+  "Show Shorts upload date": "Показувати дату публікації Shorts",
+  "Show Shorts view count": "Показувати перегляди Shorts",
+  "Show live viewer count": "Показувати кількість глядачів трансляції",
+  "Show premiere viewer count": "Показувати кількість глядачів прем'єри"
 }

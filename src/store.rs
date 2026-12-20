@@ -207,6 +207,18 @@ pub struct Settings {
     pub hover_preview: bool,
     /// show highest playable online video quality badge on thumbnails
     pub show_thumbnail_quality: bool,
+    /// show upload date on Shorts cards & player
+    #[serde(default = "default_true")]
+    pub show_shorts_date: bool,
+    /// show view count on Shorts cards & player
+    #[serde(default = "default_true")]
+    pub show_shorts_views: bool,
+    /// show concurrent viewer count on live streams (thumbnails, manage channels, player & PiP)
+    #[serde(default = "default_true")]
+    pub show_live_viewers: bool,
+    /// show concurrent viewer count on active premieres (thumbnails, manage channels, player & PiP)
+    #[serde(default = "default_true")]
+    pub show_premiere_viewers: bool,
     /// show archived annotations (notes and links YouTube removed in 2019)
     pub annotations: bool,
     /// crop or zoom of the picture, a value of `player::aspect::MODES` ("original", "auto", "21:9"...)
@@ -267,6 +279,10 @@ pub struct Settings {
     /// show original live chat message alongside translation
     #[serde(default = "default_sub_bilingual")]
     pub chat_bilingual: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_sub_bilingual() -> bool {
@@ -393,6 +409,10 @@ impl Default for Settings {
             offline_lock_percent: 95,
             favorite_channels: Vec::new(),
             show_thumbnail_quality: true,
+            show_shorts_date: true,
+            show_shorts_views: true,
+            show_live_viewers: true,
+            show_premiere_viewers: true,
             download_dir_chosen: false,
             download_format: "1080".into(),
             download_name: String::new(),

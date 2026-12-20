@@ -1202,5 +1202,9 @@
   "Live on {0}": "Trực tiếp vào {0}",
   "Premiering": "Đang công chiếu",
   "PREMIERING": "ĐANG CÔNG CHIẾU",
-  "Watch premiere": "Xem công chiếu"
+  "Watch premiere": "Xem công chiếu",
+  "Show Shorts upload date": "Hiển thị ngày đăng Shorts",
+  "Show Shorts view count": "Hiển thị lượt xem Shorts",
+  "Show live viewer count": "Hiển thị số người đang xem trực tiếp",
+  "Show premiere viewer count": "Hiển thị số người đang xem công chiếu"
 }

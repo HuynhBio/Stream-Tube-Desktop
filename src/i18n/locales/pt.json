@@ -1202,5 +1202,9 @@
   "Live on {0}": "Ao vivo em {0}",
   "Premiering": "Estreando agora",
   "PREMIERING": "ESTREANDO",
-  "Watch premiere": "Assistir estreia"
+  "Watch premiere": "Assistir estreia",
+  "Show Shorts upload date": "Mostrar data de envio dos Shorts",
+  "Show Shorts view count": "Mostrar visualizações dos Shorts",
+  "Show live viewer count": "Mostrar espectadores ao vivo",
+  "Show premiere viewer count": "Mostrar espectadores da estreia"
 }
