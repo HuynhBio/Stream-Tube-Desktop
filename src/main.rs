@@ -28,6 +28,8 @@ mod store;
 mod tray;
 mod ui;
 
+pub const APP_VERSION: &str = "HuynhBioPatch";
+
 use gpui_kit::*;
 
 /// Window placement from the last session (bounds, display, maximized), or a
