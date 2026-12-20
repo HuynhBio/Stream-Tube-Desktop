@@ -76,6 +76,8 @@ pub struct Player {
     pub loading: bool,
     pub playback_ready: bool,
     pub error: Option<String>,
+    /// Upcoming premiere / scheduled livestream slate when YouTube reports `LIVE_STREAM_OFFLINE`.
+    pub upcoming: Option<UpcomingSlate>,
     pub quality: u32,
     pub audio_only: bool,
     pub time: f64,
@@ -307,6 +309,7 @@ impl Player {
             loading: false,
             playback_ready: false,
             error: None,
+            upcoming: None,
             quality: s.default_quality,
             audio_only: s.audio_only,
             time: 0.0,
@@ -1280,6 +1283,7 @@ impl Player {
         self.video = Some(video.clone());
         self.loading = true;
         self.error = None;
+        self.upcoming = None;
         self.time = 0.0;
         self.last_progress_save = 0.0;
         self.duration = video.duration_secs.unwrap_or(0) as f64;
@@ -1413,6 +1417,14 @@ impl Player {
                         p.load_current(resume, false, cx);
                     }
                     Err(e) => {
+                        if let Some(slate) = streams::upcoming_slate(&id) {
+                            p.loading = false;
+                            p.error = None;
+                            p.upcoming = Some(slate);
+                            p.sync_idle(cx);
+                            cx.notify();
+                            return;
+                        }
                         if store::settings_snapshot().offline_enabled
                             && let Some((path, saved)) = crate::offline::local_media_for(&id, cx)
                         {
@@ -1474,6 +1486,7 @@ impl Player {
         self.video = Some(video.clone());
         self.loading = true;
         self.error = None;
+        self.upcoming = None;
         self.time = 0.0;
         self.last_progress_save = 0.0;
         self.duration = video.duration_secs.unwrap_or(0) as f64;

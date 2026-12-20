@@ -88,18 +88,36 @@ pub fn branded(v: &VideoItem, cx: &mut App) -> (String, String) {
 
 pub fn meta_line(v: &VideoItem) -> String {
     let s = store::settings_snapshot();
+    let short_meta = if v.is_short && (v.published_text.is_none() && v.published_ts.is_none() || v.views_text.is_none()) {
+        crate::api::streams::cached_short_meta(&v.id)
+    } else {
+        None
+    };
     let mut parts = Vec::new();
-    if !s.hide_view_counts
-        && let Some(vw) = &v.views_text {
+    if !s.hide_view_counts {
+        if let Some(vw) = &v.views_text {
+            parts.push(vw.clone());
+        } else if let Some(vw) = short_meta.as_ref().and_then(|(vw, _)| vw.as_ref()) {
             parts.push(vw.clone());
         }
+    }
     if v.is_live {
         if parts.is_empty() {
             parts.push(t("LIVE").into());
         }
+    } else if v.is_upcoming
+        && let Some(ts) = v
+            .published_ts
+            .or_else(|| crate::api::streams::upcoming_slate(&v.id).and_then(|s| s.start_time))
+        && let Some(dt) = {
+            use chrono::{Local, TimeZone};
+            Local.timestamp_opt(ts, 0).single()
+        }
+    {
+        parts.push(dt.format("%H:%M • %d/%m/%Y").to_string());
     } else if let Some(p) = &v.published_text {
         parts.push(p.clone());
-    } else if let Some(ts) = v.published_ts {
+    } else if let Some(ts) = v.published_ts.or_else(|| short_meta.and_then(|(_, ts)| ts)) {
         parts.push(crate::api::json::relative_from_ts(ts));
     }
     parts.join(", ")
@@ -320,26 +338,86 @@ fn bottom_left_badges(v: &VideoItem, has_progress: bool) -> Option<AnyElement> {
 
 fn badge(v: &VideoItem, cx: &App) -> Option<AnyElement> {
     let _ = cx;
-    let (text, bg): (String, Hsla) = if v.is_live {
-        (t("LIVE").into(), rgb(0xcc0000).into())
-    } else if v.is_upcoming {
-        (t("UPCOMING").into(), hsla(0., 0., 0., 0.8))
-    } else if v.is_short && v.duration_text.is_none() {
-        ("SHORTS".into(), hsla(0., 0., 0., 0.8))
+    let slate = if v.is_upcoming {
+        crate::api::streams::upcoming_slate(&v.id)
     } else {
-        (v.duration_text.clone()?, hsla(0., 0., 0., 0.8))
+        None
+    };
+    let upcoming_ts = if v.is_upcoming {
+        let now = crate::api::json::now();
+        let slate_ts = slate.as_ref().and_then(|s| s.start_time);
+        match (slate_ts, v.published_ts) {
+            (Some(st), _) if st > now - 3600 => Some(st),
+            (_, Some(pt)) if pt > now - 3600 => Some(pt),
+            (Some(st), _) => Some(st),
+            (None, pt) => pt,
+        }
+    } else {
+        None
+    };
+    let is_premiere = v.is_premiere || slate.as_ref().is_some_and(|s| s.is_premiere);
+    let (text, bg, badge_icon): (String, Hsla, Option<&'static str>) = if v.is_live {
+        if v.is_premiere {
+            (t("PREMIERING").into(), rgb(0x9333ea).into(), Some("radio"))
+        } else {
+            (t("LIVE").into(), rgb(0xcc0000).into(), None)
+        }
+    } else if v.is_upcoming {
+        let label = upcoming_ts
+            .and_then(|ts| {
+                use chrono::{Datelike, Local, TimeZone};
+                let now_dt = Local::now();
+                let dt = Local.timestamp_opt(ts, 0).single()?;
+                if dt.date_naive() == now_dt.date_naive() {
+                    let diff = ts - now_dt.timestamp();
+                    if diff <= 0 {
+                        let when = dt.format("%H:%M");
+                        Some(if is_premiere { tf!("Premieres on {0}", when) } else { tf!("Live on {0}", when) })
+                    } else if diff < 3600 {
+                        let mins = (diff / 60).max(1);
+                        Some(if is_premiere { tf!("Premieres in {0}m", mins) } else { tf!("Live in {0}m", mins) })
+                    } else {
+                        let hrs = diff / 3600;
+                        let mins = (diff % 3600) / 60;
+                        if mins == 0 {
+                            Some(if is_premiere { tf!("Premieres in {0}h", hrs) } else { tf!("Live in {0}h", hrs) })
+                        } else {
+                            Some(if is_premiere { tf!("Premieres in {0}h {1}m", hrs, mins) } else { tf!("Live in {0}h {1}m", hrs, mins) })
+                        }
+                    }
+                } else {
+                    let fmt = if dt.year() == now_dt.year() { "%d/%m %H:%M" } else { "%d/%m/%Y %H:%M" };
+                    let when = dt.format(fmt);
+                    Some(if is_premiere { tf!("Premieres on {0}", when) } else { tf!("Live on {0}", when) })
+                }
+            })
+            .unwrap_or_else(|| if is_premiere { t("UPCOMING").into() } else { t("Scheduled live").into() });
+        if is_premiere {
+            (label, rgb(0x7c3aed).into(), Some("clock"))
+        } else {
+            (label, rgb(0xe11d48).into(), Some("radio"))
+        }
+    } else if v.is_short && v.duration_text.is_none() {
+        ("SHORTS".into(), hsla(0., 0., 0., 0.8), None)
+    } else {
+        (v.duration_text.clone()?, hsla(0., 0., 0., 0.8), None)
     };
     Some(
         div()
             .absolute()
             .bottom_1()
             .right_1()
-            .px_1()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_1p5()
+            .py_0p5()
             .rounded_sm()
             .bg(bg)
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(white())
+            .when_some(badge_icon, |d, ic| d.child(icon(ic).size_3().text_color(white())))
             .child(text)
             .into_any_element(),
     )
@@ -418,9 +496,90 @@ fn ensure_ai_probed(v: &VideoItem, cx: &mut App) {
     .detach();
 }
 
+#[derive(Default)]
+struct UpcomingProbeState {
+    queue: std::collections::VecDeque<String>,
+    attempted: HashSet<String>,
+    active: usize,
+}
+
+fn upcoming_probe_state() -> &'static Mutex<UpcomingProbeState> {
+    static STATE: OnceLock<Mutex<UpcomingProbeState>> = OnceLock::new();
+    STATE.get_or_init(Default::default)
+}
+
+/// Fast background probe (max 6 concurrent) to fetch `scheduledStartTime` for visible
+/// upcoming thumbnails that arrived without a timestamp (e.g. from lockupViewModel / TV feed).
+fn ensure_upcoming_time_probed(v: &VideoItem, cx: &mut App) {
+    let now = crate::api::json::now();
+    if !v.is_upcoming
+        || v.id.is_empty()
+        || v.published_ts.is_some_and(|ts| ts > now)
+        || crate::offline::is_network_offline()
+    {
+        return;
+    }
+    if crate::api::streams::upcoming_slate(&v.id).is_some() {
+        return;
+    }
+    const MAX_CONCURRENT: usize = 6;
+    const MAX_QUEUED: usize = 40;
+    {
+        let mut st = upcoming_probe_state().lock();
+        if st.attempted.len() >= 1000 {
+            st.attempted.clear();
+        }
+        if !st.attempted.insert(v.id.clone()) {
+            return;
+        }
+        while st.queue.len() >= MAX_QUEUED {
+            if let Some(evicted) = st.queue.pop_front() {
+                st.attempted.remove(&evicted);
+            }
+        }
+        st.queue.push_back(v.id.clone());
+        if st.active >= MAX_CONCURRENT {
+            return;
+        }
+        st.active += 1;
+    }
+
+    cx.spawn(async move |cx| {
+        loop {
+            let next = {
+                let mut st = upcoming_probe_state().lock();
+                match st.queue.pop_front() {
+                    Some(id) => Some(id),
+                    None => {
+                        st.active = st.active.saturating_sub(1);
+                        None
+                    }
+                }
+            };
+            let Some(id) = next else {
+                break;
+            };
+            let found = blocking(move || crate::api::streams::fetch_web_upcoming_slate(&id)).await;
+            if found.is_some() {
+                static UP_REDRAW_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                if !UP_REDRAW_PENDING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    cx.spawn(async move |cx| {
+                        cx.background_executor().timer(std::time::Duration::from_millis(80)).await;
+                        UP_REDRAW_PENDING.store(false, std::sync::atomic::Ordering::SeqCst);
+                        cx.update(|cx| cx.refresh_windows());
+                    })
+                    .detach();
+                }
+            }
+        }
+    })
+    .detach();
+}
+
 pub fn thumbnail(v: &VideoItem, url: String, w: Pixels, h: Pixels, radius: Pixels, cx: &mut App) -> Div {
     ensure_ai_probed(v, cx);
     ensure_quality_probed(v, cx);
+    ensure_upcoming_time_probed(v, cx);
     let p = pal(cx);
     let progress = watched_progress(&v.id, cx);
     let radius = radius * thumbnail_corner_scale();
@@ -1086,9 +1245,91 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
         .into_any_element()
 }
 
+#[derive(Default)]
+struct ShortMetaProbeState {
+    queue: std::collections::VecDeque<String>,
+    attempted: HashSet<String>,
+    active: usize,
+}
+
+fn short_meta_probe_state() -> &'static Mutex<ShortMetaProbeState> {
+    static STATE: OnceLock<Mutex<ShortMetaProbeState>> = OnceLock::new();
+    STATE.get_or_init(Default::default)
+}
+
+/// Lightweight background probe (max 4 concurrent) to fetch upload date & views for visible Shorts cards.
+fn ensure_short_meta_probed(v: &VideoItem, cx: &mut App) {
+    if !v.is_short
+        || v.id.is_empty()
+        || v.is_upcoming
+        || v.published_text.is_some()
+        || v.published_ts.is_some()
+        || crate::offline::is_network_offline()
+    {
+        return;
+    }
+    if crate::api::streams::cached_short_meta(&v.id).is_some() {
+        return;
+    }
+    const MAX_CONCURRENT: usize = 4;
+    const MAX_QUEUED: usize = 40;
+    {
+        let mut st = short_meta_probe_state().lock();
+        if st.attempted.len() >= 4000 {
+            st.attempted.clear();
+        }
+        if !st.attempted.insert(v.id.clone()) {
+            return;
+        }
+        while st.queue.len() >= MAX_QUEUED {
+            if let Some(evicted) = st.queue.pop_front() {
+                st.attempted.remove(&evicted);
+            }
+        }
+        st.queue.push_back(v.id.clone());
+        if st.active >= MAX_CONCURRENT {
+            return;
+        }
+        st.active += 1;
+    }
+
+    cx.spawn(async move |cx| {
+        loop {
+            let next = {
+                let mut st = short_meta_probe_state().lock();
+                match st.queue.pop_front() {
+                    Some(id) => Some(id),
+                    None => {
+                        st.active = st.active.saturating_sub(1);
+                        None
+                    }
+                }
+            };
+            let Some(id) = next else {
+                break;
+            };
+            let found = blocking(move || crate::api::streams::probe_short_meta(&id)).await;
+            if found.is_some() {
+                static SM_REDRAW_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                if !SM_REDRAW_PENDING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    cx.spawn(async move |cx| {
+                        cx.background_executor().timer(std::time::Duration::from_millis(150)).await;
+                        SM_REDRAW_PENDING.store(false, std::sync::atomic::Ordering::SeqCst);
+                        cx.update(|cx| cx.refresh_windows());
+                    })
+                    .detach();
+                }
+            }
+        }
+    })
+    .detach();
+}
+
 pub fn shorts_card(v: &VideoItem, width: Pixels, cx: &mut App) -> AnyElement {
+    ensure_short_meta_probed(v, cx);
     let p = pal(cx);
     let (title, thumb) = branded(v, cx);
+    let meta = meta_line(v);
     let route = if store::settings_snapshot().shorts_in_player {
         watch_route(v)
     } else {
@@ -1126,7 +1367,7 @@ pub fn shorts_card(v: &VideoItem, width: Pixels, cx: &mut App) -> AnyElement {
                         .flex_1()
                         .min_w_0()
                         .child(video_title(SharedString::from(format!("sct-{}", v.id)), title).text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text))
-                        .when_some(v.views_text.clone(), |d, vt| d.child(div().text_xs().text_color(p.text2).child(vt))),
+                        .when(!meta.is_empty(), |d| d.child(div().text_xs().text_color(p.text2).truncate().child(meta))),
                 )
                 .child(more_button(SharedString::from(format!("sm-{}", v.id)), v, cx)),
         )

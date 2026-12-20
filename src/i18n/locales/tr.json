@@ -1186,5 +1186,21 @@
   "Unsubscribe deleted channels?": "Silinen kanallardan abonelikten çıkılsın mı?",
   "Remove {0} deleted or terminated channels from your subscriptions?": "Silinen veya kapatılan {0} kanal aboneliklerinizden kaldırılsın mı?",
   "Unsubscribed from {0} deleted channels": "{0} silinen kanaldan abonelikten çıkıldı",
-  "Auto-scroll": "Otomatik geç"
+  "Auto-scroll": "Otomatik geç",
+  "Upcoming": "Yaklaşan",
+  "Upcoming · {0}": "Yaklaşan · {0}",
+  "{0} upcoming": "{0} yaklaşan",
+  "Open upcoming premiere": "Yaklaşan prömiyeri aç",
+  "Premieres in {0}m": "{0} dk sonra ilk gösterim",
+  "Premieres in {0}h": "{0} sa sonra ilk gösterim",
+  "Premieres in {0}h {1}m": "{0} sa {1} dk sonra ilk gösterim",
+  "Premieres on {0}": "İlk gösterim: {0}",
+  "Scheduled live": "Planlı canlı yayın",
+  "Live in {0}m": "{0} dk sonra canlı",
+  "Live in {0}h": "{0} sa sonra canlı",
+  "Live in {0}h {1}m": "{0} sa {1} dk sonra canlı",
+  "Live on {0}": "Canlı: {0}",
+  "Premiering": "İlk gösterimde",
+  "PREMIERING": "İLK GÖSTERİM",
+  "Watch premiere": "İlk gösterimi izle"
 }

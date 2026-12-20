@@ -6063,6 +6063,104 @@ impl AppView {
         }
         col = col.child(entry("s-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, cx));
 
+        let sidebar_channel_status = |st: Option<&crate::feed::ChannelStatus>, av_src: Option<&str>, name: &str, cx: &mut Context<Self>| {
+            let is_live = st.is_some_and(|s| s.is_live);
+            let is_premiering = st.is_some_and(|s| s.is_premiering);
+            let sched_count = st.map_or(0, |s| s.scheduled_live_count);
+            let up_count = st.map_or(0, |s| s.upcoming_count);
+            let new_count = st.map_or(0, |s| s.new_videos);
+            let is_dead = st.is_some_and(|s| s.is_dead);
+            let ring_color = if is_live {
+                Some(rgb(0xff0033))
+            } else if is_premiering {
+                Some(rgb(0xa855f7))
+            } else {
+                None
+            };
+            let av = if let Some(rc) = ring_color {
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(26.))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(rc)
+                    .child(avatar(av_src, px(20.), name, cx))
+                    .into_any_element()
+            } else {
+                avatar(av_src, px(24.), name, cx)
+            };
+            let fmt_ts = |ts: Option<i64>| -> String {
+                ts.and_then(|t| chrono::DateTime::from_timestamp(t, 0))
+                    .map(|dt| dt.with_timezone(&chrono::Local).format("%d/%m %H:%M").to_string())
+                    .unwrap_or_default()
+            };
+            let mut tip_parts: Vec<String> = Vec::new();
+            if is_live {
+                tip_parts.push(match st.and_then(|s| s.live_title.as_deref()) {
+                    Some(title) => tf!("Live now · {0}", title),
+                    None => t("Live now").to_string(),
+                });
+            }
+            if is_premiering {
+                tip_parts.push(match st.and_then(|s| s.premiering_title.as_deref()) {
+                    Some(title) => format!("{} · {title}", t("Premiering")),
+                    None => t("Premiering").to_string(),
+                });
+            }
+            if sched_count > 0 {
+                let when = fmt_ts(st.and_then(|s| s.scheduled_live_ts));
+                let title = st.and_then(|s| s.scheduled_live_title.as_deref());
+                let line = match (when.is_empty(), title) {
+                    (false, Some(ttl)) => format!("{} ({when}) · {ttl}", t("Scheduled live")),
+                    (false, None) => format!("{} ({when})", t("Scheduled live")),
+                    (true, Some(ttl)) => format!("{} · {ttl}", t("Scheduled live")),
+                    (true, None) => t("Scheduled live").to_string(),
+                };
+                tip_parts.push(line);
+            }
+            if up_count > 0 {
+                let when = fmt_ts(st.and_then(|s| s.upcoming_ts));
+                let title = st.and_then(|s| s.upcoming_title.as_deref());
+                let line = match (when.is_empty(), title) {
+                    (false, Some(ttl)) => format!("{} ({when}) · {ttl}", t("Upcoming")),
+                    (false, None) => format!("{} ({when})", t("Upcoming")),
+                    (true, Some(ttl)) => tf!("Upcoming · {0}", ttl),
+                    (true, None) => t("Upcoming").to_string(),
+                };
+                tip_parts.push(line);
+            }
+            if new_count == 1 {
+                tip_parts.push(t("New video").to_string());
+            } else if new_count > 1 {
+                tip_parts.push(tf!("{0} new videos", new_count));
+            }
+            if is_dead {
+                tip_parts.push(t("Channel deleted or terminated").to_string());
+            }
+            let tip = (!tip_parts.is_empty()).then(|| tip_parts.join("\n"));
+            let indicator: Option<AnyElement> = if is_live {
+                Some(icon("radio").size_4().text_color(rgb(0xff0033)).into_any_element())
+            } else if is_premiering {
+                Some(icon("radio").size_4().text_color(rgb(0xa855f7)).into_any_element())
+            } else if sched_count > 0 {
+                Some(icon("radio").size_3p5().text_color(rgb(0xf43f5e)).into_any_element())
+            } else if up_count > 0 {
+                Some(icon("clock").size_3p5().text_color(rgb(0xa855f7)).into_any_element())
+            } else if new_count > 0 {
+                Some(div().flex_none().size(px(6.)).rounded_full().bg(p.link).into_any_element())
+            } else if is_dead {
+                Some(icon("ban").size_3p5().text_color(rgb(0xef4444)).into_any_element())
+            } else {
+                None
+            };
+            let live_vid = st
+                .and_then(|s| s.live_video_id.clone())
+                .or_else(|| st.and_then(|s| s.premiering_video_id.clone()));
+            (av, indicator, tip, live_vid)
+        };
+
         if !incognito {
             let fav_channels = store::favorite_channels();
             col = col.child(sep()).child(
@@ -6093,39 +6191,11 @@ impl AppView {
                     let cid = fav.channel_id.clone();
                     let active = route == Route::Channel(cid.clone());
                     let st = statuses.get(&fav.channel_id);
-                    let is_live = st.is_some_and(|s| s.is_live);
-                    let new_count = st.map_or(0, |s| s.new_videos);
-                    let live_vid = st.and_then(|s| s.live_video_id.clone());
                     let av_src = fav
                         .avatar
                         .as_deref()
                         .or_else(|| subs.iter().find(|s| s.channel_id == fav.channel_id).and_then(|s| s.avatar.as_deref()));
-                    let av = if is_live {
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(26.))
-                            .rounded_full()
-                            .border_2()
-                            .border_color(rgb(0xff0033))
-                            .child(avatar(av_src, px(20.), &fav.name, cx))
-                            .into_any_element()
-                    } else {
-                        avatar(av_src, px(24.), &fav.name, cx)
-                    };
-                    let tip: Option<String> = if is_live {
-                        Some(match st.and_then(|s| s.live_title.as_deref()) {
-                            Some(title) => tf!("Live now · {0}", title),
-                            None => t("Live now").to_string(),
-                        })
-                    } else if new_count == 1 {
-                        Some(t("New video").to_string())
-                    } else if new_count > 1 {
-                        Some(tf!("{0} new videos", new_count))
-                    } else {
-                        None
-                    };
+                    let (av, indicator, tip, live_vid) = sidebar_channel_status(st, av_src, &fav.name, cx);
                     let fav_el = div()
                         .id(SharedString::from(format!("s-fav-{}", fav.channel_id)))
                         .flex()
@@ -6142,12 +6212,7 @@ impl AppView {
                         .hover(move |s| s.bg(p.hover))
                         .child(div().flex().flex_none().items_center().justify_center().size(px(26.)).child(av))
                         .child(div().flex_1().min_w_0().truncate().child(fav.name.clone()))
-                        .when(is_live, |d| {
-                            d.child(icon("radio").size_4().text_color(rgb(0xff0033)))
-                        })
-                        .when(!is_live && new_count > 0, |d| {
-                            d.child(div().flex_none().size(px(6.)).rounded_full().bg(p.link))
-                        })
+                        .children(indicator)
                         .when_some(tip, |d, tip| {
                             d.tooltip(move |window, cx| Tooltip::new(tip.clone()).max_w(px(320.)).build(window, cx))
                         });
@@ -6193,35 +6258,7 @@ impl AppView {
                 let cid = sub.channel_id.clone();
                 let active = route == Route::Channel(cid.clone());
                 let st = statuses.get(&sub.channel_id);
-                let is_live = st.is_some_and(|s| s.is_live);
-                let new_count = st.map_or(0, |s| s.new_videos);
-                let live_vid = st.and_then(|s| s.live_video_id.clone());
-                let av = if is_live {
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(26.))
-                        .rounded_full()
-                        .border_2()
-                        .border_color(rgb(0xff0033))
-                        .child(avatar(sub.avatar.as_deref(), px(20.), &sub.name, cx))
-                        .into_any_element()
-                } else {
-                    avatar(sub.avatar.as_deref(), px(24.), &sub.name, cx)
-                };
-                let tip: Option<String> = if is_live {
-                    Some(match st.and_then(|s| s.live_title.as_deref()) {
-                        Some(title) => tf!("Live now · {0}", title),
-                        None => t("Live now").to_string(),
-                    })
-                } else if new_count == 1 {
-                    Some(t("New video").to_string())
-                } else if new_count > 1 {
-                    Some(tf!("{0} new videos", new_count))
-                } else {
-                    None
-                };
+                let (av, indicator, tip, live_vid) = sidebar_channel_status(st, sub.avatar.as_deref(), &sub.name, cx);
                 let sub_el = div()
                     .id(SharedString::from(format!("s-sub-{}", sub.channel_id)))
                     .flex()
@@ -6238,12 +6275,7 @@ impl AppView {
                     .hover(move |s| s.bg(p.hover))
                     .child(div().flex().flex_none().items_center().justify_center().size(px(26.)).child(av))
                     .child(div().flex_1().min_w_0().truncate().child(sub.name.clone()))
-                    .when(is_live, |d| {
-                        d.child(icon("radio").size_4().text_color(rgb(0xff0033)))
-                    })
-                    .when(!is_live && new_count > 0, |d| {
-                        d.child(div().flex_none().size(px(6.)).rounded_full().bg(p.link))
-                    })
+                    .children(indicator)
                     .when_some(tip, |d, tip| {
                         d.tooltip(move |window, cx| Tooltip::new(tip.clone()).max_w(px(320.)).build(window, cx))
                     });

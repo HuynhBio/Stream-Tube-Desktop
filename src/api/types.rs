@@ -19,6 +19,9 @@ pub struct VideoItem {
     pub is_live: bool,
     pub is_short: bool,
     pub is_upcoming: bool,
+    /// True when an upcoming video is an uploaded Premiere (vs a scheduled livestream).
+    #[serde(default)]
+    pub is_premiere: bool,
     /// Set when the card stands for a show (podcast, series): the playlist of its
     /// episodes, which is what opening the card should show.
     pub playlist_id: Option<String>,
@@ -333,6 +336,21 @@ pub struct StreamInfo {
     /// variants so the quality menu has something to offer.
     pub hls_only: bool,
     pub endscreen: Vec<EndScreenElement>,
+}
+
+/// Metadata for an upcoming premiere or scheduled livestream whose stream has not started yet.
+#[derive(Clone, Debug, Default)]
+pub struct UpcomingSlate {
+    /// Scheduled start time (unix timestamp in seconds), if provided by YouTube.
+    pub start_time: Option<i64>,
+    /// Main headline from YouTube's offlineSlate (e.g. "Live in 2 hours" / "Premieres in 3 days").
+    pub main_text: Option<String>,
+    /// Subtitle from YouTube's offlineSlate (e.g. "December 20 at 8:00 PM").
+    pub subtitle_text: Option<String>,
+    /// Background thumbnail URL.
+    pub thumbnail: String,
+    /// True when this upcoming video is a Premiere (false = scheduled livestream).
+    pub is_premiere: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

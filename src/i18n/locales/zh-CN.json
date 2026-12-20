@@ -1186,5 +1186,21 @@
   "Unsubscribe deleted channels?": "取消订阅已删除的频道？",
   "Remove {0} deleted or terminated channels from your subscriptions?": "从订阅列表中移除 {0} 个已删除或已终止的频道？",
   "Unsubscribed from {0} deleted channels": "已取消订阅 {0} 个已删除的频道",
-  "Auto-scroll": "自动连播"
+  "Auto-scroll": "自动连播",
+  "Upcoming": "即将首播",
+  "Upcoming · {0}": "即将首播 · {0}",
+  "{0} upcoming": "{0} 个即将首播",
+  "Open upcoming premiere": "打开即将首播的视频",
+  "Premieres in {0}m": "{0}分钟后首播",
+  "Premieres in {0}h": "{0}小时后首播",
+  "Premieres in {0}h {1}m": "{0}小时{1}分钟后首播",
+  "Premieres on {0}": "将于 {0} 首播",
+  "Scheduled live": "直播预告",
+  "Live in {0}m": "{0}分钟后直播",
+  "Live in {0}h": "{0}小时后直播",
+  "Live in {0}h {1}m": "{0}小时{1}分钟后直播",
+  "Live on {0}": "将于 {0} 直播",
+  "Premiering": "正在首播",
+  "PREMIERING": "正在首播",
+  "Watch premiere": "观看首播"
 }

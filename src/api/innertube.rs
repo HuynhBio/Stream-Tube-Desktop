@@ -186,9 +186,12 @@ pub(crate) fn parse_tile(t: &Value) -> Option<VideoItem> {
     let mut overlays = Vec::new();
     find_all(t, "thumbnailOverlayTimeStatusRenderer", &mut overlays);
     let badge = overlays.first().and_then(|o| o.get("text")).map(text);
-    let is_live = overlays.iter().any(|o| o.get("style").and_then(Value::as_str) == Some("LIVE"))
+    let hard_upcoming = has_upcoming_marker(t);
+    let is_live = !hard_upcoming && (overlays.iter().any(|o| o.get("style").and_then(Value::as_str) == Some("LIVE"))
         || has_live_marker(t)
-        || badge.as_deref().is_some_and(is_live_label);
+        || badge.as_deref().is_some_and(is_live_label));
+    let is_upcoming = hard_upcoming || (!is_live && badge.as_deref().is_some_and(is_upcoming_label));
+    let is_premiere = (is_upcoming || is_live) && badge.as_deref().is_some_and(is_premiere_label);
     let mut parts: Vec<String> = Vec::new();
     let mut channel_id = None;
     for line in meta.get("lines").and_then(Value::as_array).into_iter().flatten() {
@@ -257,6 +260,8 @@ pub(crate) fn parse_tile(t: &Value) -> Option<VideoItem> {
         views_text: views,
         published_text: published,
         is_live,
+        is_upcoming,
+        is_premiere,
         playlist_id: show_playlist,
         is_members_only: crate::api::json::is_members_only(t),
         ..Default::default()
@@ -286,12 +291,21 @@ fn parse_video_renderer(r: &Value) -> Option<VideoItem> {
         duration_text = ov.first().and_then(|o| opt_text(o.get("text")));
     }
     let badges = r.get("badges").map(|b| b.to_string()).unwrap_or_default();
-    let is_upcoming = r.get("upcomingEventData").is_some();
-    let is_live = !is_upcoming
+    let upcoming_ts = r
+        .pointer("/upcomingEventData/startTime")
+        .and_then(|v| v.as_str().and_then(|s| s.parse::<i64>().ok()).or_else(|| v.as_i64()));
+    let hard_upcoming = r.get("upcomingEventData").is_some()
+        || badges.contains("UPCOMING")
+        || has_upcoming_marker(r);
+    let is_live = !hard_upcoming
         && (badges.contains("LIVE_NOW")
             || badges.contains("\"LIVE\"")
             || has_live_marker(r)
             || duration_text.as_deref().is_some_and(is_live_label));
+    let is_upcoming = hard_upcoming || (!is_live && duration_text.as_deref().is_some_and(is_upcoming_label));
+    let is_premiere = (is_upcoming || is_live)
+        && (badges.to_lowercase().contains("premiere")
+            || duration_text.as_deref().is_some_and(is_premiere_label));
     let duration_secs = duration_text.as_deref().and_then(parse_duration);
     let published_text = opt_text(r.get("publishedTimeText"));
     let views_text = opt_text(r.get("shortViewCountText")).or_else(|| opt_text(r.get("viewCountText")));
@@ -309,7 +323,7 @@ fn parse_video_renderer(r: &Value) -> Option<VideoItem> {
     Some(VideoItem {
         thumbnail: r.get("thumbnail").and_then(best_thumb).unwrap_or_else(|| default_thumb(&id)),
         compact_thumbnail: r.get("thumbnail").and_then(compact_thumb),
-        published_ts: published_text.as_deref().and_then(parse_relative_time),
+        published_ts: upcoming_ts.or_else(|| published_text.as_deref().and_then(parse_relative_time)),
         id,
         title,
         channel_name,
@@ -323,6 +337,7 @@ fn parse_video_renderer(r: &Value) -> Option<VideoItem> {
         is_live,
         is_short,
         is_upcoming,
+        is_premiere,
         playlist_id: None,
         is_members_only: crate::api::json::is_members_only(r),
         feedback_token: None,
@@ -335,7 +350,8 @@ fn is_live_label(text: &str) -> bool {
     const LABELS: &[&str] = &[
         "live", "live now", "trực tiếp", "đang trực tiếp", "en vivo", "en directo", "en direct", "ao vivo", "direkt",
         "na żywo", "в эфире", "прямой эфир", "наживо", "у ефірі", "прямий ефір", "canlı", "тікелей эфир", "тікелей таратым",
-        "ライブ", "ライブ配信中", "直播", "直播中", "正在直播", "مباشر", "بث مباشر",
+        "ライブ", "ライブ配信中", "プレミア公開中", "直播", "直播中", "正在直播", "正在首播", "مباشر", "بث مباشر",
+        "premiering now", "đang công chiếu",
     ];
     let t = text.trim().trim_start_matches('●').trim().to_lowercase();
     !t.is_empty() && LABELS.contains(&t.as_str())
@@ -343,11 +359,61 @@ fn is_live_label(text: &str) -> bool {
 
 fn is_upcoming_label(text: &str) -> bool {
     const LABELS: &[&str] = &[
-        "upcoming", "sắp diễn ra", "sắp ra mắt", "próximamente", "próximo", "à venir", "em breve", "demnächst",
+        "upcoming", "premieres", "scheduled",
+        "sắp diễn ra", "sắp ra mắt", "sắp công chiếu", "đã lên lịch",
+        "próximamente", "próximo", "à venir", "em breve", "demnächst",
         "wkrótce", "скоро", "незабаром", "yakında", "жақында", "tezliklə", "近日公開", "即将推出", "即將推出", "قريبًا",
     ];
     let t = text.trim().to_lowercase();
+    if t.starts_with("scheduled ")
+        || t.starts_with("premieres ")
+        || t.starts_with("công chiếu ")
+        || t.starts_with("đã lên lịch ")
+    {
+        return true;
+    }
     !t.is_empty() && LABELS.contains(&t.as_str())
+}
+
+pub(crate) fn is_premiere_label(text: &str) -> bool {
+    let t = text.trim().to_lowercase();
+    // In Vietnamese, YouTube translates generic "UPCOMING" as "Sắp công chiếu" even on
+    // scheduled livestreams, so don't treat "sắp công chiếu" alone as a Premiere marker.
+    if t == "sắp công chiếu" {
+        return false;
+    }
+    t.contains("premiere")
+        || t.contains("công chiếu")
+        || t.contains("première")
+        || t.contains("estrena")
+        || t.contains("estreia")
+        || t.contains("премьера")
+        || t.contains("прем'єра")
+        || t.contains("プレミア")
+        || t.contains("首播")
+        || t.contains("prömiyer")
+        || t.contains("premyera")
+        || t.contains("العرض الأول")
+}
+
+/// Language-independent upcoming markers inside a video renderer / tile / lockup:
+/// upcomingEventData, an UPCOMING time-status overlay, or an UPCOMING thumbnail badge style.
+fn has_upcoming_marker(v: &Value) -> bool {
+    if v.get("upcomingEventData").is_some() {
+        return true;
+    }
+    let mut overlays = Vec::new();
+    find_all(v, "thumbnailOverlayTimeStatusRenderer", &mut overlays);
+    if overlays.iter().any(|o| o.get("style").and_then(Value::as_str) == Some("UPCOMING")) {
+        return true;
+    }
+    let mut badges = Vec::new();
+    find_all(v, "thumbnailBadgeViewModel", &mut badges);
+    badges.iter().any(|b| {
+        b.get("badgeStyle")
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.contains("UPCOMING"))
+    })
 }
 
 /// A thumbnail badge drawn as YouTube's red LIVE badge (by style or icon, in any language).
@@ -562,8 +628,32 @@ fn parse_lockup(l: &Value) -> Option<Item> {
     match ctype {
         "LOCKUP_CONTENT_TYPE_VIDEO" | "LOCKUP_CONTENT_TYPE_MUSIC" | "LOCKUP_CONTENT_TYPE_SHORT" => {
             let is_short = ctype == "LOCKUP_CONTENT_TYPE_SHORT";
-            let is_upcoming = badge_texts.iter().any(|b| is_upcoming_label(b));
-            let is_live = !is_upcoming && (badge_live || badge_texts.iter().any(|b| is_live_label(b)));
+            let meta_upcoming = published.as_deref().and_then(parse_relative_time).is_none()
+                && (published.as_deref().is_some_and(|p| {
+                    let l = p.to_lowercase();
+                    let is_past = l.contains("premiered")
+                        || l.contains("đã công chiếu")
+                        || l.contains("ago")
+                        || l.contains("trước")
+                        || l.contains("streamed");
+                    !is_past
+                        && (l.contains("scheduled")
+                            || l.contains("premieres")
+                            || l.contains("sắp công chiếu")
+                            || l.contains("đã lên lịch")
+                            || l.contains("sắp diễn ra"))
+                }) || views.as_deref().is_some_and(|v| {
+                    let l = v.to_lowercase();
+                    l.contains("waiting") || l.contains("đang chờ")
+                }) || others.iter().any(|o| is_upcoming_label(o)));
+            let hard_upcoming = has_upcoming_marker(l);
+            let is_live = !hard_upcoming && (badge_live || badge_texts.iter().any(|b| is_live_label(b)));
+            let is_upcoming = hard_upcoming
+                || (!is_live && (badge_texts.iter().any(|b| is_upcoming_label(b)) || meta_upcoming));
+            let is_premiere = (is_upcoming || is_live)
+                && (badge_texts.iter().any(|b| is_premiere_label(b))
+                    || published.as_deref().is_some_and(is_premiere_label)
+                    || others.iter().any(|o| is_premiere_label(o)));
             let duration_text = badge_texts.iter().find(|b| parse_duration(b).is_some()).cloned();
             let published = published.or_else(|| others.iter().find(|o| parse_relative_time(o).is_some()).cloned());
             let views = views.or_else(|| {
@@ -587,7 +677,14 @@ fn parse_lockup(l: &Value) -> Option<Item> {
                 compact_thumbnail: images.and_then(compact_thumb),
                 duration_secs: duration_text.as_deref().and_then(parse_duration),
                 duration_text,
-                published_ts: published.as_deref().and_then(parse_relative_time),
+                published_ts: if is_upcoming {
+                    find(l, "upcomingEventData")
+                        .and_then(|u| u.get("startTime"))
+                        .and_then(|v| v.as_str().and_then(|s| s.parse::<i64>().ok()).or_else(|| v.as_i64()))
+                } else {
+                    None
+                }
+                .or_else(|| published.as_deref().and_then(parse_relative_time)),
                 published_text: published,
                 views_text: views,
                 channel_name: channel_name.unwrap_or_default(),
@@ -598,6 +695,7 @@ fn parse_lockup(l: &Value) -> Option<Item> {
                 is_live,
                 is_upcoming,
                 is_short,
+                is_premiere,
                 is_members_only: crate::api::json::is_members_only(l),
                 ..Default::default()
             }))
@@ -1084,6 +1182,76 @@ fn tab_kind(tab: &Value, title: &str) -> String {
             "Live" => "streams".into(),
             other => other.to_ascii_lowercase(),
         })
+}
+
+/// Extracts the selected tab's content from a channel browse response (falling back to `&r`).
+fn selected_tab_content<'a>(r: &'a Value) -> &'a Value {
+    r.pointer("/contents/twoColumnBrowseResultsRenderer/tabs")
+        .and_then(Value::as_array)
+        .and_then(|arr| {
+            arr.iter()
+                .filter_map(|t| t.get("tabRenderer").or_else(|| t.get("expandableTabRenderer")))
+                .find(|tr| tr.get("selected").and_then(Value::as_bool).unwrap_or(false))
+                .and_then(|tr| tr.get("content"))
+        })
+        .unwrap_or(r)
+}
+
+/// Checks a channel's Live tab (for active livestreams & scheduled streams) and
+/// Videos tab (for active premieres & upcoming premieres) so all live/upcoming kinds are detected.
+pub fn channel_live_and_upcoming(channel_id: &str) -> Result<(Option<(String, String)>, Option<(String, String)>, Vec<VideoItem>)> {
+    let r_live = browse(channel_id, Some(crate::feed::LIVE_TAB))?;
+    let page_live = collect_items(selected_tab_content(&r_live));
+    let mut live = None;
+    let mut premiering = None;
+    let mut upcoming = Vec::new();
+    let mut seen_upcoming = std::collections::HashSet::new();
+    for it in page_live.items {
+        if let Item::Video(v) = it {
+            if v.channel_id.as_deref().is_some_and(|cid| cid != channel_id) {
+                continue;
+            }
+            if v.is_live && !v.is_upcoming {
+                let mut title = v.title;
+                crate::api::json::one_line(&mut title);
+                if v.is_premiere {
+                    if premiering.is_none() {
+                        premiering = Some((v.id, title));
+                    }
+                } else if live.is_none() {
+                    live = Some((v.id, title));
+                }
+            } else if v.is_upcoming && seen_upcoming.insert(v.id.clone()) {
+                // Items on the Live tab are scheduled livestreams (not uploaded Premieres).
+                let mut v = v;
+                v.is_premiere = false;
+                upcoming.push(v);
+            }
+        }
+    }
+    // Premieres uploaded as regular videos live on the Videos tab, not the Live tab.
+    if let Ok(r_videos) = browse(channel_id, Some(crate::feed::VIDEOS_TAB)) {
+        let page_videos = collect_items(selected_tab_content(&r_videos));
+        for it in page_videos.items {
+            if let Item::Video(v) = it {
+                if v.channel_id.as_deref().is_some_and(|cid| cid != channel_id) {
+                    continue;
+                }
+                if v.is_live && !v.is_upcoming {
+                    if premiering.is_none() {
+                        let mut title = v.title;
+                        crate::api::json::one_line(&mut title);
+                        premiering = Some((v.id, title));
+                    }
+                } else if v.is_upcoming && seen_upcoming.insert(v.id.clone()) {
+                    let mut v = v;
+                    v.is_premiere = true;
+                    upcoming.push(v);
+                }
+            }
+        }
+    }
+    Ok((live, premiering, upcoming))
 }
 
 /// Result of checking a channel's existence and latest uploads.

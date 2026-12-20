@@ -1186,5 +1186,21 @@
   "Unsubscribe deleted channels?": "Hủy đăng ký các kênh đã xóa?",
   "Remove {0} deleted or terminated channels from your subscriptions?": "Xóa {0} kênh đã bị xóa hoặc bị chấm dứt khỏi danh sách đăng ký của bạn?",
   "Unsubscribed from {0} deleted channels": "Đã hủy đăng ký {0} kênh đã xóa",
-  "Auto-scroll": "Tự lướt"
+  "Auto-scroll": "Tự lướt",
+  "Upcoming": "Sắp công chiếu",
+  "Upcoming · {0}": "Sắp công chiếu · {0}",
+  "{0} upcoming": "{0} sắp công chiếu",
+  "Open upcoming premiere": "Mở video sắp công chiếu",
+  "Premieres in {0}m": "Công chiếu sau {0} phút",
+  "Premieres in {0}h": "Công chiếu sau {0} giờ",
+  "Premieres in {0}h {1}m": "Công chiếu sau {0} giờ {1} phút",
+  "Premieres on {0}": "Công chiếu vào {0}",
+  "Scheduled live": "Sắp phát trực tiếp",
+  "Live in {0}m": "Trực tiếp sau {0} phút",
+  "Live in {0}h": "Trực tiếp sau {0} giờ",
+  "Live in {0}h {1}m": "Trực tiếp sau {0} giờ {1} phút",
+  "Live on {0}": "Trực tiếp vào {0}",
+  "Premiering": "Đang công chiếu",
+  "PREMIERING": "ĐANG CÔNG CHIẾU",
+  "Watch premiere": "Xem công chiếu"
 }

@@ -1186,5 +1186,21 @@
   "Unsubscribe deleted channels?": "Se désabonner des chaînes supprimées ?",
   "Remove {0} deleted or terminated channels from your subscriptions?": "Retirer {0} chaînes supprimées ou clôturées de vos abonnements ?",
   "Unsubscribed from {0} deleted channels": "Désabonné de {0} chaînes supprimées",
-  "Auto-scroll": "Défilement auto"
+  "Auto-scroll": "Défilement auto",
+  "Upcoming": "À venir",
+  "Upcoming · {0}": "À venir · {0}",
+  "{0} upcoming": "{0} à venir",
+  "Open upcoming premiere": "Ouvrir la prochaine première",
+  "Premieres in {0}m": "Première dans {0} min",
+  "Premieres in {0}h": "Première dans {0} h",
+  "Premieres in {0}h {1}m": "Première dans {0} h {1} min",
+  "Premieres on {0}": "Première le {0}",
+  "Scheduled live": "Direct prévu",
+  "Live in {0}m": "En direct dans {0} min",
+  "Live in {0}h": "En direct dans {0} h",
+  "Live in {0}h {1}m": "En direct dans {0} h {1} min",
+  "Live on {0}": "En direct le {0}",
+  "Premiering": "En première",
+  "PREMIERING": "EN PREMIÈRE",
+  "Watch premiere": "Regarder la première"
 }

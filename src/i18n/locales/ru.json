@@ -1186,5 +1186,21 @@
   "Unsubscribe deleted channels?": "Отписаться от удалённых каналов?",
   "Remove {0} deleted or terminated channels from your subscriptions?": "Удалить {0} удалённых или закрытых каналов из подписок?",
   "Unsubscribed from {0} deleted channels": "Вы отписались от {0} удалённых каналов",
-  "Auto-scroll": "Автопереход"
+  "Auto-scroll": "Автопереход",
+  "Upcoming": "Скоро",
+  "Upcoming · {0}": "Скоро · {0}",
+  "{0} upcoming": "Скоро: {0}",
+  "Open upcoming premiere": "Открыть предстоящую премьеру",
+  "Premieres in {0}m": "Премьера через {0} мин",
+  "Premieres in {0}h": "Премьера через {0} ч",
+  "Premieres in {0}h {1}m": "Премьера через {0} ч {1} мин",
+  "Premieres on {0}": "Премьера {0}",
+  "Scheduled live": "Запланированный эфир",
+  "Live in {0}m": "Эфир через {0} мин",
+  "Live in {0}h": "Эфир через {0} ч",
+  "Live in {0}h {1}m": "Эфир через {0} ч {1} мин",
+  "Live on {0}": "Эфир {0}",
+  "Premiering": "Идёт премьера",
+  "PREMIERING": "ПРЕМЬЕРА",
+  "Watch premiere": "Смотреть премьеру"
 }

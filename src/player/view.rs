@@ -718,6 +718,7 @@ impl Render for PlayerView {
         let duration = pl.duration;
         let frame = pl.frame.clone();
         let loading = pl.loading || pl.buffering || (pl.seeking && !pl.paused);
+        let upcoming = pl.upcoming.clone();
         let error = pl.error.clone().or(pl.init_error.clone());
         let audio_only = pl.audio_only;
         let video = pl.video.clone();
@@ -1125,8 +1126,179 @@ impl Render for PlayerView {
             }
         }
 
-        // loading / error overlays
-        if let Some(e) = error {
+        // loading / upcoming / error overlays
+        if let Some(slate) = upcoming {
+            let thumb = if !slate.thumbnail.is_empty() {
+                slate.thumbnail.clone()
+            } else {
+                video.as_ref().map(|v| v.thumbnail.clone()).unwrap_or_default()
+            };
+            let local_time = slate.start_time.and_then(|ts| {
+                use chrono::{Local, TimeZone};
+                Local.timestamp_opt(ts, 0).single().map(|dt| {
+                    let off_secs = dt.offset().local_minus_utc();
+                    let sign = if off_secs >= 0 { '+' } else { '-' };
+                    let abs_mins = off_secs.abs() / 60;
+                    let (oh, om) = (abs_mins / 60, abs_mins % 60);
+                    let tz = if om == 0 { format!("GMT{sign}{oh}") } else { format!("GMT{sign}{oh}:{om:02}") };
+                    format!("{} ({tz})", dt.format("%H:%M • %d/%m/%Y"))
+                })
+            });
+            let headline = slate
+                .main_text
+                .clone()
+                .unwrap_or_else(|| {
+                    if slate.is_premiere {
+                        translate("Upcoming").to_string()
+                    } else {
+                        translate("Scheduled live").to_string()
+                    }
+                });
+            let subline = local_time.or_else(|| slate.subtitle_text.clone());
+            let slate_icon = if slate.is_premiere { "clock" } else { "radio" };
+            let slate_color = if slate.is_premiere { rgb(0xa855f7) } else { rgb(0xf43f5e) };
+            let retry_player = self.player.clone();
+            let card = div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .px(if mini { px(12.) } else { px(20.) })
+                .py(if mini { px(10.) } else { px(16.) })
+                .rounded_xl()
+                .bg(hsla(0., 0., 0., 0.80))
+                .border_1()
+                .border_color(hsla(0., 0., 1., 0.14))
+                .shadow_lg()
+                .max_w(if mini { px(280.) } else { px(440.) })
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2p5()
+                        .child(icon(slate_icon).size(if mini { px(16.) } else { px(20.) }).text_color(slate_color))
+                        .child(
+                            div()
+                                .text_color(white())
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(if mini { px(13.) } else { px(16.) })
+                                .child(headline),
+                        ),
+                )
+                .when_some(subline, |d, sub| {
+                    d.child(
+                        div()
+                            .text_color(hsla(0., 0., 1., 0.82))
+                            .text_size(if mini { px(11.) } else { px(13.) })
+                            .child(sub),
+                    )
+                })
+                .when(!mini, |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .pt_1()
+                            .child(
+                                div()
+                                    .id("upcoming-retry")
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .px_3p5()
+                                    .py_1p5()
+                                    .rounded_full()
+                                    .bg(white())
+                                    .text_color(black())
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .cursor_pointer()
+                                    .child(icon("refresh-cw").size_3p5().text_color(black()))
+                                    .child(translate("Retry"))
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        retry_player.update(cx, |p, cx| {
+                                            if let Some(v) = p.video.clone() {
+                                                crate::api::streams::invalidate(&v.id);
+                                                p.play(v, None, cx);
+                                            }
+                                        });
+                                    }),
+                            )
+                            .when_some(video.as_ref(), |buttons, video| {
+                                let id = crate::api::http::urlencode(&video.id);
+                                let url = format!("https://www.youtube.com/watch?v={id}");
+                                buttons.child(
+                                    div()
+                                        .id("upcoming-open-youtube")
+                                        .px_3p5()
+                                        .py_1p5()
+                                        .rounded_full()
+                                        .bg(hsla(0., 0., 1., 0.16))
+                                        .hover(|s| s.bg(hsla(0., 0., 1., 0.26)))
+                                        .text_color(white())
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .cursor_pointer()
+                                        .child(translate("Open on YouTube"))
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                        .on_click(move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            let _ = open::that_detached(&url);
+                                        }),
+                                )
+                            }),
+                    )
+                });
+            let overlay = div()
+                .absolute()
+                .inset_0()
+                .when(mini, |d| d.rounded_t(radius))
+                .when(round_all, |d| d.rounded_xl())
+                .overflow_hidden()
+                .when(!thumb.is_empty(), |d| {
+                    d.child(img(SharedString::from(thumb)).absolute().inset_0().size_full().object_fit(ObjectFit::Cover))
+                })
+                .child(div().absolute().inset_0().bg(hsla(0., 0., 0., 0.35)))
+                .child(if mini || self.pip {
+                    div().absolute().inset_0().flex().items_center().justify_center().p_3().child(card)
+                } else {
+                    div().absolute().bottom_5().left_5().child(card)
+                })
+                .when(mini || self.pip, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top_1()
+                            .left_1()
+                            .rounded_full()
+                            .bg(hsla(0., 0., 0., 0.55))
+                            .child(expand_button(self.player.clone())),
+                    )
+                })
+                .when(mini, |d| {
+                    d.child(
+                        div().absolute().top_1().right_1().child(
+                            div()
+                                .id("mini-upcoming-close")
+                                .p_1()
+                                .rounded_full()
+                                .bg(hsla(0., 0., 0., 0.55))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(hsla(0., 0., 0., 0.8)))
+                                .child(icon("x").size_5().text_color(white()))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.player.update(cx, |p, cx| p.stop(cx));
+                                })),
+                        ),
+                    )
+                });
+            return root.child(overlay).into_any_element();
+        } else if let Some(e) = error {
             let retry_player = self.player.clone();
             root = root.child(
                 div()

@@ -1186,5 +1186,21 @@
   "Unsubscribe deleted channels?": "Жойылған арналардан жазылымнан бас тарту керек пе?",
   "Remove {0} deleted or terminated channels from your subscriptions?": "Жойылған немесе жабылған {0} арнаны жазылымдардан өшіру керек пе?",
   "Unsubscribed from {0} deleted channels": "{0} жойылған арнадан жазылым тоқтатылды",
-  "Auto-scroll": "Авто-ауыстыру"
+  "Auto-scroll": "Авто-ауыстыру",
+  "Upcoming": "Жақында",
+  "Upcoming · {0}": "Жақында · {0}",
+  "{0} upcoming": "{0} жақында",
+  "Open upcoming premiere": "Алдағы премьераны ашу",
+  "Premieres in {0}m": "Премьера {0} мин кейін",
+  "Premieres in {0}h": "Премьера {0} сағ кейін",
+  "Premieres in {0}h {1}m": "Премьера {0} сағ {1} мин кейін",
+  "Premieres on {0}": "Премьера: {0}",
+  "Scheduled live": "Жоспарланған эфир",
+  "Live in {0}m": "Эфир {0} мин кейін",
+  "Live in {0}h": "Эфир {0} сағ кейін",
+  "Live in {0}h {1}m": "Эфир {0} сағ {1} мин кейін",
+  "Live on {0}": "Эфир: {0}",
+  "Premiering": "Премьера жүріп жатыр",
+  "PREMIERING": "ПРЕМЬЕРА",
+  "Watch premiere": "Премьераны көру"
 }

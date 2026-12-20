@@ -166,6 +166,12 @@ fn resolve_anonymous(video_id: &str) -> Result<StreamInfo> {
             }
             let mut vision_err = match vision {
                 Ok(info) => return Ok(info),
+                Err(e) if is_live_stream_offline(&e) => {
+                    if upcoming_slate(video_id).is_none_or(|s| s.start_time.is_none() || s.subtitle_text.is_none()) {
+                        let _ = fetch_web_upcoming_slate(video_id);
+                    }
+                    return Err(e);
+                }
                 Err(e) => e,
             };
             if signed_in {
@@ -322,12 +328,190 @@ fn cache_put(id: &str, info: &StreamInfo) {
 
 /// Removes a cached entry (e.g. after its URLs failed to play).
 /// Forgets every resolved stream (after switching the playback client).
+fn short_meta_cache() -> &'static parking_lot::Mutex<std::collections::HashMap<String, (Option<String>, Option<i64>)>> {
+    static C: std::sync::OnceLock<parking_lot::Mutex<std::collections::HashMap<String, (Option<String>, Option<i64>)>>> =
+        std::sync::OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
+/// Fast O(1) lookup for a Short's cached `(views_text, published_ts)`.
+pub fn cached_short_meta(id: &str) -> Option<(Option<String>, Option<i64>)> {
+    short_meta_cache().lock().get(id).cloned()
+}
+
+/// Lightweight background probe to fetch a Short's upload timestamp and view count.
+pub fn probe_short_meta(video_id: &str) -> Option<(Option<String>, Option<i64>)> {
+    if let Some(m) = cached_short_meta(video_id) {
+        return Some(m);
+    }
+    if crate::offline::is_network_offline() {
+        return None;
+    }
+    let s = crate::store::settings_snapshot();
+    let body = json!({
+        "videoId": video_id,
+        "contentCheckOk": true,
+        "racyCheckOk": true,
+        "context": { "client": {
+            "clientName": "WEB",
+            "clientVersion": "2.20260101.00.00",
+            "hl": s.language,
+            "gl": s.region,
+        }},
+    });
+    let headers = [
+        ("User-Agent", crate::api::http::BROWSER_UA),
+        ("X-YouTube-Client-Name", "1"),
+        ("X-YouTube-Client-Version", "2.20260101.00.00"),
+        ("Origin", "https://www.youtube.com"),
+    ];
+    let r = http::post_json("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", &body, &headers).ok()?;
+    let pub_ts = r
+        .pointer("/microformat/playerMicroformatRenderer/publishDate")
+        .or_else(|| r.pointer("/microformat/playerMicroformatRenderer/uploadDate"))
+        .and_then(Value::as_str)
+        .and_then(|d| {
+            chrono::DateTime::parse_from_rfc3339(d)
+                .ok()
+                .map(|dt| dt.timestamp())
+                .or_else(|| {
+                    chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d")
+                        .ok()
+                        .and_then(|nd| nd.and_hms_opt(12, 0, 0))
+                        .map(|ndt| ndt.and_utc().timestamp())
+                })
+        });
+    let views = r
+        .pointer("/videoDetails/viewCount")
+        .and_then(Value::as_str)
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(|n| format!("{} {}", compact_number(n), crate::i18n::t("views")));
+    let meta = (views, pub_ts);
+    let mut cache = short_meta_cache().lock();
+    if cache.len() >= 4000 {
+        cache.clear();
+    }
+    cache.insert(video_id.to_string(), meta.clone());
+    Some(meta)
+}
+
+fn upcoming_cache() -> &'static parking_lot::Mutex<std::collections::HashMap<String, UpcomingSlate>> {
+    static C: std::sync::OnceLock<parking_lot::Mutex<std::collections::HashMap<String, UpcomingSlate>>> = std::sync::OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
+/// Returns the cached upcoming-stream slate for `id`, if YouTube reported `LIVE_STREAM_OFFLINE`.
+pub fn upcoming_slate(id: &str) -> Option<UpcomingSlate> {
+    upcoming_cache().lock().get(id).cloned()
+}
+
+fn store_upcoming_slate(id: &str, slate: UpcomingSlate) {
+    let mut map = upcoming_cache().lock();
+    if map.len() > 200 {
+        map.clear();
+    }
+    let replace = match map.get(id) {
+        None => true,
+        Some(prev) => (slate.start_time.is_some() && prev.start_time.is_none())
+            || (slate.subtitle_text.is_some() && prev.subtitle_text.is_none()),
+    };
+    if replace {
+        map.insert(id.to_string(), slate);
+    }
+}
+
+fn parse_upcoming_slate(r: &Value, fallback_id: Option<&str>) -> Option<UpcomingSlate> {
+    let status = r.pointer("/playabilityStatus/status").and_then(Value::as_str).unwrap_or("");
+    let slate = r.pointer("/playabilityStatus/liveStreamability/liveStreamabilityRenderer/offlineSlate/liveStreamOfflineSlateRenderer");
+    if status != "LIVE_STREAM_OFFLINE" && slate.is_none() {
+        return None;
+    }
+    let vid = r
+        .pointer("/videoDetails/videoId")
+        .and_then(Value::as_str)
+        .or(fallback_id)
+        .unwrap_or("");
+    let start_time = slate
+        .and_then(|s| s.get("scheduledStartTime"))
+        .and_then(|v| v.as_str().and_then(|x| x.parse::<i64>().ok()).or_else(|| v.as_i64()))
+        .or_else(|| {
+            r.pointer("/microformat/playerMicroformatRenderer/liveBroadcastDetails/startTimestamp")
+                .and_then(Value::as_str)
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| dt.timestamp())
+        });
+    let reason = r
+        .pointer("/playabilityStatus/reason")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let main_text = slate
+        .and_then(|s| s.get("mainText"))
+        .map(text)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or(reason);
+    let subtitle_text = slate
+        .and_then(|s| s.get("subtitleText"))
+        .map(text)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let thumbnail = slate
+        .and_then(|s| s.get("thumbnail"))
+        .and_then(best_thumb)
+        .or_else(|| r.pointer("/videoDetails/thumbnail").and_then(best_thumb))
+        .unwrap_or_else(|| if !vid.is_empty() { super::innertube::default_thumb(vid) } else { String::new() });
+    let is_premiere = main_text.as_deref().is_some_and(super::innertube::is_premiere_label)
+        || subtitle_text.as_deref().is_some_and(super::innertube::is_premiere_label);
+    Some(UpcomingSlate {
+        start_time,
+        main_text,
+        subtitle_text,
+        thumbnail,
+        is_premiere,
+    })
+}
+
+pub fn fetch_web_upcoming_slate(video_id: &str) -> Option<UpcomingSlate> {
+    let s = crate::store::settings_snapshot();
+    let utc_offset_minutes = chrono::Local::now().offset().local_minus_utc() / 60;
+    let body = json!({
+        "videoId": video_id,
+        "contentCheckOk": true,
+        "racyCheckOk": true,
+        "context": { "client": {
+            "clientName": "WEB",
+            "clientVersion": super::innertube::WEB_VERSION,
+            "hl": s.language,
+            "gl": s.region,
+            "utcOffsetMinutes": utc_offset_minutes,
+        }},
+    });
+    let headers = [
+        ("User-Agent", crate::api::http::BROWSER_UA),
+        ("X-YouTube-Client-Name", "1"),
+        ("X-YouTube-Client-Version", super::innertube::WEB_VERSION),
+        ("Origin", "https://www.youtube.com"),
+    ];
+    let r = http::post_json("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", &body, &headers).ok()?;
+    let slate = parse_upcoming_slate(&r, Some(video_id))?;
+    store_upcoming_slate(video_id, slate.clone());
+    Some(slate)
+}
+
+fn is_live_stream_offline(err: &anyhow::Error) -> bool {
+    err.to_string().contains("LIVE_STREAM_OFFLINE")
+}
+
 pub fn clear_cache() {
     cache().lock().clear();
+    upcoming_cache().lock().clear();
 }
 
 pub fn invalidate(id: &str) {
     cache().lock().remove(id);
+    upcoming_cache().lock().remove(id);
 }
 
 fn inflight_lock(id: &str) -> std::sync::Arc<parking_lot::Mutex<()>> {
@@ -908,6 +1092,12 @@ fn playability_error(r: &Value, label: Option<&str>) -> Option<anyhow::Error> {
     if status == "OK" {
         return None;
     }
+    if status == "LIVE_STREAM_OFFLINE"
+        && let Some(vid) = r.pointer("/videoDetails/videoId").and_then(Value::as_str)
+        && let Some(slate) = parse_upcoming_slate(r, Some(vid))
+    {
+        store_upcoming_slate(vid, slate);
+    }
     let reason = r.pointer("/playabilityStatus/reason").and_then(Value::as_str).unwrap_or("");
     let detail = match (status.is_empty(), reason.is_empty()) {
         (_, true) => status.to_string(),
@@ -1124,21 +1314,23 @@ fn parse_endscreen(r: &Value) -> Vec<EndScreenElement> {
 /// didn't include them (#334).
 pub fn fetch_endscreen(video_id: &str) -> Vec<EndScreenElement> {
     let s = crate::store::settings_snapshot();
+    let utc_offset_minutes = chrono::Local::now().offset().local_minus_utc() / 60;
     let body = json!({
         "videoId": video_id,
         "contentCheckOk": true,
         "racyCheckOk": true,
         "context": { "client": {
             "clientName": "WEB",
-            "clientVersion": "2.20260101.00.00",
+            "clientVersion": super::innertube::WEB_VERSION,
             "hl": s.language,
             "gl": s.region,
+            "utcOffsetMinutes": utc_offset_minutes,
         }},
     });
     let headers = [
         ("User-Agent", crate::api::http::BROWSER_UA),
         ("X-YouTube-Client-Name", "1"),
-        ("X-YouTube-Client-Version", "2.20260101.00.00"),
+        ("X-YouTube-Client-Version", super::innertube::WEB_VERSION),
         ("Origin", "https://www.youtube.com"),
     ];
     http::post_json("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", &body, &headers)

@@ -1186,5 +1186,21 @@
   "Unsubscribe deleted channels?": "削除済みチャンネルの登録を解除しますか？",
   "Remove {0} deleted or terminated channels from your subscriptions?": "削除・停止された {0} チャンネルを登録リストから削除しますか？",
   "Unsubscribed from {0} deleted channels": "{0} 件の削除済みチャンネルを登録解除しました",
-  "Auto-scroll": "自動送り"
+  "Auto-scroll": "自動送り",
+  "Upcoming": "公開予定",
+  "Upcoming · {0}": "公開予定 · {0}",
+  "{0} upcoming": "公開予定 {0} 件",
+  "Open upcoming premiere": "公開予定のプレミアを開く",
+  "Premieres in {0}m": "{0}分後にプレミア公開",
+  "Premieres in {0}h": "{0}時間後にプレミア公開",
+  "Premieres in {0}h {1}m": "{0}時間{1}分後にプレミア公開",
+  "Premieres on {0}": "{0} プレミア公開",
+  "Scheduled live": "ライブ配信予定",
+  "Live in {0}m": "{0}分後にライブ配信",
+  "Live in {0}h": "{0}時間後にライブ配信",
+  "Live in {0}h {1}m": "{0}時間{1}分後にライブ配信",
+  "Live on {0}": "{0} ライブ配信",
+  "Premiering": "プレミア公開中",
+  "PREMIERING": "プレミア公開中",
+  "Watch premiere": "プレミア公開を見る"
 }

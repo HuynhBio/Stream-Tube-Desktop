@@ -1186,5 +1186,21 @@
   "Unsubscribe deleted channels?": "Odsubskrybować usunięte kanały?",
   "Remove {0} deleted or terminated channels from your subscriptions?": "Usunąć {0} usuniętych lub zamkniętych kanałów z subskrypcji?",
   "Unsubscribed from {0} deleted channels": "Odsubskrybowano {0} usuniętych kanałów",
-  "Auto-scroll": "Autoprzewijanie"
+  "Auto-scroll": "Autoprzewijanie",
+  "Upcoming": "Nadchodzące",
+  "Upcoming · {0}": "Nadchodzące · {0}",
+  "{0} upcoming": "{0} nadchodzące",
+  "Open upcoming premiere": "Otwórz nadchodzącą premierę",
+  "Premieres in {0}m": "Premiera za {0} min",
+  "Premieres in {0}h": "Premiera za {0} godz.",
+  "Premieres in {0}h {1}m": "Premiera za {0} godz. {1} min",
+  "Premieres on {0}": "Premiera {0}",
+  "Scheduled live": "Zaplanowana transmisja",
+  "Live in {0}m": "Na żywo za {0} min",
+  "Live in {0}h": "Na żywo za {0} godz.",
+  "Live in {0}h {1}m": "Na żywo za {0} godz. {1} min",
+  "Live on {0}": "Na żywo {0}",
+  "Premiering": "Trwa premiera",
+  "PREMIERING": "PREMIERA",
+  "Watch premiere": "Oglądaj premierę"
 }

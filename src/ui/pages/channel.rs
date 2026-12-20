@@ -8,10 +8,20 @@ use crate::ui::widgets::*;
 use crate::ui::*;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SpecialTab {
+    None,
+    LiveNow,
+    Premiering,
+    Premieres,
+    ScheduledLive,
+}
+
 pub struct ChannelPage {
     id: String,
     data: Load<ChannelPage0>,
     tab: usize,
+    special_tab: SpecialTab,
     tab_items: Load<Vec<Item>>,
     /// Latest / Popular / Oldest over the grid, like youtube.com
     sort_chips: Vec<crate::api::types::SortChip>,
@@ -54,6 +64,7 @@ impl ChannelPage {
             id,
             data: Load::Loading,
             tab: 0,
+            special_tab: SpecialTab::None,
             tab_items: Load::Loading,
             sort_chips: Vec::new(),
             continuation: None,
@@ -107,6 +118,7 @@ impl ChannelPage {
         let Some(d) = self.data.ready() else { return };
         let Some(t) = d.tabs.get(idx).cloned() else { return };
         self.tab = idx;
+        self.special_tab = SpecialTab::None;
         self.searching = None;
         self.tab_items = Load::Loading;
         self.sort_chips.clear();
@@ -180,6 +192,7 @@ impl ChannelPage {
     }
 
     fn search_channel(&mut self, q: String, cx: &mut Context<Self>) {
+        self.special_tab = SpecialTab::None;
         self.searching = Some(q.clone());
         self.tab_items = Load::Loading;
         self.continuation = None;
@@ -366,9 +379,78 @@ impl Render for ChannelPage {
                             }),
                     ),
             );
+        let mut live_now_vids: Vec<VideoItem> = crate::feed::channel_live_videos(&d.info.id)
+            .into_iter()
+            .filter(|v| !s.hidden_videos.iter().any(|(id, _)| id == &v.id))
+            .collect();
+        let mut premiering_vids: Vec<VideoItem> = crate::feed::channel_premiering(&d.info.id)
+            .into_iter()
+            .filter(|v| !s.hidden_videos.iter().any(|(id, _)| id == &v.id))
+            .collect();
+        if let Load::Ready(items) = &self.tab_items {
+            for it in items {
+                if let Item::Video(v) = it
+                    && v.is_live
+                    && !v.is_upcoming
+                    && !s.hidden_videos.iter().any(|(id, _)| id == &v.id)
+                {
+                    if v.is_premiere {
+                        if !premiering_vids.iter().any(|p| p.id == v.id) {
+                            premiering_vids.push(v.clone());
+                        }
+                    } else if !live_now_vids.iter().any(|p| p.id == v.id) {
+                        live_now_vids.push(v.clone());
+                    }
+                }
+            }
+        }
+        let all_upcoming: Vec<VideoItem> = if !s.hide_upcoming {
+            crate::feed::channel_upcoming(&d.info.id)
+                .into_iter()
+                .filter(|v| !s.hidden_videos.iter().any(|(id, _)| id == &v.id))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let (premiere_vids, scheduled_live_vids): (Vec<VideoItem>, Vec<VideoItem>) =
+            all_upcoming.into_iter().partition(|v| v.is_premiere);
+        let show_live_now_tab = !live_now_vids.is_empty() || self.special_tab == SpecialTab::LiveNow;
+        let show_premiering_tab = !premiering_vids.is_empty() || self.special_tab == SpecialTab::Premiering;
+        let show_premiere_tab = !premiere_vids.is_empty() || self.special_tab == SpecialTab::Premieres;
+        let show_scheduled_live_tab = !scheduled_live_vids.is_empty() || self.special_tab == SpecialTab::ScheduledLive;
+        let upcoming_insert_after = d
+            .tabs
+            .iter()
+            .position(|t| t.kind == "streams")
+            .or_else(|| d.tabs.iter().position(|t| t.kind == "videos"))
+            .unwrap_or(d.tabs.len().saturating_sub(1));
+        let make_special_tab = |id: &'static str, kind: SpecialTab, base: &'static str, count: usize, cx: &mut Context<Self>| {
+            let active = self.special_tab == kind && self.searching.is_none();
+            let label = if count == 0 {
+                crate::i18n::t(base).to_string()
+            } else {
+                format!("{} ({count})", crate::i18n::t(base))
+            };
+            div()
+                .id(id)
+                .py_3()
+                .text_base()
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .text_color(if active { p.text } else { p.text2 })
+                .when(active, |el| el.border_b_2().border_color(p.text))
+                .hover(move |s| s.text_color(p.text))
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.special_tab = kind;
+                    this.searching = None;
+                    cx.notify();
+                }))
+        };
         let mut tabs = div().flex().items_center().gap_6().border_b_1().border_color(p.border);
+        let mut special_inserted = false;
         for (i, t) in d.tabs.iter().enumerate() {
-            let active = i == self.tab && self.searching.is_none();
+            let active = self.special_tab == SpecialTab::None && i == self.tab && self.searching.is_none();
             tabs = tabs.child(
                 div()
                     .id(SharedString::from(format!("ct-{i}")))
@@ -382,6 +464,35 @@ impl Render for ChannelPage {
                     .child(crate::i18n::t(&t.title).to_string())
                     .on_click(cx.listener(move |this, _, _, cx| this.select_tab(i, cx))),
             );
+            if i == upcoming_insert_after {
+                if show_live_now_tab {
+                    tabs = tabs.child(make_special_tab("ct-live-now", SpecialTab::LiveNow, "Live now", live_now_vids.len(), cx));
+                }
+                if show_premiering_tab {
+                    tabs = tabs.child(make_special_tab("ct-premiering", SpecialTab::Premiering, "Premiering", premiering_vids.len(), cx));
+                }
+                if show_premiere_tab {
+                    tabs = tabs.child(make_special_tab("ct-upcoming", SpecialTab::Premieres, "Upcoming", premiere_vids.len(), cx));
+                }
+                if show_scheduled_live_tab {
+                    tabs = tabs.child(make_special_tab("ct-sched-live", SpecialTab::ScheduledLive, "Scheduled live", scheduled_live_vids.len(), cx));
+                }
+                special_inserted = true;
+            }
+        }
+        if !special_inserted {
+            if show_live_now_tab {
+                tabs = tabs.child(make_special_tab("ct-live-now", SpecialTab::LiveNow, "Live now", live_now_vids.len(), cx));
+            }
+            if show_premiering_tab {
+                tabs = tabs.child(make_special_tab("ct-premiering", SpecialTab::Premiering, "Premiering", premiering_vids.len(), cx));
+            }
+            if show_premiere_tab {
+                tabs = tabs.child(make_special_tab("ct-upcoming", SpecialTab::Premieres, "Upcoming", premiere_vids.len(), cx));
+            }
+            if show_scheduled_live_tab {
+                tabs = tabs.child(make_special_tab("ct-sched-live", SpecialTab::ScheduledLive, "Scheduled live", scheduled_live_vids.len(), cx));
+            }
         }
         tabs = tabs.child(
             div()
@@ -393,31 +504,61 @@ impl Render for ChannelPage {
                 .child(Input::new(&self.search).appearance(false).cleanable(true)),
         );
         let tab_kind = d.tabs.get(self.tab).map(|t| t.kind.clone()).unwrap_or_default();
-        let body: AnyElement = match &self.tab_items {
-            Load::Loading => spinner(cx).into_any_element(),
-            Load::Error(e) => error_state(e, cx).into_any_element(),
-            Load::Ready(items) => {
-                let items: Vec<&Item> = items
-                    .iter()
-                    .filter(|i| match i {
-                        Item::Video(v) => !store::is_filtered(v, &s) || store::settings_snapshot().blocked_channels.iter().any(|(c, _)| Some(c) == v.channel_id.as_ref()),
-                        // another blocked channel's card goes, like its videos (#267)
-                        Item::Channel(c) => !store::is_blocked_channel(&c.id, &s),
-                        _ => true,
-                    })
-                    .collect();
-                if items.is_empty() {
-                    empty_state("video-off", "This channel has no content here", "", cx).into_any_element()
-                } else if tab_kind == "shorts" && self.searching.is_none() {
-                    let (_, w) = grid_columns(width, 200.0, window.rem_size());
-                    grid(items.iter().filter_map(|i| i.as_video()).map(|v| shorts_card(v, w, cx)).collect(), width).into_any_element()
-                } else {
-                    let (_, w) = grid_columns(width, 280.0, window.rem_size());
-                    let mut col = div().flex().flex_col().gap_6().child(grid(items.iter().map(|i| grid_item(i, w, tab_kind == "featured" || self.searching.is_some(), cx)).collect(), width));
-                    if self.loading_more {
-                        col = col.child(spinner(cx));
+        let body: AnyElement = if self.special_tab != SpecialTab::None && self.searching.is_none() {
+            let list = match self.special_tab {
+                SpecialTab::LiveNow => &live_now_vids,
+                SpecialTab::Premiering => &premiering_vids,
+                SpecialTab::Premieres => &premiere_vids,
+                SpecialTab::ScheduledLive => &scheduled_live_vids,
+                SpecialTab::None => unreachable!(),
+            };
+            let empty_ic = if matches!(self.special_tab, SpecialTab::LiveNow | SpecialTab::ScheduledLive | SpecialTab::Premiering) { "radio" } else { "clock" };
+            if list.is_empty() {
+                empty_state(empty_ic, "This channel has no content here", "", cx).into_any_element()
+            } else {
+                let (_, w) = grid_columns(width, 280.0, window.rem_size());
+                grid(
+                    list.iter()
+                        .map(|v| grid_item(&Item::Video(v.clone()), w, false, cx))
+                        .collect(),
+                    width,
+                )
+                .into_any_element()
+            }
+        } else {
+            match &self.tab_items {
+                Load::Loading => spinner(cx).into_any_element(),
+                Load::Error(e) => error_state(e, cx).into_any_element(),
+                Load::Ready(items) => {
+                    let items: Vec<&Item> = items
+                        .iter()
+                        .filter(|i| match i {
+                            Item::Video(v) => {
+                                // Live streams are separated into the dedicated "Live now" tab
+                                // instead of mixing with past stream replays on the Live tab.
+                                let moved_to_live_tab = tab_kind == "streams" && self.searching.is_none() && v.is_live && !v.is_upcoming && !v.is_premiere;
+                                !moved_to_live_tab
+                                    && (!store::is_filtered(v, &s)
+                                        || store::settings_snapshot().blocked_channels.iter().any(|(c, _)| Some(c) == v.channel_id.as_ref()))
+                            }
+                            // another blocked channel's card goes, like its videos (#267)
+                            Item::Channel(c) => !store::is_blocked_channel(&c.id, &s),
+                            _ => true,
+                        })
+                        .collect();
+                    if items.is_empty() {
+                        empty_state("video-off", "This channel has no content here", "", cx).into_any_element()
+                    } else if tab_kind == "shorts" && self.searching.is_none() {
+                        let (_, w) = grid_columns(width, 200.0, window.rem_size());
+                        grid(items.iter().filter_map(|i| i.as_video()).map(|v| shorts_card(v, w, cx)).collect(), width).into_any_element()
+                    } else {
+                        let (_, w) = grid_columns(width, 280.0, window.rem_size());
+                        let mut col = div().flex().flex_col().gap_6().child(grid(items.iter().map(|i| grid_item(i, w, tab_kind == "featured" || self.searching.is_some(), cx)).collect(), width));
+                        if self.loading_more {
+                            col = col.child(spinner(cx));
+                        }
+                        col.into_any_element()
                     }
-                    col.into_any_element()
                 }
             }
         };
@@ -429,7 +570,7 @@ impl Render for ChannelPage {
                     .px_6()
                     .pt_4()
                     .pb_24()
-                    .child(div().w(width).flex().flex_col().gap_4().child(header).child(tabs).when(self.searching.is_none() && !self.sort_chips.is_empty(), |d| {
+                    .child(div().w(width).flex().flex_col().gap_4().child(header).child(tabs).when(self.special_tab == SpecialTab::None && self.searching.is_none() && !self.sort_chips.is_empty(), |d| {
                         d.child(div().flex().gap_3().children(self.sort_chips.iter().enumerate().map(|(i, c)| {
                             chip(SharedString::from(format!("ch-sort-{i}")), c.title.clone(), c.selected, cx)
                                 .on_click(cx.listener(move |this, _, _, cx| this.select_sort(i, cx)))

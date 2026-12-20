@@ -1155,7 +1155,7 @@ impl Render for ShortsPage {
             } else {
                 None
             };
-            let meta_line = meta.filter(|_| yt_layout).and_then(|m| {
+            let meta_line = meta.and_then(|m| {
                 let parts: Vec<&str> = [m.views_text.as_str(), m.date_text.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
                 (!parts.is_empty()).then(|| parts.join(" • "))
             });

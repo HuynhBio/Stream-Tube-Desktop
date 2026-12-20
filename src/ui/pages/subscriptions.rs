@@ -496,6 +496,9 @@ mod feed_selection_tests {
 enum ChannelStatusFilter {
     All,
     Live,
+    Premiering,
+    ScheduledLive,
+    Upcoming,
     NewVideos,
     Inactive,
     Dead,
@@ -508,9 +511,42 @@ const INACTIVE_THRESHOLDS: &[(i64, &str)] = &[
     (730, "> 2 years"),
 ];
 
+fn format_wait_badge(ts: Option<i64>, is_premiere: bool) -> String {
+    if let Some(ts) = ts {
+        use chrono::{Datelike, Local, TimeZone};
+        let now_dt = Local::now();
+        if let Some(dt) = Local.timestamp_opt(ts, 0).single() {
+            if dt.date_naive() == now_dt.date_naive() {
+                let diff = ts - now_dt.timestamp();
+                if diff <= 0 {
+                    return if is_premiere { t("Upcoming").to_string() } else { t("Scheduled live").to_string() };
+                } else if diff < 3600 {
+                    let mins = (diff / 60).max(1);
+                    return if is_premiere { tf!("Premieres in {0}m", mins) } else { tf!("Live in {0}m", mins) };
+                } else {
+                    let hrs = diff / 3600;
+                    let mins = (diff % 3600) / 60;
+                    return if mins == 0 {
+                        if is_premiere { tf!("Premieres in {0}h", hrs) } else { tf!("Live in {0}h", hrs) }
+                    } else if is_premiere {
+                        tf!("Premieres in {0}h {1}m", hrs, mins)
+                    } else {
+                        tf!("Live in {0}h {1}m", hrs, mins)
+                    };
+                }
+            } else {
+                let fmt = if dt.year() == now_dt.year() { "%d/%m %H:%M" } else { "%d/%m/%Y %H:%M" };
+                let when = dt.format(fmt);
+                return if is_premiere { tf!("Premieres on {0}", when) } else { tf!("Live on {0}", when) };
+            }
+        }
+    }
+    if is_premiere { t("Upcoming").to_string() } else { t("Scheduled live").to_string() }
+}
+
 fn is_channel_inactive(st: Option<&crate::feed::ChannelStatus>, cutoff_ts: i64) -> bool {
     match st {
-        Some(s) if s.is_live || s.is_dead => false,
+        Some(s) if s.is_live || s.is_premiering || s.is_dead => false,
         Some(s) => match s.latest_video_ts {
             Some(ts) => ts <= cutoff_ts,
             None => s.latest_checked,
@@ -634,6 +670,9 @@ impl Render for ChannelsPage {
         let now = crate::api::json::now();
         let cutoff_ts = now.saturating_sub(self.inactive_days * 86400);
         let live_total = all_subs.iter().filter(|s| statuses.get(&s.channel_id).is_some_and(|st| st.is_live)).count();
+        let premiering_total = all_subs.iter().filter(|s| statuses.get(&s.channel_id).is_some_and(|st| st.is_premiering)).count();
+        let scheduled_live_total = all_subs.iter().filter(|s| statuses.get(&s.channel_id).is_some_and(|st| st.has_scheduled_live())).count();
+        let upcoming_total = all_subs.iter().filter(|s| statuses.get(&s.channel_id).is_some_and(|st| st.has_upcoming())).count();
         let new_total = all_subs.iter().filter(|s| statuses.get(&s.channel_id).is_some_and(|st| st.has_new())).count();
         let inactive_total = all_subs
             .iter()
@@ -655,6 +694,9 @@ impl Render for ChannelsPage {
             .filter(|s| match self.status_filter {
                 ChannelStatusFilter::All => true,
                 ChannelStatusFilter::Live => statuses.get(&s.channel_id).is_some_and(|st| st.is_live),
+                ChannelStatusFilter::Premiering => statuses.get(&s.channel_id).is_some_and(|st| st.is_premiering),
+                ChannelStatusFilter::ScheduledLive => statuses.get(&s.channel_id).is_some_and(|st| st.has_scheduled_live()),
+                ChannelStatusFilter::Upcoming => statuses.get(&s.channel_id).is_some_and(|st| st.has_upcoming()),
                 ChannelStatusFilter::NewVideos => statuses.get(&s.channel_id).is_some_and(|st| st.has_new()),
                 ChannelStatusFilter::Inactive => is_channel_inactive(statuses.get(&s.channel_id), cutoff_ts),
                 ChannelStatusFilter::Dead => statuses.get(&s.channel_id).is_some_and(|st| st.is_dead),
@@ -667,6 +709,48 @@ impl Render for ChannelsPage {
                 let ta = statuses.get(&a.channel_id).and_then(|st| st.latest_video_ts).unwrap_or(0);
                 let tb = statuses.get(&b.channel_id).and_then(|st| st.latest_video_ts).unwrap_or(0);
                 ta.cmp(&tb).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            });
+        } else if self.status_filter == ChannelStatusFilter::ScheduledLive {
+            // Shortest wait time first (unknown timestamps last).
+            subs.sort_by(|a, b| {
+                let wait_key = |cid: &str| {
+                    let ts = statuses.get(cid).and_then(|st| {
+                        st.scheduled_live_ts.or_else(|| {
+                            st.scheduled_live_video_id
+                                .as_deref()
+                                .and_then(crate::api::streams::upcoming_slate)
+                                .and_then(|s| s.start_time)
+                        })
+                    });
+                    match ts {
+                        Some(t) => (0u8, t.saturating_sub(now).max(0)),
+                        None => (1u8, i64::MAX),
+                    }
+                };
+                wait_key(&a.channel_id)
+                    .cmp(&wait_key(&b.channel_id))
+                    .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            });
+        } else if self.status_filter == ChannelStatusFilter::Upcoming {
+            // Shortest wait time first (unknown timestamps last).
+            subs.sort_by(|a, b| {
+                let wait_key = |cid: &str| {
+                    let ts = statuses.get(cid).and_then(|st| {
+                        st.upcoming_ts.or_else(|| {
+                            st.upcoming_video_id
+                                .as_deref()
+                                .and_then(crate::api::streams::upcoming_slate)
+                                .and_then(|s| s.start_time)
+                        })
+                    });
+                    match ts {
+                        Some(t) => (0u8, t.saturating_sub(now).max(0)),
+                        None => (1u8, i64::MAX),
+                    }
+                };
+                wait_key(&a.channel_id)
+                    .cmp(&wait_key(&b.channel_id))
+                    .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
             });
         } else {
             crate::feed::sort_subscriptions_by_status(&mut subs, &statuses);
@@ -696,6 +780,51 @@ impl Render for ChannelsPage {
                 })
                 .on_click(cx.listener(|t, _, _, cx| {
                     t.status_filter = ChannelStatusFilter::Live;
+                    cx.notify();
+                })),
+            )
+            .child(
+                chip(
+                    "cs-premiering",
+                    if premiering_total > 0 { format!("{} ({premiering_total})", t("Premiering")) } else { t("Premiering").to_string() },
+                    self.status_filter == ChannelStatusFilter::Premiering,
+                    cx,
+                )
+                .when(premiering_total > 0, |d| {
+                    d.flex().items_center().gap_1p5().child(icon("radio").size_3p5().text_color(rgb(0xa855f7)))
+                })
+                .on_click(cx.listener(|t, _, _, cx| {
+                    t.status_filter = ChannelStatusFilter::Premiering;
+                    cx.notify();
+                })),
+            )
+            .child(
+                chip(
+                    "cs-sched-live",
+                    if scheduled_live_total > 0 { format!("{} ({scheduled_live_total})", t("Scheduled live")) } else { t("Scheduled live").to_string() },
+                    self.status_filter == ChannelStatusFilter::ScheduledLive,
+                    cx,
+                )
+                .when(scheduled_live_total > 0, |d| {
+                    d.flex().items_center().gap_1p5().child(icon("radio").size_3p5().text_color(rgb(0xf43f5e)))
+                })
+                .on_click(cx.listener(|t, _, _, cx| {
+                    t.status_filter = ChannelStatusFilter::ScheduledLive;
+                    cx.notify();
+                })),
+            )
+            .child(
+                chip(
+                    "cs-upcoming",
+                    if upcoming_total > 0 { format!("{} ({upcoming_total})", t("Upcoming")) } else { t("Upcoming").to_string() },
+                    self.status_filter == ChannelStatusFilter::Upcoming,
+                    cx,
+                )
+                .when(upcoming_total > 0, |d| {
+                    d.flex().items_center().gap_1p5().child(icon("clock").size_3p5().text_color(rgb(0xa855f7)))
+                })
+                .on_click(cx.listener(|t, _, _, cx| {
+                    t.status_filter = ChannelStatusFilter::Upcoming;
                     cx.notify();
                 })),
             )
@@ -794,6 +923,50 @@ impl Render for ChannelsPage {
             let live_vid = st.and_then(|st| st.live_video_id.clone());
             let live_tip = st.and_then(|st| st.live_title.as_deref()).map(|title| tf!("Live now · {0}", title)).unwrap_or_else(|| t("Live now").to_string());
             let new_count = st.map_or(0, |st| st.new_videos);
+            let upcoming_count = st.map_or(0, |st| st.upcoming_count);
+            let upcoming_vid = st.and_then(|st| st.upcoming_video_id.clone());
+            let upcoming_tip = match (
+                st.and_then(|st| st.upcoming_title.as_deref()),
+                st.and_then(|st| st.upcoming_ts),
+            ) {
+                (Some(title), Some(ts)) => {
+                    let when = chrono::DateTime::from_timestamp(ts, 0)
+                        .map(|dt| dt.with_timezone(&chrono::Local).format("%d/%m %H:%M").to_string())
+                        .unwrap_or_default();
+                    if when.is_empty() {
+                        tf!("Upcoming · {0}", title)
+                    } else {
+                        format!("{} ({when}) · {title}", t("Upcoming"))
+                    }
+                }
+                (Some(title), None) => tf!("Upcoming · {0}", title),
+                _ => t("Upcoming").to_string(),
+            };
+            let is_premiering = st.is_some_and(|st| st.is_premiering);
+            let premiering_vid = st.and_then(|st| st.premiering_video_id.clone());
+            let premiering_tip = st
+                .and_then(|st| st.premiering_title.as_deref())
+                .map(|title| format!("{} · {title}", t("Premiering")))
+                .unwrap_or_else(|| t("Premiering").to_string());
+            let sched_live_count = st.map_or(0, |st| st.scheduled_live_count);
+            let sched_live_vid = st.and_then(|st| st.scheduled_live_video_id.clone());
+            let sched_live_tip = match (
+                st.and_then(|st| st.scheduled_live_title.as_deref()),
+                st.and_then(|st| st.scheduled_live_ts),
+            ) {
+                (Some(title), Some(ts)) => {
+                    let when = chrono::DateTime::from_timestamp(ts, 0)
+                        .map(|dt| dt.with_timezone(&chrono::Local).format("%d/%m %H:%M").to_string())
+                        .unwrap_or_default();
+                    if when.is_empty() {
+                        format!("{} · {title}", t("Scheduled live"))
+                    } else {
+                        format!("{} ({when}) · {title}", t("Scheduled live"))
+                    }
+                }
+                (Some(title), None) => format!("{} · {title}", t("Scheduled live")),
+                _ => t("Scheduled live").to_string(),
+            };
             let is_dead = st.is_some_and(|st| st.is_dead);
             let dead_reason = st.and_then(|st| st.dead_reason.clone());
             let last_ts = st.and_then(|st| st.latest_video_ts);
@@ -814,7 +987,14 @@ impl Render for ChannelsPage {
                     None => None,
                 }
             };
-            let av = if is_live {
+            let show_all_badges = self.status_filter == ChannelStatusFilter::All;
+            let show_live = is_live && (show_all_badges || self.status_filter == ChannelStatusFilter::Live);
+            let show_premiering = is_premiering && (show_all_badges || self.status_filter == ChannelStatusFilter::Premiering);
+            let show_sched_live = sched_live_count > 0 && (show_all_badges || self.status_filter == ChannelStatusFilter::ScheduledLive);
+            let show_upcoming = upcoming_count > 0 && (show_all_badges || self.status_filter == ChannelStatusFilter::Upcoming);
+            let show_dead = is_dead && (show_all_badges || self.status_filter == ChannelStatusFilter::Dead);
+            let show_new = new_count > 0 && (show_all_badges || self.status_filter == ChannelStatusFilter::NewVideos);
+            let av = if show_live {
                 div()
                     .flex()
                     .flex_none()
@@ -824,6 +1004,18 @@ impl Render for ChannelsPage {
                     .rounded_full()
                     .border_2()
                     .border_color(rgb(0xff0033))
+                    .child(avatar(s.avatar.as_deref(), px(44.), &s.name, cx))
+                    .into_any_element()
+            } else if show_premiering {
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(52.))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(rgb(0xa855f7))
                     .child(avatar(s.avatar.as_deref(), px(44.), &s.name, cx))
                     .into_any_element()
             } else {
@@ -856,7 +1048,7 @@ impl Render for ChannelsPage {
                                     .gap_2()
                                     .flex_wrap()
                                     .child(div().text_base().text_color(p.text).truncate().child(s.name.clone()))
-                                    .when(is_live, |d| {
+                                    .when(show_live, |d| {
                                         let vid = live_vid.clone();
                                         let tip = live_tip.clone();
                                         d.child(
@@ -886,7 +1078,121 @@ impl Render for ChannelsPage {
                                                 .child(t("LIVE")),
                                         )
                                     })
-                                    .when(is_dead, |d| {
+                                    .when(show_premiering, |d| {
+                                        let vid = premiering_vid.clone();
+                                        let tip = premiering_tip.clone();
+                                        d.child(
+                                            div()
+                                                .id(SharedString::from(format!("mc-prem-{}", s.channel_id)))
+                                                .flex()
+                                                .flex_none()
+                                                .items_center()
+                                                .gap_1()
+                                                .px_2()
+                                                .py_0p5()
+                                                .rounded_full()
+                                                .bg(rgb(0x9333ea))
+                                                .hover(|st| st.bg(rgb(0xa855f7)))
+                                                .text_xs()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(white())
+                                                .tooltip(move |window, cx| Tooltip::new(tip.clone()).max_w(px(360.)).build(window, cx))
+                                                .when_some(vid, |b, vid| {
+                                                    b.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                                        .on_click(move |_, window, cx| {
+                                                            cx.stop_propagation();
+                                                            navigate(Route::Watch { id: vid.clone(), playlist: None, start: None }, window, cx);
+                                                        })
+                                                })
+                                                .child(icon("radio").size_3().text_color(white()))
+                                                .child(t("PREMIERING")),
+                                        )
+                                    })
+                                    .when(show_sched_live, |d| {
+                                        let rose: Hsla = rgb(0xf43f5e).into();
+                                        let vid = sched_live_vid.clone();
+                                        let tip = sched_live_tip.clone();
+                                        let ts = st.and_then(|st| st.scheduled_live_ts).or_else(|| {
+                                            vid.as_deref()
+                                                .and_then(crate::api::streams::upcoming_slate)
+                                                .and_then(|s| s.start_time)
+                                        });
+                                        let base = format_wait_badge(ts, false);
+                                        let label = if sched_live_count > 1 {
+                                            format!("{base} (+{})", sched_live_count - 1)
+                                        } else {
+                                            base
+                                        };
+                                        d.child(
+                                            div()
+                                                .id(SharedString::from(format!("mc-sl-{}", s.channel_id)))
+                                                .flex()
+                                                .flex_none()
+                                                .items_center()
+                                                .gap_1()
+                                                .px_2()
+                                                .py_0p5()
+                                                .rounded_full()
+                                                .bg(rose.opacity(0.16))
+                                                .hover(move |st| st.bg(rose.opacity(0.28)))
+                                                .text_xs()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(rose)
+                                                .tooltip(move |window, cx| Tooltip::new(tip.clone()).max_w(px(360.)).build(window, cx))
+                                                .when_some(vid, |b, vid| {
+                                                    b.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                                        .on_click(move |_, window, cx| {
+                                                            cx.stop_propagation();
+                                                            navigate(Route::Watch { id: vid.clone(), playlist: None, start: None }, window, cx);
+                                                        })
+                                                })
+                                                .child(icon("radio").size_3().text_color(rose))
+                                                .child(label),
+                                        )
+                                    })
+                                    .when(show_upcoming, |d| {
+                                        let purple: Hsla = rgb(0xa855f7).into();
+                                        let vid = upcoming_vid.clone();
+                                        let tip = upcoming_tip.clone();
+                                        let ts = st.and_then(|st| st.upcoming_ts).or_else(|| {
+                                            vid.as_deref()
+                                                .and_then(crate::api::streams::upcoming_slate)
+                                                .and_then(|s| s.start_time)
+                                        });
+                                        let base = format_wait_badge(ts, true);
+                                        let label = if upcoming_count > 1 {
+                                            format!("{base} (+{})", upcoming_count - 1)
+                                        } else {
+                                            base
+                                        };
+                                        d.child(
+                                            div()
+                                                .id(SharedString::from(format!("mc-up-{}", s.channel_id)))
+                                                .flex()
+                                                .flex_none()
+                                                .items_center()
+                                                .gap_1()
+                                                .px_2()
+                                                .py_0p5()
+                                                .rounded_full()
+                                                .bg(purple.opacity(0.16))
+                                                .hover(move |st| st.bg(purple.opacity(0.28)))
+                                                .text_xs()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(purple)
+                                                .tooltip(move |window, cx| Tooltip::new(tip.clone()).max_w(px(360.)).build(window, cx))
+                                                .when_some(vid, |b, vid| {
+                                                    b.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                                        .on_click(move |_, window, cx| {
+                                                            cx.stop_propagation();
+                                                            navigate(Route::Watch { id: vid.clone(), playlist: None, start: None }, window, cx);
+                                                        })
+                                                })
+                                                .child(icon("clock").size_3().text_color(purple))
+                                                .child(label),
+                                        )
+                                    })
+                                    .when(show_dead, |d| {
                                         let red: Hsla = rgb(0xef4444).into();
                                         d.child(
                                             div()
@@ -905,7 +1211,7 @@ impl Render for ChannelsPage {
                                                 .child(t("Deleted")),
                                         )
                                     })
-                                    .when(new_count > 0, |d| {
+                                    .when(show_new, |d| {
                                         let label = if new_count == 1 {
                                             t("New video").to_string()
                                         } else {
@@ -952,6 +1258,21 @@ impl Render for ChannelsPage {
                             let mut items = Vec::new();
                             if let Some(vid) = live_vid.clone() {
                                 items.push(MenuItem::new("radio", t("Watch live stream"), move |window, cx| {
+                                    navigate(Route::Watch { id: vid.clone(), playlist: None, start: None }, window, cx);
+                                }));
+                            }
+                            if let Some(vid) = premiering_vid.clone() {
+                                items.push(MenuItem::new("radio", t("Watch premiere"), move |window, cx| {
+                                    navigate(Route::Watch { id: vid.clone(), playlist: None, start: None }, window, cx);
+                                }));
+                            }
+                            if let Some(vid) = sched_live_vid.clone() {
+                                items.push(MenuItem::new("radio", t("Scheduled live"), move |window, cx| {
+                                    navigate(Route::Watch { id: vid.clone(), playlist: None, start: None }, window, cx);
+                                }));
+                            }
+                            if let Some(vid) = upcoming_vid.clone() {
+                                items.push(MenuItem::new("clock", t("Open upcoming premiere"), move |window, cx| {
                                     navigate(Route::Watch { id: vid.clone(), playlist: None, start: None }, window, cx);
                                 }));
                             }

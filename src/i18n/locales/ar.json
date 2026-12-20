@@ -1186,5 +1186,21 @@
   "Unsubscribe deleted channels?": "إلغاء الاشتراك في القنوات المحذوفة؟",
   "Remove {0} deleted or terminated channels from your subscriptions?": "إزالة {0} قناة محذوفة أو مغلقة من اشتراكاتك؟",
   "Unsubscribed from {0} deleted channels": "تم إلغاء الاشتراك من {0} قناة محذوفة",
-  "Auto-scroll": "تمرير تلقائي"
+  "Auto-scroll": "تمرير تلقائي",
+  "Upcoming": "قريبًا",
+  "Upcoming · {0}": "قريبًا · {0}",
+  "{0} upcoming": "{0} قريبًا",
+  "Open upcoming premiere": "فتح العرض الأول القادم",
+  "Premieres in {0}m": "يُعرض بعد {0} د",
+  "Premieres in {0}h": "يُعرض بعد {0} س",
+  "Premieres in {0}h {1}m": "يُعرض بعد {0} س {1} د",
+  "Premieres on {0}": "يُعرض في {0}",
+  "Scheduled live": "بث مباشر مجدول",
+  "Live in {0}m": "بث مباشر بعد {0} د",
+  "Live in {0}h": "بث مباشر بعد {0} س",
+  "Live in {0}h {1}m": "بث مباشر بعد {0} س {1} د",
+  "Live on {0}": "بث مباشر في {0}",
+  "Premiering": "يُعرض الآن",
+  "PREMIERING": "يُعرض الآن",
+  "Watch premiere": "مشاهدة العرض الأول"
 }

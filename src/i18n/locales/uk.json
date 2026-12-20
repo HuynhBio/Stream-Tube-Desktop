@@ -1186,5 +1186,21 @@
   "Unsubscribe deleted channels?": "Відписатися від видалених каналів?",
   "Remove {0} deleted or terminated channels from your subscriptions?": "Видалити {0} видалених або закритих каналів із підписок?",
   "Unsubscribed from {0} deleted channels": "Відписано від {0} видалених каналів",
-  "Auto-scroll": "Автоперехід"
+  "Auto-scroll": "Автоперехід",
+  "Upcoming": "Незабаром",
+  "Upcoming · {0}": "Незабаром · {0}",
+  "{0} upcoming": "Незабаром: {0}",
+  "Open upcoming premiere": "Відкрити майбутню прем'єру",
+  "Premieres in {0}m": "Прем'єра через {0} хв",
+  "Premieres in {0}h": "Прем'єра через {0} год",
+  "Premieres in {0}h {1}m": "Прем'єра через {0} год {1} хв",
+  "Premieres on {0}": "Прем'єра {0}",
+  "Scheduled live": "Запланований ефір",
+  "Live in {0}m": "Ефір через {0} хв",
+  "Live in {0}h": "Ефір через {0} год",
+  "Live in {0}h {1}m": "Ефір через {0} год {1} хв",
+  "Live on {0}": "Ефір {0}",
+  "Premiering": "Триває прем'єра",
+  "PREMIERING": "ПРЕМ'ЄРА",
+  "Watch premiere": "Дивитися прем'єру"
 }
