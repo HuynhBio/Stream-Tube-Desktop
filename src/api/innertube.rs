@@ -504,6 +504,7 @@ fn has_live_marker(v: &Value) -> bool {
 /// Whether a channel is live right now, and with which video: (video id, title).
 /// One request to the channel's Live tab. Checks the page header's avatar (YouTube rings
 /// it while the channel streams) and the tab's items, without relying on badge text.
+#[allow(dead_code)]
 pub fn channel_live_now(channel_id: &str) -> Result<Option<(String, String)>> {
     let r = browse(channel_id, Some(crate::feed::LIVE_TAB))?;
     let mut header_live_id: Option<String> = None;
