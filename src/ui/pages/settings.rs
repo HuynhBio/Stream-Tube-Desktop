@@ -390,6 +390,19 @@ fn after_change(id: &str, window: &mut Window, cx: &mut App) {
         crate::i18n::apply_component_locale();
         window.set_window_title(&format!("{} - Stream Tube", t("Settings")));
     } else {
+        if id == "pause-unfocused" {
+            if store::settings_snapshot().pause_when_unfocused {
+                if let Some(pip) = crate::ui::pip::handle(cx) {
+                    cx.defer(move |cx| {
+                        let _ = pip.update(cx, |_, w, cx| crate::ui::pip::close(w, cx));
+                    });
+                }
+            } else {
+                for p in crate::player::controller::tab_players(cx) {
+                    p.update(cx, |pl, _| pl.clear_auto_pause());
+                }
+            }
+        }
         apply_theme(Some(window), cx);
         crate::player::controller::apply_settings(cx);
     }

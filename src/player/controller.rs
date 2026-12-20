@@ -83,6 +83,9 @@ pub struct Player {
     pub time: f64,
     pub duration: f64,
     pub paused: bool,
+    /// True when playback was paused automatically (window minimized or covered)
+    /// and should auto-resume once the window becomes visible again.
+    auto_paused: bool,
     pub buffering: bool,
     pub seeking: bool,
     cache_time: f64,
@@ -315,6 +318,7 @@ impl Player {
             time: 0.0,
             duration: 0.0,
             paused: true,
+            auto_paused: false,
             buffering: false,
             seeking: false,
             cache_time: 0.0,
@@ -1282,6 +1286,7 @@ impl Player {
         let serial = self.load_serial;
         self.video = Some(video.clone());
         self.loading = true;
+        self.auto_paused = false;
         self.error = None;
         self.upcoming = None;
         self.time = 0.0;
@@ -1491,8 +1496,12 @@ impl Player {
         self.stale_recovery_tried = false;
         self.recovering_picture = false;
         self.frame_progress = None;
+        let same_video = self.video.as_ref().is_some_and(|v| v.id == video.id);
         self.video = Some(video.clone());
         self.loading = true;
+        if !same_video {
+            self.auto_paused = false;
+        }
         self.error = None;
         self.upcoming = None;
         self.time = 0.0;
@@ -1541,7 +1550,11 @@ impl Player {
         mpv.set("vid", if self.audio_only || !self.video_visible() { "no" } else { "auto" });
         self.apply_caption_style();
 
-        let mut opts = vec![format!("speed={}", self.speed), "pause=no".into()];
+        let pause_opt = if self.auto_paused { "pause=yes" } else { "pause=no" };
+        let mut opts = vec![format!("speed={}", self.speed), pause_opt.into()];
+        if self.auto_paused {
+            self.paused = true;
+        }
         if let Some(t) = resume.filter(|t| *t > 0.0) {
             opts.push(format!("start={t}"));
         }
@@ -1754,8 +1767,9 @@ impl Player {
         if let Some(t) = start.filter(|t| *t > 0.0) {
             opts.push(format!("start={t}"));
         }
-        if keep_pause && was_paused {
+        if (keep_pause && was_paused) || self.auto_paused {
             opts.push("pause=yes".into());
+            self.paused = true;
         } else {
             opts.push("pause=no".into());
         }
@@ -2259,6 +2273,7 @@ impl Player {
     }
 
     pub fn set_paused(&mut self, p: bool, cx: &mut App) {
+        self.auto_paused = false;
         if !p && store::settings_snapshot().resume_playback
             && let Some(position) = self.updated_position_while_paused() {
                 self.seek_to(position);
@@ -2268,6 +2283,35 @@ impl Player {
         }
         self.update_paused(p);
         self.sync_idle(cx);
+    }
+
+    /// Automatically pauses this player when its window is minimized or occluded.
+    /// Also catches videos that are currently loading (`self.loading == true`) so
+    /// `load_current` starts them paused instead of racing and playing in the background.
+    pub fn auto_pause(&mut self, cx: &mut App) -> bool {
+        if self.video.is_some() && (!self.paused || self.loading) && !self.audio_only && !self.auto_paused {
+            self.set_paused(true, cx);
+            self.auto_paused = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Resumes playback only if it was paused via [`Self::auto_pause`] (and not manually
+    /// changed by the user in the meantime).
+    pub fn auto_resume(&mut self, cx: &mut App) {
+        if self.auto_paused {
+            self.auto_paused = false;
+            if self.video.is_some() && self.paused {
+                self.set_paused(false, cx);
+            }
+        }
+    }
+
+    /// Clears any pending auto-pause state without changing current playback state.
+    pub fn clear_auto_pause(&mut self) {
+        self.auto_paused = false;
     }
 
     fn updated_position_while_paused(&self) -> Option<f64> {
@@ -2763,6 +2807,7 @@ impl Player {
         self.ab_b = None;
         self.apply_ab_loop();
         self.video = None;
+        self.auto_paused = false;
         self.streams = None;
         self.loading = false;
         self.fps = 0.0;

@@ -4,7 +4,7 @@ use crate::i18n::{t, tf};
 use super::*;
 use crate::api::innertube;
 use crate::api::{auth, types::{PlaylistItem, VideoItem}};
-use crate::player::controller::{KeyboardFeedback, Player, new_tab_player, player, set_active_player, tab_players};
+use crate::player::controller::{KeyboardFeedback, Player, new_tab_player, player, set_active_player};
 use crate::player::view::PlayerView;
 use crate::store;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -1546,7 +1546,7 @@ mod tab_playback_smoke {
                             app.new_tab(watch("dQw4w9WgXcQ"), true, w, cx);
                             app.new_tab(watch("9bZkp7q19f0"), true, w, cx);
                         }))?;
-                        let engines = tab_players(cx).iter().filter(|p| p.read(cx).has_engine()).count();
+                        let engines = crate::player::controller::tab_players(cx).iter().filter(|p| p.read(cx).has_engine()).count();
                         anyhow::ensure!(engines == 3, "expected three live players, got {engines}");
                         anyhow::ensure!(!second.read(cx).has_engine(), "old background player was not released");
                         anyhow::Result::<()>::Ok(())
@@ -2199,6 +2199,14 @@ pub struct AppView {
     /// sidebar lists read from the database, refreshed when `store::generation` moves
     sidebar_cache: Option<SidebarData>,
     last_bounds_save: std::time::Instant,
+    /// Tracks whether this window is currently reported visible by the OS/compositor.
+    window_visible: bool,
+    /// True while this window has actively auto-paused its owned players (edge-triggered
+    /// so manual user Play/Pause via media keys is never fought by the occlusion watcher).
+    auto_pause_active: bool,
+    /// Lightweight periodic watcher active only while this window is unfocused and
+    /// `pause_when_unfocused` is enabled, to detect other windows covering/uncovering it.
+    occlusion_watch: Option<Task<()>>,
     dialog: Option<Dialog>,
     /// the signed-in account's playlists for the Save dialog (None while loading)
     yt_playlists: Option<Vec<PlaylistItem>>,
@@ -2430,6 +2438,98 @@ impl AppView {
         self.window_player.clone()
     }
 
+    /// Returns all unique players owned by THIS window (its window player plus every tab's player),
+    /// ensuring multi-window minimize/occlusion never affects other open windows.
+    fn owned_players(&self) -> Vec<Entity<Player>> {
+        let mut out = vec![self.window_player.clone()];
+        for t in &self.tabs {
+            if let Some(p) = &t.player
+                && !out.contains(p)
+            {
+                out.push(p.clone());
+            }
+        }
+        out
+    }
+
+    /// Evaluates whether this window's players should be auto-paused (minimized or truly
+    /// covered by another window) and transitions edge-triggered pause/resume cleanly.
+    /// Never auto-pauses when in Music mode (`music::on`) or `audio_only`, and never touches
+    /// players owned by other windows or active PiP.
+    fn sync_auto_pause(&mut self, window: &Window, auto_pip: Option<&Entity<Player>>, cx: &mut App) {
+        let s = store::settings_snapshot();
+        let has_pip = crate::ui::pip::handle(cx).is_some();
+        let music_on = super::music::on(cx);
+        let minimized = !self.window_visible && window_minimized(window);
+        let occluded = if s.pause_when_unfocused && !has_pip {
+            minimized || window_occluded(window, self.window_visible)
+        } else {
+            false
+        };
+        let should_pause = !music_on
+            && ((s.pause_when_unfocused && !has_pip && occluded)
+                || (!s.background_play && minimized));
+
+        let players = self.owned_players();
+        if should_pause {
+            if !self.auto_pause_active {
+                let pip_owner = crate::ui::pip::owner(cx);
+                for pl in &players {
+                    if pip_owner.as_ref() == Some(pl) || auto_pip == Some(pl) {
+                        continue;
+                    }
+                    pl.update(cx, |p, cx| {
+                        let _ = p.auto_pause(cx);
+                    });
+                }
+                self.auto_pause_active = true;
+            }
+        } else if self.auto_pause_active {
+            self.auto_pause_active = false;
+            for pl in &players {
+                pl.update(cx, |p, cx| p.auto_resume(cx));
+            }
+        }
+    }
+
+    /// Starts a lightweight 500ms watcher while this window is unfocused so dragging or
+    /// maximizing another window over Stream Tube (or uncovering it back to split-screen)
+    /// pauses and resumes automatically without requiring a focus change on this window.
+    fn start_occlusion_watch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !store::settings_snapshot().pause_when_unfocused || self.occlusion_watch.is_some() {
+            return;
+        }
+        let handle = window.window_handle();
+        self.occlusion_watch = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(500))
+                    .await;
+                let keep_going = this
+                    .update(cx, |this, cx| {
+                        let mut alive = false;
+                        let _ = handle.update(cx, |_, window, cx| {
+                            let s = store::settings_snapshot();
+                            if !s.pause_when_unfocused || window.is_window_active() {
+                                this.sync_auto_pause(window, None, cx);
+                                return;
+                            }
+                            this.sync_auto_pause(window, None, cx);
+                            alive = true;
+                        });
+                        if !alive {
+                            this.occlusion_watch = None;
+                        }
+                        alive
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        }));
+    }
+
     fn bind_window_player(&mut self, p: Entity<Player>, cx: &mut Context<Self>) {
         self.window_player = p.clone();
         set_active_player(p.clone(), cx);
@@ -2543,14 +2643,14 @@ impl AppView {
                 crate::save_window_bounds(window, cx);
             }
         }));
-        // "Background play" off: pause when the window is minimized, resume when restored.
-        // "Pause when minimized or unfocused" on: also pause whenever another window covers/steals focus,
-        // and resume when this window comes back to the front.
-        // a hold-for-2x can't outlive the window losing focus (the key/button release goes elsewhere)
-        let paused_by_unfocus = std::rc::Rc::new(std::cell::RefCell::new(Vec::<WeakEntity<Player>>::new()));
-        let paused_by_unfocus_act = paused_by_unfocus.clone();
+        // "Background play" off: pause when this window is minimized, resume when restored.
+        // "Pause when minimized or unfocused" on: also pause whenever another window actually
+        // covers this window (leaving side-by-side split-screen & dual-monitor playback alone),
+        // and resume when uncovered or brought back to the front.
+        // A hold-for-2x can't outlive the window losing focus (the key/button release goes elsewhere).
         subs.push(cx.observe_window_activation(window, move |this: &mut Self, window, cx| {
             if window.is_window_active() {
+                this.occlusion_watch = None;
                 cx.set_global(AppHandle(cx.entity().downgrade()));
                 let active_player = this.current_player(cx);
                 set_active_player(active_player, cx);
@@ -2559,14 +2659,7 @@ impl AppView {
                     this.sidebar_cache = None;
                 }
                 super::history::refresh_current(cx, false);
-                let paused = std::mem::take(&mut *paused_by_unfocus_act.borrow_mut());
-                for pl in paused.into_iter().filter_map(|pl| pl.upgrade()) {
-                    pl.update(cx, |p, cx| {
-                        if p.video.is_some() && p.paused {
-                            p.set_paused(false, cx);
-                        }
-                    });
-                }
+                this.sync_auto_pause(window, None, cx);
                 cx.notify();
             } else {
                 this.space_down = false;
@@ -2575,80 +2668,30 @@ impl AppView {
                     p.end_boost();
                     cx.notify();
                 });
-                if store::settings_snapshot().pause_when_unfocused && crate::ui::pip::handle(cx).is_none() {
-                    let playback = cur.read(cx);
-                    if !playback.paused && playback.video.is_some() {
-                        cur.update(cx, |p, cx| p.set_paused(true, cx));
-                        let weak = cur.downgrade();
-                        let mut list = paused_by_unfocus_act.borrow_mut();
-                        if !list.iter().any(|w| w.entity_id() == weak.entity_id()) {
-                            list.push(weak);
-                        }
-                    }
-                }
+                this.sync_auto_pause(window, None, cx);
+                this.start_occlusion_watch(window, cx);
             }
         }));
-        subs.push(window.observe_window_visibility({
-            let paused_by_us = std::rc::Rc::new(std::cell::RefCell::new(Vec::<WeakEntity<Player>>::new()));
-            let paused_by_unfocus_vis = paused_by_unfocus.clone();
-            move |vis, window, cx| {
-                crate::idle_inhibit::set_main_visible(cx, vis.is_visible());
-                // automatic picture-in-picture on minimize (deferred: it opens or closes
-                // another window); its player keeps playing below
-                let minimized = !vis.is_visible() && window_minimized(window);
-                let auto_pip = minimized.then(|| crate::ui::pip::auto_pip_player(cx)).flatten();
-                if minimized || vis.is_visible() {
-                    cx.defer(move |cx| crate::ui::pip::main_window_minimized(minimized, cx));
-                }
-                // minimized or in the tray, nobody sees the video: stop decoding it (audio
-                // and a picture-in-picture window go on). Only when Windows says minimized:
-                // elsewhere "not visible" can also mean covered by another window.
-                let hidden = cfg!(windows) && !vis.is_visible() && window_minimized(window);
-                for player in tab_players(cx) {
-                    player.update(cx, |p, cx| p.set_window_hidden(hidden, cx));
-                }
-                if !vis.is_visible() {
-                    let s = store::settings_snapshot();
-                    if s.pause_when_unfocused && crate::ui::pip::handle(cx).is_none() {
-                        for player in tab_players(cx) {
-                            let playback = player.read(cx);
-                            if playback.paused || playback.video.is_none() { continue; }
-                            player.update(cx, |p, cx| p.set_paused(true, cx));
-                            let weak = player.downgrade();
-                            let mut list = paused_by_unfocus_vis.borrow_mut();
-                            if !list.iter().any(|w| w.entity_id() == weak.entity_id()) {
-                                list.push(weak);
-                            }
-                        }
-                        return;
-                    }
-                    if s.background_play || !window_minimized(window) {
-                        return;
-                    }
-                    let pip = crate::ui::pip::owner(cx).or(auto_pip);
-                    for player in tab_players(cx) {
-                        let playback = player.read(cx);
-                        if pip.as_ref() == Some(&player) || playback.paused || playback.video.is_none() { continue; }
-                        player.update(cx, |p, cx| p.set_paused(true, cx));
-                        paused_by_us.borrow_mut().push(player.downgrade());
-                    }
-                } else {
-                    let paused = std::mem::take(&mut *paused_by_us.borrow_mut());
-                    for player in paused.into_iter().filter_map(|player| player.upgrade()) {
-                        player.update(cx, |p, cx| {
-                            if p.video.is_some() { p.set_paused(false, cx); }
-                        });
-                    }
-                    if window.is_window_active() {
-                        let paused = std::mem::take(&mut *paused_by_unfocus_vis.borrow_mut());
-                        for player in paused.into_iter().filter_map(|player| player.upgrade()) {
-                            player.update(cx, |p, cx| {
-                                if p.video.is_some() && p.paused { p.set_paused(false, cx); }
-                            });
-                        }
-                    }
-                }
+        let vis_app = cx.entity().downgrade();
+        subs.push(window.observe_window_visibility(move |vis, window, cx| {
+            crate::idle_inhibit::set_main_visible(cx, vis.is_visible());
+            // automatic picture-in-picture on minimize (deferred: it opens or closes
+            // another window); its player keeps playing below
+            let minimized = !vis.is_visible() && window_minimized(window);
+            let auto_pip = minimized.then(|| crate::ui::pip::auto_pip_player(cx)).flatten();
+            if minimized || vis.is_visible() {
+                cx.defer(move |cx| crate::ui::pip::main_window_minimized(minimized, cx));
             }
+            // minimized or in the tray, nobody sees the video: stop decoding it (audio
+            // and a picture-in-picture window go on), scoped only to THIS window's players.
+            let hidden = cfg!(windows) && minimized;
+            let _ = vis_app.update(cx, |this, cx| {
+                this.window_visible = vis.is_visible();
+                for pl in this.owned_players() {
+                    pl.update(cx, |p, cx| p.set_window_hidden(hidden, cx));
+                }
+                this.sync_auto_pause(window, auto_pip.as_ref(), cx);
+            });
         }));
         subs.push(cx.observe_window_appearance(window, |_, window, cx| {
             if store::settings_snapshot().theme == "system" {
@@ -2667,7 +2710,15 @@ impl AppView {
             super::music::init(cx);
         }
         let music_bar = cx.new(super::music::MusicBar::new);
-        subs.push(cx.observe_global::<super::music::MusicMode>(|_, cx| cx.notify()));
+        subs.push(cx.observe_global::<super::music::MusicMode>(|this: &mut Self, cx| {
+            if super::music::on(cx) && this.auto_pause_active {
+                this.auto_pause_active = false;
+                for pl in this.owned_players() {
+                    pl.update(cx, |p, cx| p.auto_resume(cx));
+                }
+            }
+            cx.notify();
+        }));
         let main_view = cx.new(|cx| PlayerView::new(p.clone(), false, cx));
         let preview_view = cx.new(crate::player::preview::PreviewView::new);
         let images = crate::ui::image_cache::init(cx);
@@ -2802,6 +2853,9 @@ impl AppView {
             images,
             sidebar_cache: None,
             last_bounds_save: std::time::Instant::now(),
+            window_visible: true,
+            auto_pause_active: false,
+            occlusion_watch: None,
             dialog: None,
             yt_playlists: None,
             yt_playlist_session: None,
@@ -7801,7 +7855,123 @@ pub fn refresh_all_pages(cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// True when the window is minimized (iconic). Elsewhere a hidden window counts as minimized.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RectI {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+impl RectI {
+    fn width(self) -> i64 {
+        (self.right as i64 - self.left as i64).max(0)
+    }
+
+    fn height(self) -> i64 {
+        (self.bottom as i64 - self.top as i64).max(0)
+    }
+
+    fn area(self) -> i64 {
+        self.width() * self.height()
+    }
+
+    fn intersects(self, other: Self) -> bool {
+        self.left < other.right
+            && self.right > other.left
+            && self.top < other.bottom
+            && self.bottom > other.top
+    }
+}
+
+/// Coverage threshold at which a window is considered occluded by windows stacked above it.
+const OCCLUSION_COVER_RATIO: f64 = 0.85;
+
+/// Returns true when at least `min_ratio` of `target` is covered by the union of `covers`.
+/// Side-by-side split-screen and multi-monitor windows have 0% overlap and return false.
+fn is_rect_covered(target: RectI, covers: &[RectI], min_ratio: f64) -> bool {
+    let total = target.area();
+    if total <= 0 {
+        return false;
+    }
+    let mut remaining = vec![target];
+    for &c in covers {
+        if c.area() <= 0 {
+            continue;
+        }
+        let mut next = Vec::with_capacity(remaining.len());
+        for r in remaining {
+            if !r.intersects(c) {
+                next.push(r);
+                continue;
+            }
+            if c.top > r.top {
+                next.push(RectI { left: r.left, top: r.top, right: r.right, bottom: c.top });
+            }
+            if c.bottom < r.bottom {
+                next.push(RectI { left: r.left, top: c.bottom, right: r.right, bottom: r.bottom });
+            }
+            let mid_top = r.top.max(c.top);
+            let mid_bottom = r.bottom.min(c.bottom);
+            if c.left > r.left {
+                next.push(RectI { left: r.left, top: mid_top, right: c.left, bottom: mid_bottom });
+            }
+            if c.right < r.right {
+                next.push(RectI { left: c.right, top: mid_top, right: r.right, bottom: mid_bottom });
+            }
+        }
+        remaining = next;
+        if remaining.is_empty() {
+            return true;
+        }
+        if remaining.len() > 256 {
+            break;
+        }
+    }
+    let uncovered: i64 = remaining.iter().map(|r| r.area()).sum();
+    let covered = (total - uncovered).max(0) as f64 / total as f64;
+    covered >= min_ratio
+}
+
+#[cfg(target_os = "linux")]
+fn x11_window_id(window: &Window) -> Option<u32> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Xlib(w) => u32::try_from(w.window).ok(),
+        RawWindowHandle::Xcb(w) => Some(w.window.get()),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn x11_window_is_hidden(
+    conn: &x11rb::rust_connection::RustConnection,
+    win: u32,
+    net_wm_state: u32,
+    net_wm_state_hidden: u32,
+    wm_state: u32,
+) -> bool {
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+    if let Ok(cookie) = conn.get_property(false, win, net_wm_state, AtomEnum::ATOM, 0, 64)
+        && let Ok(reply) = cookie.reply()
+        && reply.value32().is_some_and(|mut it| it.any(|a| a == net_wm_state_hidden))
+    {
+        return true;
+    }
+    // ICCCM WM_STATE: 3 == IconicState (minimized)
+    if let Ok(cookie) = conn.get_property(false, win, wm_state, wm_state, 0, 2)
+        && let Ok(reply) = cookie.reply()
+        && reply.value32().and_then(|mut it| it.next()) == Some(3)
+    {
+        return true;
+    }
+    false
+}
+
+/// True when the window is minimized (iconic) or hidden to the tray.
+/// On Windows: checks tray state + `IsIconic`.
+/// On Linux X11: checks EWMH `_NET_WM_STATE_HIDDEN` and ICCCM `WM_STATE == IconicState`.
+/// On Linux Wayland: Wayland does not expose minimized state directly (visibility observer handles it).
 fn window_minimized(window: &Window) -> bool {
     #[cfg(windows)]
     {
@@ -7814,15 +7984,237 @@ fn window_minimized(window: &Window) -> bool {
             fn IsIconic(hwnd: isize) -> i32;
         }
         if let Ok(h) = HasWindowHandle::window_handle(window)
-            && let RawWindowHandle::Win32(w) = h.as_raw() {
-                return unsafe { IsIconic(w.hwnd.get()) } != 0;
-            }
+            && let RawWindowHandle::Win32(w) = h.as_raw()
+        {
+            return unsafe { IsIconic(w.hwnd.get()) } != 0;
+        }
         false
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        use x11rb::protocol::xproto::ConnectionExt;
+        if let Some(win) = x11_window_id(window)
+            && let Ok((conn, _)) = x11rb::connect(None)
+            && let Ok(state_atom) = conn.intern_atom(false, b"_NET_WM_STATE").and_then(|c| c.reply())
+            && let Ok(hidden_atom) = conn.intern_atom(false, b"_NET_WM_STATE_HIDDEN").and_then(|c| c.reply())
+            && let Ok(wm_state_atom) = conn.intern_atom(false, b"WM_STATE").and_then(|c| c.reply())
+        {
+            return x11_window_is_hidden(&conn, win, state_atom.atom, hidden_atom.atom, wm_state_atom.atom);
+        }
+        // Wayland: surface hidden state is reported via `observe_window_visibility`.
+        false
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = window;
-        true
+        false
+    }
+}
+
+/// True when the window is genuinely covered (>= 85% of its content area) by other visible
+/// windows in front of it, or minimized/hidden. Returns false for side-by-side split-screen
+/// and multi-monitor setups even when another app has keyboard focus.
+fn window_occluded(window: &Window, window_visible: bool) -> bool {
+    if window_minimized(window) {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        let _ = window_visible;
+        let Some(my_hwnd) = hwnd_of(window) else {
+            return false;
+        };
+        use windows::Win32::Foundation::{POINT, RECT};
+        const GW_HWNDPREV: u32 = 3;
+        const GWL_EXSTYLE: i32 = -20;
+        const WS_EX_TRANSPARENT: u32 = 0x0000_0020;
+        const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+        const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
+        const DWMWA_EXTENDED_FRAME_BOUNDS: u32 = 9;
+        const DWMWA_CLOAKED: u32 = 14;
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn GetWindow(hwnd: isize, ucmd: u32) -> isize;
+            fn IsWindowVisible(hwnd: isize) -> i32;
+            fn IsIconic(hwnd: isize) -> i32;
+            fn GetWindowRect(hwnd: isize, lp_rect: *mut RECT) -> i32;
+            fn GetClientRect(hwnd: isize, lp_rect: *mut RECT) -> i32;
+            fn ClientToScreen(hwnd: isize, lp_point: *mut POINT) -> i32;
+            fn GetWindowLongW(hwnd: isize, n_index: i32) -> i32;
+        }
+        #[link(name = "dwmapi")]
+        unsafe extern "system" {
+            fn DwmGetWindowAttribute(
+                hwnd: isize,
+                dw_attribute: u32,
+                pv_attribute: *mut std::ffi::c_void,
+                cb_attribute: u32,
+            ) -> i32;
+        }
+        // Measure our client area in screen coordinates (excludes invisible Win10/11 drop shadow).
+        let mut client = RECT::default();
+        let mut origin = POINT { x: 0, y: 0 };
+        if unsafe { GetClientRect(my_hwnd, &mut client) } == 0
+            || unsafe { ClientToScreen(my_hwnd, &mut origin) } == 0
+        {
+            return false;
+        }
+        let my_rect = RectI {
+            left: origin.x + client.left,
+            top: origin.y + client.top,
+            right: origin.x + client.right,
+            bottom: origin.y + client.bottom,
+        };
+        if my_rect.area() <= 0 {
+            return false;
+        }
+
+        let mut covers = Vec::new();
+        let mut cur = unsafe { GetWindow(my_hwnd, GW_HWNDPREV) };
+        let mut steps = 0usize;
+        while cur != 0 && steps < 128 {
+            steps += 1;
+            if cur != my_hwnd
+                && unsafe { IsWindowVisible(cur) } != 0
+                && unsafe { IsIconic(cur) } == 0
+            {
+                let ex_style = unsafe { GetWindowLongW(cur, GWL_EXSTYLE) } as u32;
+                let click_through = (ex_style & WS_EX_TRANSPARENT) != 0;
+                let passive_tool = (ex_style & WS_EX_TOOLWINDOW) != 0 && (ex_style & WS_EX_NOACTIVATE) != 0;
+                let mut cloaked: u32 = 0;
+                let is_cloaked = unsafe {
+                    DwmGetWindowAttribute(
+                        cur,
+                        DWMWA_CLOAKED,
+                        (&mut cloaked as *mut u32).cast(),
+                        std::mem::size_of::<u32>() as u32,
+                    )
+                } == 0
+                    && cloaked != 0;
+                if !click_through && !passive_tool && !is_cloaked {
+                    let mut r = RECT::default();
+                    let ok = unsafe {
+                        DwmGetWindowAttribute(
+                            cur,
+                            DWMWA_EXTENDED_FRAME_BOUNDS,
+                            (&mut r as *mut RECT).cast(),
+                            std::mem::size_of::<RECT>() as u32,
+                        )
+                    } == 0
+                        || unsafe { GetWindowRect(cur, &mut r) } != 0;
+                    if ok {
+                        let rect = RectI { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+                        if rect.area() > 0 && rect.intersects(my_rect) {
+                            covers.push(rect);
+                        }
+                    }
+                }
+            }
+            cur = unsafe { GetWindow(cur, GW_HWNDPREV) };
+        }
+        is_rect_covered(my_rect, &covers, OCCLUSION_COVER_RATIO)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if !window_visible {
+            return true;
+        }
+        use x11rb::connection::Connection;
+        use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, MapState};
+        let Some(my_win) = x11_window_id(window) else {
+            // Wayland forbids cross-app window geometry queries; compositor visibility
+            // (`window_visible == false` above) is the authoritative occlusion/minimize signal.
+            return false;
+        };
+        let Ok((conn, screen_num)) = x11rb::connect(None) else {
+            return false;
+        };
+        let Some(screen) = conn.setup().roots.get(screen_num) else {
+            return false;
+        };
+        let root = screen.root;
+        let Ok(stacking_atom) = conn.intern_atom(false, b"_NET_CLIENT_LIST_STACKING").and_then(|c| c.reply()) else {
+            return false;
+        };
+        let Ok(state_atom) = conn.intern_atom(false, b"_NET_WM_STATE").and_then(|c| c.reply()) else {
+            return false;
+        };
+        let Ok(hidden_atom) = conn.intern_atom(false, b"_NET_WM_STATE_HIDDEN").and_then(|c| c.reply()) else {
+            return false;
+        };
+        let Ok(wm_state_atom) = conn.intern_atom(false, b"WM_STATE").and_then(|c| c.reply()) else {
+            return false;
+        };
+        let Ok(desktop_atom) = conn.intern_atom(false, b"_NET_WM_DESKTOP").and_then(|c| c.reply()) else {
+            return false;
+        };
+        let get_desktop = |w: u32| -> Option<u32> {
+            conn.get_property(false, w, desktop_atom.atom, AtomEnum::CARDINAL, 0, 1)
+                .ok()?
+                .reply()
+                .ok()?
+                .value32()?
+                .next()
+        };
+        let get_rect = |w: u32| -> Option<RectI> {
+            let geom = conn.get_geometry(w).ok()?.reply().ok()?;
+            let pos = conn.translate_coordinates(w, root, 0, 0).ok()?.reply().ok()?;
+            Some(RectI {
+                left: pos.dst_x as i32,
+                top: pos.dst_y as i32,
+                right: pos.dst_x as i32 + geom.width as i32,
+                bottom: pos.dst_y as i32 + geom.height as i32,
+            })
+        };
+        let Some(my_rect) = get_rect(my_win) else {
+            return false;
+        };
+        if my_rect.area() <= 0 {
+            return false;
+        }
+        let my_desktop = get_desktop(my_win);
+        let Ok(reply) = conn
+            .get_property(false, root, stacking_atom.atom, AtomEnum::WINDOW, 0, 1024)
+            .and_then(|c| c.reply())
+        else {
+            return false;
+        };
+        let Some(iter) = reply.value32() else {
+            return false;
+        };
+        let stacking: Vec<u32> = iter.collect();
+        let Some(my_idx) = stacking.iter().position(|&w| w == my_win) else {
+            return false;
+        };
+        let mut covers = Vec::new();
+        for &w in stacking.iter().skip(my_idx + 1) {
+            if let Ok(attr) = conn.get_window_attributes(w).and_then(|c| c.reply())
+                && attr.map_state != MapState::VIEWABLE
+            {
+                continue;
+            }
+            if x11_window_is_hidden(&conn, w, state_atom.atom, hidden_atom.atom, wm_state_atom.atom) {
+                continue;
+            }
+            if let (Some(md), Some(od)) = (my_desktop, get_desktop(w))
+                && od != 0xFFFF_FFFF
+                && md != 0xFFFF_FFFF
+                && od != md
+            {
+                continue;
+            }
+            if let Some(rect) = get_rect(w)
+                && rect.area() > 0
+                && rect.intersects(my_rect)
+            {
+                covers.push(rect);
+            }
+        }
+        is_rect_covered(my_rect, &covers, OCCLUSION_COVER_RATIO)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        !window_visible
     }
 }
 
@@ -8198,4 +8590,47 @@ fn menu_checkbox(on: bool) -> impl IntoElement {
                 .bg(if on { hsla(0., 0., 1., 1.) } else { hsla(0., 0., 0.75, 1.) })
                 .shadow_sm(),
         )
+}
+
+#[cfg(test)]
+mod occlusion_tests {
+    use super::{OCCLUSION_COVER_RATIO, RectI, is_rect_covered};
+
+    #[test]
+    fn split_screen_and_dual_monitor_are_not_occluded() {
+        let stream_tube = RectI { left: 0, top: 0, right: 960, bottom: 1080 };
+        let right_half = RectI { left: 960, top: 0, right: 1920, bottom: 1080 };
+        let second_monitor = RectI { left: 1920, top: 0, right: 3840, bottom: 1080 };
+        assert!(!is_rect_covered(stream_tube, &[right_half], OCCLUSION_COVER_RATIO));
+        assert!(!is_rect_covered(stream_tube, &[second_monitor], OCCLUSION_COVER_RATIO));
+        assert!(!is_rect_covered(stream_tube, &[right_half, second_monitor], OCCLUSION_COVER_RATIO));
+    }
+
+    #[test]
+    fn small_floating_window_does_not_trigger_occlusion() {
+        let stream_tube = RectI { left: 100, top: 100, right: 1100, bottom: 800 };
+        // Small 300x200 calculator in one corner (~8.5% overlap)
+        let calc = RectI { left: 100, top: 100, right: 400, bottom: 300 };
+        assert!(!is_rect_covered(stream_tube, &[calc], OCCLUSION_COVER_RATIO));
+    }
+
+    #[test]
+    fn maximized_or_combined_windows_covering_window_trigger_occlusion() {
+        let stream_tube = RectI { left: 100, top: 100, right: 1100, bottom: 800 };
+        let maximized = RectI { left: 0, top: 0, right: 1920, bottom: 1080 };
+        assert!(is_rect_covered(stream_tube, &[maximized], OCCLUSION_COVER_RATIO));
+
+        // Two side-by-side windows in front together covering 100% of Stream Tube
+        let left_front = RectI { left: 0, top: 0, right: 600, bottom: 1080 };
+        let right_front = RectI { left: 600, top: 0, right: 1920, bottom: 1080 };
+        assert!(is_rect_covered(stream_tube, &[left_front, right_front], OCCLUSION_COVER_RATIO));
+
+        // Almost fully covered (90% height) -> occluded
+        let almost_full = RectI { left: 100, top: 170, right: 1100, bottom: 800 };
+        assert!(is_rect_covered(stream_tube, &[almost_full], OCCLUSION_COVER_RATIO));
+
+        // Half covered (50%) -> not occluded
+        let half = RectI { left: 100, top: 100, right: 600, bottom: 800 };
+        assert!(!is_rect_covered(stream_tube, &[half], OCCLUSION_COVER_RATIO));
+    }
 }
