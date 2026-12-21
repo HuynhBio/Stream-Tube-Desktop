@@ -2181,6 +2181,9 @@ pub struct AppView {
     music_bar: Entity<super::music::MusicBar>,
     /// Mini player placement: distance from the window's right and bottom edges, and width
     mini_geom: (f32, f32, f32),
+    /// Whether the mini player was visible on the previous render; used to reset
+    /// its position to the bottom-right corner every time it appears.
+    mini_visible: bool,
     mini_drag: Option<MiniDrag>,
     /// the last press on the mini player's title moved it (so its click doesn't open the video)
     mini_dragged: bool,
@@ -2631,7 +2634,11 @@ impl AppView {
         subs.push(cx.observe_global::<crate::offline::OfflineLibrary>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<crate::offline::NetworkStatus>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<crate::ui::pip::PipWindow>(|_, cx| cx.notify()));
+        crate::ui::pip::set_main_display(window, cx);
         subs.push(cx.observe_window_bounds(window, |this: &mut Self, window, cx| {
+            if !window_minimized(window) {
+                crate::ui::pip::set_main_display(window, cx);
+            }
             // persist placement at most twice a second while the user drags/resizes
             if this.last_bounds_save.elapsed() > std::time::Duration::from_millis(500) {
                 this.last_bounds_save = std::time::Instant::now();
@@ -2645,6 +2652,7 @@ impl AppView {
         // A hold-for-2x can't outlive the window losing focus (the key/button release goes elsewhere).
         subs.push(cx.observe_window_activation(window, move |this: &mut Self, window, cx| {
             if window.is_window_active() {
+                crate::ui::pip::set_main_display(window, cx);
                 this.occlusion_watch = None;
                 cx.set_global(AppHandle(cx.entity().downgrade()));
                 let active_player = this.current_player(cx);
@@ -2838,6 +2846,7 @@ impl AppView {
             mini_view,
             music_bar,
             mini_geom: load_mini_geom(),
+            mini_visible: false,
             mini_drag: None,
             mini_dragged: false,
             explicit_miniplayer: false,
@@ -6443,12 +6452,26 @@ impl AppView {
     fn render_mini_player(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let pl = self.current_player(cx);
         if crate::ui::pip::owner(cx).as_ref() == Some(&pl) || super::music::on(cx) {
+            self.mini_visible = false;
             return None;
         }
         let p = pal(cx);
-        let video = Self::mini_video(pl.read(cx))?.clone();
-        if matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
+        let Some(video) = Self::mini_video(pl.read(cx)).cloned() else {
+            self.mini_visible = false;
             return None;
+        };
+        if matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
+            self.mini_visible = false;
+            return None;
+        }
+        if !self.mini_visible {
+            let vp = window.viewport_size();
+            self.mini_geom = clamp_mini(
+                (MINI_DEFAULT_RIGHT, MINI_DEFAULT_BOTTOM, self.mini_geom.2),
+                vp.width.into(),
+                vp.height.into(),
+            );
+            self.mini_visible = true;
         }
         let id = video.id.clone();
         let is_short = video.is_short;
@@ -8015,6 +8038,8 @@ struct MiniDrag {
 
 const MINI_MIN_W: f32 = 260.0;
 const MINI_MAX_W: f32 = 960.0;
+const MINI_DEFAULT_RIGHT: f32 = 16.0;
+const MINI_DEFAULT_BOTTOM: f32 = 16.0;
 
 /// Keeps the mini player (right, bottom, width) inside a vw x vh window.
 fn clamp_mini((right, bottom, w): (f32, f32, f32), vw: f32, vh: f32) -> (f32, f32, f32) {
@@ -8027,13 +8052,13 @@ fn clamp_mini((right, bottom, w): (f32, f32, f32), vw: f32, vh: f32) -> (f32, f3
 }
 
 fn load_mini_geom() -> (f32, f32, f32) {
-    store::kv_get("mini_geom")
+    let w = store::kv_get("mini_geom")
         .and_then(|s| {
             let v: Vec<f32> = s.split(',').filter_map(|x| x.parse().ok()).collect();
-            (v.len() == 3).then(|| (v[0], v[1], v[2]))
+            (v.len() == 3).then(|| v[2].clamp(MINI_MIN_W, MINI_MAX_W))
         })
-        .map(|(r, b, w)| (r.max(8.0), b.max(8.0), w.clamp(MINI_MIN_W, MINI_MAX_W)))
-        .unwrap_or((16.0, 16.0, 400.0))
+        .unwrap_or(400.0);
+    (MINI_DEFAULT_RIGHT, MINI_DEFAULT_BOTTOM, w)
 }
 
 /// youtube.com's player menu: dark and translucent, rounded, 40 px rows with a

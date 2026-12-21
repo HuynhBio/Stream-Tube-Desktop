@@ -47,36 +47,54 @@ fn save_bounds(window: &Window, cx: &App) {
     crate::store::kv_set(BOUNDS_KEY, &v.to_string());
 }
 
-/// The saved place, if its display is still connected and the window's middle
-/// is on it.
-fn saved_bounds(cx: &App) -> Option<(Bounds<Pixels>, DisplayId)> {
+/// The saved PiP size, if valid. Position is always anchored to the bottom-right corner.
+fn saved_size() -> Option<Size<Pixels>> {
     let v: serde_json::Value = serde_json::from_str(&crate::store::kv_get(BOUNDS_KEY)?).ok()?;
     let f = |k: &str| v.get(k).and_then(|x| x.as_f64()).map(|x| px(x as f32));
-    let b = Bounds::new(point(f("x")?, f("y")?), size(f("w")?, f("h")?));
-    if b.size.width < MIN_SIZE.width || b.size.height < MIN_SIZE.height {
-        return None;
-    }
-    let display = match v.get("display").and_then(|d| d.as_str()) {
-        Some(id) => cx.displays().into_iter().find(|d| d.uuid().is_ok_and(|u| u.to_string() == id))?,
-        None => cx.primary_display()?,
-    };
-    display.bounds().contains(&b.center()).then(|| (b, display.id()))
+    let sz = size(f("w")?, f("h")?);
+    (sz.width >= MIN_SIZE.width && sz.height >= MIN_SIZE.height).then_some(sz)
 }
 
-/// The bottom right corner of the primary display.
-fn default_bounds(cx: &App) -> Bounds<Pixels> {
-    let size = DEFAULT_SIZE;
-    let origin = cx
-        .primary_display()
-        .map(|d| {
-            let b = d.bounds();
-            point(
-                b.origin.x + b.size.width - size.width - px(24.),
-                b.origin.y + b.size.height - size.height - px(72.),
-            )
-        })
-        .unwrap_or(point(px(80.), px(80.)));
-    Bounds::new(origin, size)
+/// The display currently hosting the active main Stream Tube window, updated
+/// whenever that window moves, activates, or opens so PiP always appears on the
+/// same monitor (even if opened while the main window is borrowed or minimized).
+#[derive(Default)]
+struct MainDisplay(Option<DisplayId>);
+impl Global for MainDisplay {}
+
+pub(crate) fn set_main_display(window: &Window, cx: &mut App) {
+    let b = window.bounds();
+    if b.size.width < px(100.) || b.size.height < px(100.) {
+        return;
+    }
+    if let Some(d) = window.display(cx) {
+        cx.set_global(MainDisplay(Some(d.id())));
+    }
+}
+
+/// The bottom right corner of the display hosting the active Stream Tube window
+/// (falling back to the primary display), keeping the saved size if valid.
+fn bottom_right_bounds(cx: &App) -> (Bounds<Pixels>, Option<DisplayId>) {
+    let sz = saved_size().unwrap_or(DEFAULT_SIZE);
+    let target_display = cx
+        .try_global::<MainDisplay>()
+        .and_then(|m| m.0)
+        .and_then(|id| cx.displays().into_iter().find(|d| d.id() == id))
+        .or_else(|| cx.primary_display());
+    match target_display {
+        Some(d) => {
+            let b = d.visible_bounds();
+            let w = sz.width.min((b.size.width - px(48.)).max(MIN_SIZE.width));
+            let h = sz.height.min((b.size.height - px(48.)).max(MIN_SIZE.height));
+            let clamped = Size { width: w, height: h };
+            let origin = point(
+                b.origin.x + b.size.width - clamped.width - px(24.),
+                b.origin.y + b.size.height - clamped.height - px(24.),
+            );
+            (Bounds::new(origin, clamped), Some(d.id()))
+        }
+        None => (Bounds::new(point(px(80.), px(80.)), sz), None),
+    }
 }
 
 pub fn handle(cx: &App) -> Option<AnyWindowHandle> {
@@ -147,10 +165,7 @@ fn open_pip(cx: &mut App, take_focus: bool) {
             let _ = h.update(cx, |_, window, cx| close(window, cx));
         }
     }
-    let (bounds, display_id) = match saved_bounds(cx) {
-        Some((b, display)) => (b, Some(display)),
-        None => (default_bounds(cx), None),
-    };
+    let (bounds, display_id) = bottom_right_bounds(cx);
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         display_id,
