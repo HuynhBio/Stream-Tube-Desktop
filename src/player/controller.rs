@@ -1325,6 +1325,7 @@ impl Player {
         self.history_report = crate::api::web::PlaybackReport::new(video.id.clone(), serial);
         self.sync_idle(cx);
         let s = store::settings_snapshot();
+        self.audio_only = s.audio_only;
         let id = video.id.clone();
         let refresh = if s.resume_playback && start.is_none() && !video.is_short {
             crate::ui::history::refresh_for_playback(cx)
@@ -1412,6 +1413,7 @@ impl Player {
                         p.streams_fetched_at = Some(Instant::now());
                         // default caption
                         let s = store::settings_snapshot();
+                        p.audio_only = s.audio_only;
                         let resume = start.or_else(|| s.resume_playback.then(|| store::resume_position(&id)).flatten());
                         p.caption = if s.captions_enabled {
                             p.streams.as_ref().and_then(|i| pick_caption(i, &s.captions_lang))
@@ -1905,6 +1907,8 @@ impl Player {
             } else if !s.sub_translate {
                 self.sub_translated = None;
             }
+        } else {
+            self.audio_only = s.audio_only;
         }
         cx.notify();
     }
