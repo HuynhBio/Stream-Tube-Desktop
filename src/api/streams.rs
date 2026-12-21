@@ -1870,15 +1870,27 @@ pub fn is_hdr_codecs(codecs: &str) -> bool {
     })
 }
 
-pub fn pick_formats<'a>(
-    info: &'a StreamInfo,
+/// True when `f` is one of YouTube's dedicated Enhanced Bitrate / Premium video
+/// streams (VP9 itag 616 for 1080p30, itag 356 for 1080p60, or labeled "Premium").
+fn is_premium_enhanced_bitrate(f: &StreamFormat) -> bool {
+    matches!(f.itag, 616 | 356) || f.quality_label.to_ascii_lowercase().contains("premium")
+}
+
+fn pick_video_with_enhanced<'a>(
+    videos: &'a [StreamFormat],
     max_height: u32,
     codec_pref: &str,
-    audio_lang: Option<&str>,
-) -> (Option<&'a StreamFormat>, Option<&'a StreamFormat>) {
+    enhanced: bool,
+) -> Option<&'a StreamFormat> {
     let codec_rank = |f: &StreamFormat| -> u32 {
         let c = f.codecs.to_lowercase();
-        let kind = if c.starts_with("av01") { "av1" } else if c.starts_with("vp9") || c.starts_with("vp09") { "vp9" } else { "h264" };
+        let kind = if c.starts_with("av01") {
+            "av1"
+        } else if c.starts_with("vp9") || c.starts_with("vp09") {
+            "vp9"
+        } else {
+            "h264"
+        };
         match (codec_pref, kind) {
             ("av1", "av1") | ("vp9", "vp9") | ("h264", "h264") => 3,
             (_, "vp9") => 2,
@@ -1887,15 +1899,28 @@ pub fn pick_formats<'a>(
         }
     };
     let sdr = |f: &StreamFormat| -> u8 { (!is_hdr_codecs(&f.codecs)) as u8 };
-    let st = crate::store::settings_snapshot();
-    // "Enhanced bitrate": the highest-bitrate stream at the chosen resolution, whatever its codec
-    let enhanced = st.enhanced_bitrate;
-    let video = info
-        .video
+    // "Enhanced bitrate": prefer YouTube's dedicated Premium Enhanced Bitrate
+    // stream when offered, while still respecting the user's codec preference
+    // among standard streams (so less-efficient H.264 with a higher raw bitrate
+    // never overrides VP9/AV1 at 1080p60).
+    videos
         .iter()
         .filter(|f| max_height == 0 || fmt_class(f) <= max_height)
-        .max_by_key(|f| if enhanced { (fmt_class(f), sdr(f), f.fps, f.bitrate as u32 / 1000, codec_rank(f)) } else { (fmt_class(f), sdr(f), f.fps, codec_rank(f), f.bitrate as u32 / 1000) })
-        .or_else(|| info.video.iter().min_by_key(|f| fmt_class(f)));
+        .max_by_key(|f| {
+            let premium = (enhanced && is_premium_enhanced_bitrate(f)) as u8;
+            (fmt_class(f), sdr(f), f.fps, premium, codec_rank(f), f.bitrate as u32 / 1000)
+        })
+        .or_else(|| videos.iter().min_by_key(|f| fmt_class(f)))
+}
+
+pub fn pick_formats<'a>(
+    info: &'a StreamInfo,
+    max_height: u32,
+    codec_pref: &str,
+    audio_lang: Option<&str>,
+) -> (Option<&'a StreamFormat>, Option<&'a StreamFormat>) {
+    let st = crate::store::settings_snapshot();
+    let video = pick_video_with_enhanced(&info.video, max_height, codec_pref, st.enhanced_bitrate);
     let audio = {
         let mut cands: Vec<&StreamFormat> = info.audio.iter().collect();
         if let Some(lang) = audio_lang {
@@ -2134,6 +2159,83 @@ mod tests {
         });
         let (video, _) = pick_formats(&info, 1080, "av1", None);
         assert_eq!(video.unwrap().codecs, "av01.0.08M.08");
+    }
+
+    #[test]
+    fn enhanced_bitrate_does_not_pick_h264_over_vp9_or_av1_at_1080p60() {
+        let formats = vec![
+            StreamFormat {
+                itag: 299,
+                codecs: "avc1.64002a".into(),
+                width: 1920,
+                height: 1080,
+                fps: 60,
+                bitrate: 5_800_000,
+                quality_label: "1080p60".into(),
+                ..Default::default()
+            },
+            StreamFormat {
+                itag: 303,
+                codecs: "vp09.00.41.08".into(),
+                width: 1920,
+                height: 1080,
+                fps: 60,
+                bitrate: 3_600_000,
+                quality_label: "1080p60".into(),
+                ..Default::default()
+            },
+            StreamFormat {
+                itag: 399,
+                codecs: "av01.0.09M.08".into(),
+                width: 1920,
+                height: 1080,
+                fps: 60,
+                bitrate: 2_500_000,
+                quality_label: "1080p60".into(),
+                ..Default::default()
+            },
+        ];
+        assert_eq!(pick_video_with_enhanced(&formats, 1080, "vp9", true).unwrap().itag, 303);
+        assert_eq!(pick_video_with_enhanced(&formats, 1080, "av1", true).unwrap().itag, 399);
+        assert_eq!(pick_video_with_enhanced(&formats, 1080, "h264", true).unwrap().itag, 299);
+    }
+
+    #[test]
+    fn enhanced_bitrate_picks_actual_premium_stream_when_available() {
+        let formats = vec![
+            StreamFormat {
+                itag: 137,
+                codecs: "avc1.640028".into(),
+                width: 1920,
+                height: 1080,
+                fps: 30,
+                bitrate: 4_200_000,
+                quality_label: "1080p".into(),
+                ..Default::default()
+            },
+            StreamFormat {
+                itag: 399,
+                codecs: "av01.0.08M.08".into(),
+                width: 1920,
+                height: 1080,
+                fps: 30,
+                bitrate: 1_800_000,
+                quality_label: "1080p".into(),
+                ..Default::default()
+            },
+            StreamFormat {
+                itag: 616,
+                codecs: "vp09.00.40.08".into(),
+                width: 1920,
+                height: 1080,
+                fps: 30,
+                bitrate: 4_800_000,
+                quality_label: "1080p Premium".into(),
+                ..Default::default()
+            },
+        ];
+        assert_eq!(pick_video_with_enhanced(&formats, 1080, "av1", true).unwrap().itag, 616);
+        assert_eq!(pick_video_with_enhanced(&formats, 1080, "av1", false).unwrap().itag, 399);
     }
 }
 
