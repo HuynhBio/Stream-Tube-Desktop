@@ -62,7 +62,8 @@ fn restore_native(window: HWND) {
     HIDDEN.set(None);
     // SAFETY: This is the HWND passed by Windows to the tray callback.
     unsafe {
-        let _ = ShowWindowAsync(window, SW_SHOW);
+        let cmd = if IsIconic(window).as_bool() { SW_RESTORE } else { SW_SHOW };
+        let _ = ShowWindow(window, cmd);
         let _ = SetForegroundWindow(window);
     }
 }

@@ -2275,7 +2275,8 @@ fn return_to_player(player: &Entity<Player>, window: &mut Window, cx: &mut App) 
         crate::ui::app::return_to_player_tab(route, player, window, cx);
         return;
     }
-    let main = crate::ui::pip::main_window(cx);
+    let main = crate::ui::app::window_owning_player(player, cx)
+        .or_else(|| crate::ui::pip::main_window(cx));
     let player = player.clone();
     crate::ui::pip::close(window, cx);
     if let Some(main) = main {

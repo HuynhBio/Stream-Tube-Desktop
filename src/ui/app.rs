@@ -112,6 +112,19 @@ pub(crate) fn main_window_count(cx: &App) -> usize {
         .unwrap_or(0)
 }
 
+/// Returns the main window handle that owns `player` (matching either its window
+/// player or one of its tabs), preferring the most recently active window.
+pub(crate) fn window_owning_player(player: &Entity<Player>, cx: &App) -> Option<AnyWindowHandle> {
+    let reg = cx.try_global::<WindowRegistry>()?;
+    reg.windows.iter().rev().find_map(|(_, handle, weak)| {
+        let app = weak.upgrade()?;
+        let a = app.read(cx);
+        let owns = &a.window_player == player
+            || a.tabs.iter().any(|t| t.player.as_ref() == Some(player));
+        owns.then_some(*handle)
+    })
+}
+
 pub fn window_closed(id: WindowId, cx: &mut App) {
     crate::ui::slot::remove_window(id, cx);
     CONTROL_RECTS.with(|r| {
@@ -753,6 +766,13 @@ pub(crate) fn return_to_player_tab(route: Route, player: &Entity<Player>, window
         Route::Shorts(id) => id.clone(),
         _ => None,
     };
+    fn already_on_video(r: &Route, target: &Route) -> bool {
+        match (r, target) {
+            (Route::Watch { id: a, .. }, Route::Watch { id: b, .. }) => a == b,
+            (Route::Shorts(Some(a)), Route::Shorts(Some(b))) => a == b,
+            _ => r == target,
+        }
+    }
     app.update(cx, |a, cx| {
         let owns = |t: &Tab| t.player.as_ref() == Some(player) || video.as_ref().is_some_and(|v| matches!(&t.route, Route::Watch { id, .. } if id == v));
         let current_owns = a.tabs.get(a.active_tab).and_then(|t| t.player.as_ref()) == Some(player)
@@ -760,10 +780,15 @@ pub(crate) fn return_to_player_tab(route: Route, player: &Entity<Player>, window
         if !current_owns
             && let Some(i) = (0..a.tabs.len()).find(|&i| i != a.active_tab && owns(&a.tabs[i])) {
                 a.switch_tab(i, window, cx);
-                if a.route == route || video.as_ref().is_some_and(|v| matches!(&a.route, Route::Watch { id, .. } if id == v)) {
+                if already_on_video(&a.route, &route) {
+                    cx.notify();
                     return;
                 }
             }
+        if already_on_video(&a.route, &route) {
+            cx.notify();
+            return;
+        }
         a.go(route, window, cx);
     });
 }
@@ -2638,11 +2663,11 @@ impl AppView {
         subs.push(cx.observe_window_bounds(window, |this: &mut Self, window, cx| {
             if !window_minimized(window) {
                 crate::ui::pip::set_main_display(window, cx);
-            }
-            // persist placement at most twice a second while the user drags/resizes
-            if this.last_bounds_save.elapsed() > std::time::Duration::from_millis(500) {
-                this.last_bounds_save = std::time::Instant::now();
-                crate::save_window_bounds(window, cx);
+                // persist placement at most twice a second while the user drags/resizes
+                if this.last_bounds_save.elapsed() > std::time::Duration::from_millis(500) {
+                    this.last_bounds_save = std::time::Instant::now();
+                    crate::save_window_bounds(window, cx);
+                }
             }
         }));
         // "Background play" off: pause when this window is minimized, resume when restored.
@@ -7465,7 +7490,8 @@ fn hide_to_tray(window: &Window) -> bool {
     { let _ = window; false }
 }
 
-/// Brings a minimized window back (leaves maximized/normal windows as they are).
+/// Brings a minimized window back to its exact prior state (maximized, snapped,
+/// or normal position on its monitor) without altering already-visible windows.
 pub fn restore_window(window: &mut Window) {
     #[cfg(windows)]
     if crate::tray::restore(window) {
@@ -7479,12 +7505,15 @@ pub fn restore_window(window: &mut Window) {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         #[link(name = "user32")]
         unsafe extern "system" {
-            fn ShowWindowAsync(hwnd: isize, cmd: i32) -> i32;
+            fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
         }
         if let Ok(h) = HasWindowHandle::window_handle(&*window)
             && let RawWindowHandle::Win32(w) = h.as_raw() {
                 const SW_RESTORE: i32 = 9;
-                unsafe { ShowWindowAsync(w.hwnd.get(), SW_RESTORE) };
+                // Synchronous ShowWindow ensures IsIconic() becomes false before
+                // window.activate_window() runs, preventing GPUI's activate() from
+                // queueing a second SW_RESTORE that would un-maximize the window.
+                unsafe { ShowWindow(w.hwnd.get(), SW_RESTORE) };
             }
     }
 }
