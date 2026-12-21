@@ -247,26 +247,68 @@ fn translate_bing(text: &str, source_lang: &str, target_lang: &str) -> Result<St
     Ok(result)
 }
 
-/// Translates `text` into `target_lang` using the specified `engine` (`"google"` or `"bing"`)
-/// and the user's configured source language, automatically falling back to the other engine if the primary fails.
-pub fn translate_with_engine(text: &str, target_lang: &str, engine: &str) -> Result<String> {
+/// Normalizes an arbitrary BCP-47 / YouTube caption language code into a valid
+/// translation source code (or `"auto"` when empty/unknown).
+pub fn normalize_source_code(code: &str) -> String {
+    let trimmed = code.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(crate::locale::AUTO_TRANSLATE_LANG) {
+        return crate::locale::AUTO_TRANSLATE_LANG.to_string();
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("zh-hans") || lower == "zh-cn" || lower == "zh-sg" {
+        return "zh-CN".to_string();
+    }
+    if lower.starts_with("zh-hant") || lower == "zh-tw" || lower == "zh-hk" {
+        return "zh-TW".to_string();
+    }
+    if let Some((base, _)) = trimmed.split_once(['-', '_']) {
+        if !base.is_empty() && base.chars().all(|c| c.is_ascii_alphabetic()) {
+            return base.to_ascii_lowercase();
+        }
+    }
+    if trimmed.chars().all(|c| c.is_ascii_alphabetic()) {
+        lower
+    } else {
+        crate::locale::AUTO_TRANSLATE_LANG.to_string()
+    }
+}
+
+/// Translates `text` from an explicit `source_lang` (`"auto"` for auto-detect) into
+/// `target_lang` using `engine` (`"google"` or `"bing"`), falling back to the other engine on error.
+pub fn translate_with_source_and_engine(
+    text: &str,
+    source_lang: &str,
+    target_lang: &str,
+    engine: &str,
+) -> Result<String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return Ok(String::new());
     }
-    let source_lang = configured_source().0;
-    if engine == "bing" {
-        translate_bing(text, source_lang, target_lang).or_else(|_| translate_google(text, source_lang, target_lang))
+    let src = if source_lang.is_empty() {
+        crate::locale::AUTO_TRANSLATE_LANG
     } else {
-        translate_google(text, source_lang, target_lang).or_else(|_| translate_bing(text, source_lang, target_lang))
+        source_lang
+    };
+    if engine == "bing" {
+        translate_bing(text, src, target_lang).or_else(|_| translate_google(text, src, target_lang))
+    } else {
+        translate_google(text, src, target_lang).or_else(|_| translate_bing(text, src, target_lang))
     }
 }
 
-/// Translates `text` into `target_lang` using the user's configured general engine,
-/// automatically falling back to the other engine if the primary fails.
+/// Translates `text` into `target_lang` using auto-detected source language and the specified
+/// `engine` (`"google"` or `"bing"`), automatically falling back to the other engine if the primary fails.
+pub fn translate_with_engine(text: &str, target_lang: &str, engine: &str) -> Result<String> {
+    translate_with_source_and_engine(text, crate::locale::AUTO_TRANSLATE_LANG, target_lang, engine)
+}
+
+/// Translates `text` into `target_lang` using the user's configured general source language
+/// and engine, automatically falling back to the other engine if the primary fails.
 pub fn translate(text: &str, target_lang: &str) -> Result<String> {
     let engine = crate::store::settings_snapshot().translate_engine.clone();
-    translate_with_engine(text, target_lang, &engine)
+    let source_lang = configured_source().0;
+    translate_with_source_and_engine(text, source_lang, target_lang, &engine)
 }
 
 #[cfg(test)]

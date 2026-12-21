@@ -962,15 +962,29 @@ fn built_chat_params(channel_id: &str, video_id: &str) -> String {
 }
 
 /// The send params youtube.com itself gets for this account: in the watch page's
-/// chat, or else in the chat's first poll.
+/// chat, or else in the chat's first poll (trying reload, invalidation, timed,
+/// and view-selector continuations).
 fn web_chat_params(video_id: &str) -> Option<String> {
-    let find_params = |v: &Value| crate::api::json::find(v, "sendLiveChatMessageEndpoint").and_then(|e| e.get("params")).and_then(Value::as_str).map(str::to_string);
+    let find_params = |v: &Value| {
+        crate::api::json::find(v, "sendLiveChatMessageEndpoint")
+            .and_then(|e| e.get("params"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
     let next = crate::api::web::web_call("next", json!({ "videoId": video_id })).ok()?;
     let chat = crate::api::json::find(&next, "liveChatRenderer")?;
     if let Some(p) = find_params(chat) {
         return Some(p);
     }
-    let token = chat.pointer("/continuations/0/reloadContinuationData/continuation").and_then(Value::as_str)?;
+    let token = chat
+        .pointer("/continuations/0/reloadContinuationData/continuation")
+        .or_else(|| chat.pointer("/continuations/0/invalidationContinuationData/continuation"))
+        .or_else(|| chat.pointer("/continuations/0/timedContinuationData/continuation"))
+        .or_else(|| {
+            crate::api::json::find(chat, "reloadContinuationData")
+                .and_then(|c| c.get("continuation"))
+        })
+        .and_then(Value::as_str)?;
     let poll = crate::api::web::web_call("live_chat/get_live_chat", json!({ "continuation": token })).ok()?;
     find_params(&poll)
 }

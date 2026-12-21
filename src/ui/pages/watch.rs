@@ -11,7 +11,7 @@ use crate::ui::widgets::*;
 use crate::ui::*;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 /// Live chat of a running stream, polled while the page is open.
@@ -26,6 +26,8 @@ struct LiveChat {
     sending: bool,
     /// cached translations keyed by (trimmed_source, target_code, engine)
     translations: HashMap<(String, &'static str, String), String>,
+    /// FIFO eviction order for `translations`
+    translation_order: VecDeque<(String, &'static str, String)>,
     /// keys currently being translated in a background batch
     in_flight: HashSet<(String, &'static str, String)>,
     /// message keys manually toggled for on-demand translation when auto-translate is off
@@ -279,6 +281,7 @@ impl WatchPage {
             generation: 0,
             sending: false,
             translations: HashMap::new(),
+            translation_order: VecDeque::new(),
             in_flight: HashSet::new(),
             manual_translated: HashSet::new(),
             input,
@@ -432,10 +435,17 @@ impl WatchPage {
                 chat.in_flight.remove(&key);
                 match res {
                     Ok(tr) => {
-                        if chat.translations.len() >= 512 {
-                            chat.translations.clear();
-                        }
                         if !tr.trim().is_empty() {
+                            if !chat.translations.contains_key(&key) {
+                                while chat.translations.len() >= 512 {
+                                    if let Some(oldest) = chat.translation_order.pop_front() {
+                                        chat.translations.remove(&oldest);
+                                    } else {
+                                        break;
+                                    }
+                                }
+                                chat.translation_order.push_back(key.clone());
+                            }
                             chat.translations.insert(key, tr);
                         }
                     }
@@ -467,6 +477,7 @@ impl WatchPage {
         }
         chat.sending = true;
         chat.input.update(cx, |st, cx| st.set_value("", window, cx));
+        let win_handle = window.window_handle();
         cx.spawn(async move |this, cx| {
             let t = text.clone();
             let res = blocking(move || crate::api::auth::send_live_chat(&channel, &video, &t)).await;
@@ -475,6 +486,16 @@ impl WatchPage {
                     chat.sending = false;
                 }
                 if let Err(e) = res {
+                    // Restore unsent text into the chat input if the user hasn't typed something new.
+                    if let Some(chat) = &this.chat
+                        && chat.input.read(cx).value().trim().is_empty()
+                    {
+                        let input = chat.input.clone();
+                        let restore = text.clone();
+                        let _ = win_handle.update(cx, |_, window, cx| {
+                            input.update(cx, |st, cx| st.set_value(restore, window, cx));
+                        });
+                    }
                     toast(cx, tf!("Message not sent: {0}", e));
                 }
                 cx.notify();

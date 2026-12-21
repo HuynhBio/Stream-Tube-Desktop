@@ -120,7 +120,8 @@ pub struct Player {
     /// Translated version of `sub_text` when real-time subtitle translation is active.
     pub sub_translated: Option<String>,
     sub_translate_serial: u64,
-    sub_translate_cache: std::collections::HashMap<(String, &'static str, String), String>,
+    sub_translate_cache: std::collections::HashMap<(String, String, &'static str, String), String>,
+    sub_translate_order: std::collections::VecDeque<(String, String, &'static str, String)>,
     pub queue: Vec<VideoItem>,
     pub queue_pos: Option<usize>,
     pub(crate) autoplay_next: Option<VideoItem>,
@@ -348,6 +349,7 @@ impl Player {
             sub_translated: None,
             sub_translate_serial: 0,
             sub_translate_cache: std::collections::HashMap::new(),
+            sub_translate_order: std::collections::VecDeque::new(),
             queue: Vec::new(),
             queue_pos: None,
             autoplay_next: None,
@@ -1313,6 +1315,7 @@ impl Player {
         self.sub_translated = None;
         self.sub_translate_serial += 1;
         self.sub_translate_cache.clear();
+        self.sub_translate_order.clear();
         if let Some(old) = self.frame.take() {
             cx.drop_image(old, None);
         }
@@ -1981,7 +1984,14 @@ impl Player {
         }
         let (target_code, _) = crate::api::translate::configured_sub_target();
         let engine = store::settings_snapshot().sub_translate_engine.clone();
-        let key = (text.clone(), target_code, engine.clone());
+        // Prefer the active caption track's own language code so changing the general
+        // comment source language never mis-translates video subtitles.
+        let source_lang = self
+            .caption
+            .and_then(|i| self.streams.as_ref()?.captions.get(i))
+            .map(|c| crate::api::translate::normalize_source_code(strip_orig_suffix(&c.lang)))
+            .unwrap_or_else(|| crate::locale::AUTO_TRANSLATE_LANG.to_string());
+        let key = (text.clone(), source_lang.clone(), target_code, engine.clone());
         if let Some(cached) = self.sub_translate_cache.get(&key) {
             self.sub_translated = Some(cached.clone());
             return;
@@ -1989,11 +1999,21 @@ impl Player {
         self.sub_translate_serial += 1;
         let serial = self.sub_translate_serial;
         cx.spawn(async move |this, cx| {
-            let res = blocking(move || crate::api::translate::translate_with_engine(&text, target_code, &engine)).await;
+            let res = blocking(move || {
+                crate::api::translate::translate_with_source_and_engine(&text, &source_lang, target_code, &engine)
+            })
+            .await;
             let _ = this.update(cx, |p, cx| {
                 if let Ok(tr) = res {
-                    if p.sub_translate_cache.len() >= 512 {
-                        p.sub_translate_cache.clear();
+                    if !p.sub_translate_cache.contains_key(&key) {
+                        while p.sub_translate_cache.len() >= 512 {
+                            if let Some(oldest) = p.sub_translate_order.pop_front() {
+                                p.sub_translate_cache.remove(&oldest);
+                            } else {
+                                break;
+                            }
+                        }
+                        p.sub_translate_order.push_back(key.clone());
                     }
                     p.sub_translate_cache.insert(key, tr.clone());
                     if p.sub_translate_serial == serial {
@@ -2133,6 +2153,9 @@ impl Player {
         }
         let t = self.reload_start();
         self.load_current(t, true, cx);
+        // Sync the updated audio_only setting to any other open tabs/windows without
+        // re-entering `self` (when `apply_settings` runs on `self`, `s.audio_only == self.audio_only`).
+        cx.defer(|cx| apply_settings(cx));
     }
 
     pub fn available_qualities(&self) -> Vec<u32> {

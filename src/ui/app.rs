@@ -299,13 +299,16 @@ fn open_window_with_tab(transferred: TransferredTab, bounds: Option<WindowBounds
         let app = cx.new(|cx| AppView::new_in_window(window, tab, false, cx));
         cx.new(|_| Shell::new(app))
     });
-    // Notify existing windows so their tab bars appear when >= 2 windows are open.
-    if let Some(reg) = cx.try_global::<WindowRegistry>() {
-        let apps: Vec<Entity<AppView>> = reg.windows.iter().filter_map(|(_, _, w)| w.upgrade()).collect();
-        for a in apps {
-            a.update(cx, |_, cx| cx.notify());
+    // Notify existing windows (deferred so calling this from inside an `AppView`
+    // callback such as `Ctrl+N` in `on_key` never re-enters that `AppView`).
+    cx.defer(|cx| {
+        if let Some(reg) = cx.try_global::<WindowRegistry>() {
+            let apps: Vec<Entity<AppView>> = reg.windows.iter().filter_map(|(_, _, w)| w.upgrade()).collect();
+            for a in apps {
+                a.update(cx, |_, cx| cx.notify());
+            }
         }
-    }
+    });
 }
 
 type TabRectEntry = (Option<Bounds<Pixels>>, Vec<(u64, Bounds<Pixels>)>);
@@ -5420,6 +5423,7 @@ impl AppView {
                     page.update(cx, |s, cx| s.step(if k == "down" { 1 } else { -1 }, cx));
                     return;
                 }
+        let p = self.current_player(cx);
         // scrolling from the keyboard: PageUp/PageDown everywhere; the arrows,
         // Home/End and Space too on pages without a big player (on the watch page
         // they seek, change the volume and pause)
@@ -5427,12 +5431,11 @@ impl AppView {
             let watching = matches!(self.route, Route::Watch { .. } | Route::Shorts(_));
             let scroll_key = matches!(k, "pageup" | "pagedown")
                 || (!watching && matches!(k, "up" | "down" | "home" | "end"))
-                || (!watching && k == "space" && player(cx).read(cx).video.is_none());
+                || (!watching && k == "space" && p.read(cx).video.is_none());
             if scroll_key && crate::ui::widgets::scroll_page_key(k, m.shift, window) {
                 return;
             }
         }
-        let p = player(cx);
         if p.read(cx).video.is_none() {
             return;
         }
@@ -7556,6 +7559,7 @@ impl Render for AppView {
             });
         let page_area = page_area.id("page-area");
         if fullscreen {
+            self.mini_visible = false;
             root = root.child(page_area.size_full());
         } else {
             let sidebar = if is_watch || vp.width < px(NO_SIDEBAR_BELOW) {
@@ -7989,6 +7993,58 @@ fn x11_window_is_hidden(
     false
 }
 
+#[cfg(target_os = "linux")]
+struct X11Cached {
+    conn: x11rb::rust_connection::RustConnection,
+    root: u32,
+    stacking_atom: u32,
+    state_atom: u32,
+    hidden_atom: u32,
+    wm_state_atom: u32,
+    desktop_atom: u32,
+}
+
+#[cfg(target_os = "linux")]
+impl X11Cached {
+    fn connect() -> Option<Self> {
+        use x11rb::connection::Connection;
+        use x11rb::protocol::xproto::ConnectionExt;
+        let (conn, screen_num) = x11rb::connect(None).ok()?;
+        let root = conn.setup().roots.get(screen_num)?.root;
+        let stacking_atom = conn.intern_atom(false, b"_NET_CLIENT_LIST_STACKING").ok()?.reply().ok()?.atom;
+        let state_atom = conn.intern_atom(false, b"_NET_WM_STATE").ok()?.reply().ok()?.atom;
+        let hidden_atom = conn.intern_atom(false, b"_NET_WM_STATE_HIDDEN").ok()?.reply().ok()?.atom;
+        let wm_state_atom = conn.intern_atom(false, b"WM_STATE").ok()?.reply().ok()?.atom;
+        let desktop_atom = conn.intern_atom(false, b"_NET_WM_DESKTOP").ok()?.reply().ok()?.atom;
+        Some(Self {
+            conn,
+            root,
+            stacking_atom,
+            state_atom,
+            hidden_atom,
+            wm_state_atom,
+            desktop_atom,
+        })
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn with_x11<T>(f: impl FnOnce(&X11Cached) -> Option<T>) -> Option<T> {
+    static X11: std::sync::OnceLock<parking_lot::Mutex<Option<X11Cached>>> = std::sync::OnceLock::new();
+    let mut guard = X11.get_or_init(|| parking_lot::Mutex::new(None)).lock();
+    if guard.is_none() {
+        *guard = X11Cached::connect();
+    }
+    if let Some(state) = guard.as_ref() {
+        if let Some(res) = f(state) {
+            return Some(res);
+        }
+        // Connection may have gone stale; drop so next call can reconnect cleanly.
+        *guard = None;
+    }
+    None
+}
+
 /// True when the window is minimized (iconic) or hidden to the tray.
 /// On Windows: checks tray state + `IsIconic`.
 /// On Linux X11: checks EWMH `_NET_WM_STATE_HIDDEN` and ICCCM `WM_STATE == IconicState`.
@@ -8013,14 +8069,9 @@ fn window_minimized(window: &Window) -> bool {
     }
     #[cfg(target_os = "linux")]
     {
-        use x11rb::protocol::xproto::ConnectionExt;
-        if let Some(win) = x11_window_id(window)
-            && let Ok((conn, _)) = x11rb::connect(None)
-            && let Ok(state_atom) = conn.intern_atom(false, b"_NET_WM_STATE").and_then(|c| c.reply())
-            && let Ok(hidden_atom) = conn.intern_atom(false, b"_NET_WM_STATE_HIDDEN").and_then(|c| c.reply())
-            && let Ok(wm_state_atom) = conn.intern_atom(false, b"WM_STATE").and_then(|c| c.reply())
-        {
-            return x11_window_is_hidden(&conn, win, state_atom.atom, hidden_atom.atom, wm_state_atom.atom);
+        if let Some(win) = x11_window_id(window) {
+            return with_x11(|x| Some(x11_window_is_hidden(&x.conn, win, x.state_atom, x.hidden_atom, x.wm_state_atom)))
+                .unwrap_or(false);
         }
         // Wayland: surface hidden state is reported via `observe_window_visibility`.
         false
@@ -8140,98 +8191,74 @@ fn window_occluded(window: &Window, window_visible: bool) -> bool {
         if !window_visible {
             return true;
         }
-        use x11rb::connection::Connection;
         use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, MapState};
         let Some(my_win) = x11_window_id(window) else {
             // Wayland forbids cross-app window geometry queries; compositor visibility
             // (`window_visible == false` above) is the authoritative occlusion/minimize signal.
             return false;
         };
-        let Ok((conn, screen_num)) = x11rb::connect(None) else {
-            return false;
-        };
-        let Some(screen) = conn.setup().roots.get(screen_num) else {
-            return false;
-        };
-        let root = screen.root;
-        let Ok(stacking_atom) = conn.intern_atom(false, b"_NET_CLIENT_LIST_STACKING").and_then(|c| c.reply()) else {
-            return false;
-        };
-        let Ok(state_atom) = conn.intern_atom(false, b"_NET_WM_STATE").and_then(|c| c.reply()) else {
-            return false;
-        };
-        let Ok(hidden_atom) = conn.intern_atom(false, b"_NET_WM_STATE_HIDDEN").and_then(|c| c.reply()) else {
-            return false;
-        };
-        let Ok(wm_state_atom) = conn.intern_atom(false, b"WM_STATE").and_then(|c| c.reply()) else {
-            return false;
-        };
-        let Ok(desktop_atom) = conn.intern_atom(false, b"_NET_WM_DESKTOP").and_then(|c| c.reply()) else {
-            return false;
-        };
-        let get_desktop = |w: u32| -> Option<u32> {
-            conn.get_property(false, w, desktop_atom.atom, AtomEnum::CARDINAL, 0, 1)
+        with_x11(|x| {
+            let conn = &x.conn;
+            let root = x.root;
+            let get_desktop = |w: u32| -> Option<u32> {
+                conn.get_property(false, w, x.desktop_atom, AtomEnum::CARDINAL, 0, 1)
+                    .ok()?
+                    .reply()
+                    .ok()?
+                    .value32()?
+                    .next()
+            };
+            let get_rect = |w: u32| -> Option<RectI> {
+                let geom = conn.get_geometry(w).ok()?.reply().ok()?;
+                let pos = conn.translate_coordinates(w, root, 0, 0).ok()?.reply().ok()?;
+                Some(RectI {
+                    left: pos.dst_x as i32,
+                    top: pos.dst_y as i32,
+                    right: pos.dst_x as i32 + geom.width as i32,
+                    bottom: pos.dst_y as i32 + geom.height as i32,
+                })
+            };
+            let my_rect = get_rect(my_win)?;
+            if my_rect.area() <= 0 {
+                return Some(false);
+            }
+            let my_desktop = get_desktop(my_win);
+            let reply = conn
+                .get_property(false, root, x.stacking_atom, AtomEnum::WINDOW, 0, 1024)
                 .ok()?
                 .reply()
-                .ok()?
-                .value32()?
-                .next()
-        };
-        let get_rect = |w: u32| -> Option<RectI> {
-            let geom = conn.get_geometry(w).ok()?.reply().ok()?;
-            let pos = conn.translate_coordinates(w, root, 0, 0).ok()?.reply().ok()?;
-            Some(RectI {
-                left: pos.dst_x as i32,
-                top: pos.dst_y as i32,
-                right: pos.dst_x as i32 + geom.width as i32,
-                bottom: pos.dst_y as i32 + geom.height as i32,
-            })
-        };
-        let Some(my_rect) = get_rect(my_win) else {
-            return false;
-        };
-        if my_rect.area() <= 0 {
-            return false;
-        }
-        let my_desktop = get_desktop(my_win);
-        let Ok(reply) = conn
-            .get_property(false, root, stacking_atom.atom, AtomEnum::WINDOW, 0, 1024)
-            .and_then(|c| c.reply())
-        else {
-            return false;
-        };
-        let Some(iter) = reply.value32() else {
-            return false;
-        };
-        let stacking: Vec<u32> = iter.collect();
-        let Some(my_idx) = stacking.iter().position(|&w| w == my_win) else {
-            return false;
-        };
-        let mut covers = Vec::new();
-        for &w in stacking.iter().skip(my_idx + 1) {
-            if let Ok(attr) = conn.get_window_attributes(w).and_then(|c| c.reply())
-                && attr.map_state != MapState::VIEWABLE
-            {
-                continue;
+                .ok()?;
+            let stacking: Vec<u32> = reply.value32()?.collect();
+            let Some(my_idx) = stacking.iter().position(|&w| w == my_win) else {
+                return Some(false);
+            };
+            let mut covers = Vec::new();
+            for &w in stacking.iter().skip(my_idx + 1) {
+                if let Ok(attr) = conn.get_window_attributes(w).and_then(|c| c.reply())
+                    && attr.map_state != MapState::VIEWABLE
+                {
+                    continue;
+                }
+                if x11_window_is_hidden(conn, w, x.state_atom, x.hidden_atom, x.wm_state_atom) {
+                    continue;
+                }
+                if let (Some(md), Some(od)) = (my_desktop, get_desktop(w))
+                    && od != 0xFFFF_FFFF
+                    && md != 0xFFFF_FFFF
+                    && od != md
+                {
+                    continue;
+                }
+                if let Some(rect) = get_rect(w)
+                    && rect.area() > 0
+                    && rect.intersects(my_rect)
+                {
+                    covers.push(rect);
+                }
             }
-            if x11_window_is_hidden(&conn, w, state_atom.atom, hidden_atom.atom, wm_state_atom.atom) {
-                continue;
-            }
-            if let (Some(md), Some(od)) = (my_desktop, get_desktop(w))
-                && od != 0xFFFF_FFFF
-                && md != 0xFFFF_FFFF
-                && od != md
-            {
-                continue;
-            }
-            if let Some(rect) = get_rect(w)
-                && rect.area() > 0
-                && rect.intersects(my_rect)
-            {
-                covers.push(rect);
-            }
-        }
-        is_rect_covered(my_rect, &covers, OCCLUSION_COVER_RATIO)
+            Some(is_rect_covered(my_rect, &covers, OCCLUSION_COVER_RATIO))
+        })
+        .unwrap_or(false)
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     {
