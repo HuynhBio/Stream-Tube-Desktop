@@ -1576,10 +1576,28 @@ impl Render for PlayerView {
                 && pl.caption.is_some()
                 && !pl.sub_text.is_empty()
             {
-                let big = !self.pip && (ui.fullscreen || ui.windowed);
-                let scale = if big { 1.35 } else { 1.0 };
-                let main_px = (settings.caption_size as f32 * 0.45 * scale).clamp(13.0, 44.0);
-                let orig_px = (main_px * 0.76).clamp(11.0, 32.0);
+                let rh = f32::from(self.root_bounds.get().size.height);
+                let view_h = if rh > 1.0 {
+                    rh
+                } else if self.pip {
+                    270.0
+                } else if mini {
+                    225.0
+                } else if ui.fullscreen || ui.windowed {
+                    f32::from(window.viewport_size().height)
+                } else {
+                    480.0
+                };
+                let cap_size = self
+                    .drag_cap
+                    .unwrap_or(settings.caption_size)
+                    .clamp(super::controller::CAPTION_SIZE_MIN, super::controller::CAPTION_SIZE_MAX)
+                    as f32;
+                // Match mpv's `sub-font-size` scaling (defined against a 720px virtual OSD height,
+                // where libass sizes fonts by ascender-descender ≈ 1.15x CSS/GPUI em size).
+                let main_px = (cap_size * (view_h / 720.0) / 1.15).clamp(10.0, 120.0);
+                let orig_px = (main_px * 0.85).clamp(9.0, 102.0);
+                let bottom_px = (caption_margin as f32 * view_h / 720.0).max(8.0);
                 let text_col = Hsla::from(rgb(settings.caption_color))
                     .opacity((settings.caption_opacity as f32 / 100.0).clamp(0.15, 1.0));
                 let bg_alpha = if settings.caption_background {
@@ -1614,7 +1632,6 @@ impl Render for PlayerView {
                         box_el = box_el.child(
                             div()
                                 .text_size(px(main_px))
-                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(text_col)
                                 .child(tr),
                         );
@@ -1623,7 +1640,6 @@ impl Render for PlayerView {
                     box_el = box_el.child(
                         div()
                             .text_size(px(main_px))
-                            .font_weight(FontWeight::MEDIUM)
                             .text_color(text_col)
                             .child(tr),
                     );
@@ -1640,7 +1656,7 @@ impl Render for PlayerView {
                     .absolute()
                     .left_0()
                     .right_0()
-                    .bottom(px(if show { 78. } else { 24. }))
+                    .bottom(px(bottom_px))
                     .px_8()
                     .flex()
                     .map(|d| match align {
