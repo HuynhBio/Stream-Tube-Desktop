@@ -1198,5 +1198,10 @@
   "Other languages": "Інші мови",
   "Auto-detect": "Автовизначення",
   "Source language": "Мова оригіналу",
-  "Source language for translation (Auto-detect by default)": "Мова оригіналу для перекладу (типово автовизначення)"
+  "Source language for translation (Auto-detect by default)": "Мова оригіналу для перекладу (типово автовизначення)",
+  "YouTube challenge solver": "Вирішувач перевірок YouTube",
+  "Version {0} · auto-updates only if solving fails": "Версія {0} · автооновлення лише в разі помилки",
+  "Updating YouTube challenge solver…": "Оновлення вирішувача перевірок YouTube…",
+  "YouTube challenge solver updated to {0}": "Вирішувач перевірок YouTube оновлено до {0}",
+  "Could not update solver: {0}": "Не вдалося оновити вирішувач: {0}"
 }

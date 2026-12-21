@@ -1198,5 +1198,10 @@
   "Other languages": "其他語言",
   "Auto-detect": "自動偵測",
   "Source language": "來源語言",
-  "Source language for translation (Auto-detect by default)": "翻譯的來源語言（預設為自動偵測）"
+  "Source language for translation (Auto-detect by default)": "翻譯的來源語言（預設為自動偵測）",
+  "YouTube challenge solver": "YouTube 挑戰求解器",
+  "Version {0} · auto-updates only if solving fails": "版本 {0} · 僅在解析失敗時自動更新",
+  "Updating YouTube challenge solver…": "正在更新 YouTube 挑戰求解器…",
+  "YouTube challenge solver updated to {0}": "YouTube 挑戰求解器已更新至 {0}",
+  "Could not update solver: {0}": "無法更新求解器：{0}"
 }

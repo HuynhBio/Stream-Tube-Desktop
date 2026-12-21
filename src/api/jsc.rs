@@ -16,13 +16,42 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-const EJS_RELEASE: &str = "https://github.com/yt-dlp/ejs/releases/latest/download";
+const EJS_TAG: &str = "0.9.0";
+const EJS_RELEASE: &str = "https://github.com/yt-dlp/ejs/releases/download/0.9.0";
+const EJS_API_LATEST: &str = "https://api.github.com/repos/yt-dlp/ejs/releases/latest";
+const EJS_DL_PREFIX: &str = "https://github.com/yt-dlp/ejs/releases/download/";
 const LIB_SCRIPT: &str = "yt.solver.lib.min.js";
+const LIB_SHA256: &str = "e6fe4b2737342acc9d89fa5f92d396327f70e4eb440502559dd10698db4eeb92";
 const CORE_SCRIPT: &str = "yt.solver.core.min.js";
+const CORE_SHA256: &str = "0d53402acfb7633a0cef0f7721a4c6afcaf535e69b9929b3735cd91d86b4d304";
 /// A solve takes an external runtime about a second; a wedged one is killed after this.
 const RUN_TIMEOUT: Duration = Duration::from_secs(90);
-/// How long a downloaded solver script is used before looking for a newer release.
-const SCRIPT_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
+
+static AUTO_UPDATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct SolverManifest {
+    tag: String,
+    lib_sha256: String,
+    core_sha256: String,
+}
+
+fn ejs_dir() -> PathBuf {
+    crate::store::data_dir().join("ejs")
+}
+
+fn read_manifest() -> Option<SolverManifest> {
+    let raw = std::fs::read_to_string(ejs_dir().join("manifest.json")).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+/// Currently active solver version tag (updated manifest if present, else pinned `EJS_TAG`).
+pub fn solver_version() -> String {
+    read_manifest()
+        .map(|m| m.tag)
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| EJS_TAG.to_string())
+}
 
 /// YouTube's current TV player script.
 pub struct Player {
@@ -214,37 +243,127 @@ type Scripts = Arc<(String, String)>;
 
 static SCRIPTS: Mutex<Option<(Scripts, Instant)>> = Mutex::new(None);
 
-/// The solver's lib and core scripts: from the data directory when they are
-/// less than a week old, otherwise the latest release (the old copy is kept
-/// when the download fails).
-fn scripts() -> Result<Scripts> {
-    if let Some((s, t)) = SCRIPTS.lock().clone()
-        && t.elapsed() < Duration::from_secs(24 * 3600) {
-            return Ok(s);
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn read_verified_script(dir: &std::path::Path, name: &str, expected_sha: &str) -> Option<String> {
+    let path = dir.join(name);
+    let bytes = std::fs::read(&path).ok()?;
+    if sha256_hex(&bytes) == expected_sha {
+        String::from_utf8(bytes).ok()
+    } else {
+        let _ = std::fs::remove_file(&path);
+        None
+    }
+}
+
+/// Downloads the latest `yt-dlp/ejs` release from GitHub, verifies both asset URLs
+/// and SHA-256 digests reported by GitHub API, saves them with a local manifest,
+/// and refreshes the in-memory solver cache. Called either manually from Settings
+/// or automatically once per session when the pinned solver fails to solve a challenge.
+pub fn update_solver() -> Result<String> {
+    let rel = http::get_json(EJS_API_LATEST).context("checking latest yt-dlp/ejs release")?;
+    let tag = rel
+        .get("tag_name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| anyhow!("missing tag_name in yt-dlp/ejs release"))?
+        .to_string();
+    let assets = rel
+        .get("assets")
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow!("missing assets in yt-dlp/ejs release"))?;
+
+    let fetch_asset = |name: &str| -> Result<(String, String)> {
+        let asset = assets
+            .iter()
+            .find(|a| a.get("name").and_then(Value::as_str) == Some(name))
+            .ok_or_else(|| anyhow!("{name} not found in yt-dlp/ejs {tag}"))?;
+        let url = asset
+            .get("browser_download_url")
+            .and_then(Value::as_str)
+            .filter(|u| u.starts_with(EJS_DL_PREFIX))
+            .ok_or_else(|| anyhow!("unexpected download URL for {name}"))?;
+        let expected_sha = asset
+            .get("digest")
+            .and_then(Value::as_str)
+            .and_then(|d| d.strip_prefix("sha256:"))
+            .map(str::to_ascii_lowercase)
+            .filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()))
+            .ok_or_else(|| anyhow!("GitHub gave no SHA-256 digest for {name}"))?;
+        let bytes = http::get_bytes(url, &[]).with_context(|| format!("downloading {name}"))?;
+        let actual_sha = sha256_hex(&bytes);
+        if actual_sha != expected_sha {
+            return Err(anyhow!(
+                "SHA-256 mismatch for {name}: expected {expected_sha}, got {actual_sha}"
+            ));
         }
-    let dir = crate::store::data_dir().join("ejs");
-    let _ = std::fs::create_dir_all(&dir);
-    let load = |name: &str| -> Result<String> {
-        let path = dir.join(name);
-        let fresh = std::fs::metadata(&path)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|m| m.elapsed().ok())
-            .is_some_and(|age| age < SCRIPT_MAX_AGE);
-        if fresh
-            && let Ok(s) = std::fs::read_to_string(&path) {
-                return Ok(s);
-            }
-        match http::get_text(&format!("{EJS_RELEASE}/{name}")) {
-            Ok(code) if code.contains("jsc") || code.len() > 1000 => {
-                let _ = std::fs::write(&path, &code);
-                Ok(code)
-            }
-            Ok(_) => Err(anyhow!("unexpected content for {name}")),
-            Err(e) => std::fs::read_to_string(&path).map_err(|_| e).context(format!("downloading {name}")),
-        }
+        let code = String::from_utf8(bytes).with_context(|| format!("{name} is not valid UTF-8"))?;
+        Ok((code, actual_sha))
     };
-    let s = Arc::new((load(LIB_SCRIPT)?, load(CORE_SCRIPT)?));
+
+    let (lib_code, lib_sha) = fetch_asset(LIB_SCRIPT)?;
+    let (core_code, core_sha) = fetch_asset(CORE_SCRIPT)?;
+
+    let dir = ejs_dir();
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join(LIB_SCRIPT), lib_code.as_bytes())?;
+    std::fs::write(dir.join(CORE_SCRIPT), core_code.as_bytes())?;
+    let manifest = SolverManifest {
+        tag: tag.clone(),
+        lib_sha256: lib_sha,
+        core_sha256: core_sha,
+    };
+    std::fs::write(dir.join("manifest.json"), serde_json::to_string_pretty(&manifest)?)?;
+
+    let s = Arc::new((lib_code, core_code));
+    *SCRIPTS.lock() = Some((s, Instant::now()));
+    solved_cache().lock().clear();
+    Ok(tag)
+}
+
+/// The solver lib and core scripts: prefers a verified user/fallback-updated copy
+/// (if its SHA-256 matches `manifest.json`), otherwise uses the pinned release with
+/// hardcoded SHA-256 hashes. Never performs silent periodic background downloads.
+fn scripts() -> Result<Scripts> {
+    if let Some((s, _)) = SCRIPTS.lock().clone() {
+        return Ok(s);
+    }
+    let dir = ejs_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    if let Some(m) = read_manifest()
+        && let (Some(lib), Some(core)) = (
+            read_verified_script(&dir, LIB_SCRIPT, &m.lib_sha256),
+            read_verified_script(&dir, CORE_SCRIPT, &m.core_sha256),
+        )
+    {
+        let s = Arc::new((lib, core));
+        *SCRIPTS.lock() = Some((s.clone(), Instant::now()));
+        return Ok(s);
+    }
+    let load_pinned = |name: &str, expected_sha: &str| -> Result<String> {
+        if let Some(cached) = read_verified_script(&dir, name, expected_sha) {
+            return Ok(cached);
+        }
+        let bytes = http::get_bytes(&format!("{EJS_RELEASE}/{name}"), &[])
+            .with_context(|| format!("downloading {name}"))?;
+        let actual_sha = sha256_hex(&bytes);
+        if actual_sha != expected_sha {
+            return Err(anyhow!(
+                "SHA-256 mismatch for {name}: expected {expected_sha}, got {actual_sha}"
+            ));
+        }
+        let code = String::from_utf8(bytes).with_context(|| format!("{name} is not valid UTF-8"))?;
+        let _ = std::fs::write(dir.join(name), code.as_bytes());
+        Ok(code)
+    };
+    let s = Arc::new((
+        load_pinned(LIB_SCRIPT, LIB_SHA256)?,
+        load_pinned(CORE_SCRIPT, CORE_SHA256)?,
+    ));
     *SCRIPTS.lock() = Some((s.clone(), Instant::now()));
     Ok(s)
 }
@@ -263,9 +382,54 @@ fn solved_cache() -> &'static SolvedCache {
     C.get_or_init(Default::default)
 }
 
+fn run_solve_attempt(
+    rt: &Runtime,
+    scripts: &Scripts,
+    player: &Player,
+    requests: &[Value],
+) -> Result<Vec<(bool, HashMap<String, String>)>> {
+    let data = json!({ "type": "player", "player": player.js, "requests": requests, "output_preprocessed": false });
+    let program = format!(
+        "{}\nObject.assign(globalThis, lib);\n{}\nconsole.log(JSON.stringify(jsc({})));\n",
+        scripts.0,
+        scripts.1,
+        serde_json::to_string(&data)?
+    );
+    let stdout = run(rt, program)?;
+    let v: Value = serde_json::from_str(stdout.trim()).context("solver output is not JSON")?;
+    if v.get("type").and_then(Value::as_str) == Some("error") {
+        return Err(anyhow!("solver: {}", v.get("error").and_then(Value::as_str).unwrap_or("unknown error")));
+    }
+    let responses = v.get("responses").and_then(Value::as_array).ok_or_else(|| anyhow!("solver: no responses"))?;
+    let mut parsed = Vec::new();
+    let mut solved_any = false;
+    for (req, resp) in requests.iter().zip(responses) {
+        let is_sig = req["type"] == "sig";
+        if resp.get("type").and_then(Value::as_str) == Some("error") {
+            if crate::perf::on() {
+                eprintln!("[jsc] {} challenge failed: {}", if is_sig { "sig" } else { "n" }, resp.get("error").and_then(Value::as_str).unwrap_or(""));
+            }
+            continue;
+        }
+        let mut map = HashMap::new();
+        for (challenge, solved) in resp.get("data").and_then(Value::as_object).into_iter().flatten() {
+            if let Some(solved) = solved.as_str() {
+                map.insert(challenge.clone(), solved.to_string());
+                solved_any = true;
+            }
+        }
+        parsed.push((is_sig, map));
+    }
+    if !solved_any {
+        return Err(anyhow!("solver returned no solved challenges"));
+    }
+    Ok(parsed)
+}
+
 /// Solves `n` and signature challenges against the given player. Results are
 /// cached per player, so a video whose challenges were seen before costs no
-/// process start.
+/// process start. Uses the pinned solver by default and only fetches a newer
+/// verified release if solving fails (once per session).
 pub fn solve(player: &Player, n: &[String], sig: &[String]) -> Result<Solved> {
     let mut out = Solved::default();
     let (mut todo_n, mut todo_sig) = (Vec::new(), Vec::new());
@@ -302,33 +466,27 @@ pub fn solve(player: &Player, n: &[String], sig: &[String]) -> Result<Solved> {
     if !todo_sig.is_empty() {
         requests.push(json!({ "type": "sig", "challenges": todo_sig }));
     }
-    let data = json!({ "type": "player", "player": player.js, "requests": requests, "output_preprocessed": false });
-    let program = format!(
-        "{}\nObject.assign(globalThis, lib);\n{}\nconsole.log(JSON.stringify(jsc({})));\n",
-        scripts.0,
-        scripts.1,
-        serde_json::to_string(&data)?
-    );
     let t = Instant::now();
-    let stdout = run(&rt, program)?;
-    let v: Value = serde_json::from_str(stdout.trim()).context("solver output is not JSON")?;
-    if v.get("type").and_then(Value::as_str) == Some("error") {
-        return Err(anyhow!("solver: {}", v.get("error").and_then(Value::as_str).unwrap_or("unknown error")));
-    }
-    let responses = v.get("responses").and_then(Value::as_array).ok_or_else(|| anyhow!("solver: no responses"))?;
-    let mut cache = solved_cache().lock();
-    for (req, resp) in requests.iter().zip(responses) {
-        let is_sig = req["type"] == "sig";
-        if resp.get("type").and_then(Value::as_str) == Some("error") {
-            if crate::perf::on() {
-                eprintln!("[jsc] {} challenge failed: {}", if is_sig { "sig" } else { "n" }, resp.get("error").and_then(Value::as_str).unwrap_or(""));
+    let parsed = match run_solve_attempt(&rt, &scripts, player, &requests) {
+        Ok(res) => res,
+        Err(first_err) => {
+            // Conditional fallback: only fetch a newer verified yt-dlp/ejs release
+            // when the current solver actually fails, at most once per session.
+            if !AUTO_UPDATED.swap(true, std::sync::atomic::Ordering::SeqCst)
+                && update_solver().is_ok()
+                && let Ok(fresh) = self::scripts()
+            {
+                run_solve_attempt(&rt, &fresh, player, &requests)?
+            } else {
+                return Err(first_err);
             }
-            continue;
         }
-        for (challenge, solved) in resp.get("data").and_then(Value::as_object).into_iter().flatten() {
-            let Some(solved) = solved.as_str() else { continue };
-            cache.insert((player.id.clone(), is_sig, challenge.clone()), solved.to_string());
-            if is_sig { &mut out.sig } else { &mut out.n }.insert(challenge.clone(), solved.to_string());
+    };
+    let mut cache = solved_cache().lock();
+    for (is_sig, map) in parsed {
+        for (challenge, solved) in map {
+            cache.insert((player.id.clone(), is_sig, challenge.clone()), solved.clone());
+            if is_sig { &mut out.sig } else { &mut out.n }.insert(challenge, solved);
         }
     }
     if crate::perf::on() {
@@ -337,27 +495,24 @@ pub fn solve(player: &Player, n: &[String], sig: &[String]) -> Result<Solved> {
     Ok(out)
 }
 
-/// Runs the program in the runtime, returning what it logged to the console.
+/// Runs the program in a strictly sandboxed runtime (Deno with zero permissions,
+/// or the built-in QuickJS engine with only `console.log`), never in Node.js.
 fn run(rt: &Runtime, program: String) -> Result<String> {
-    if rt.kind == Kind::Embedded {
+    if rt.kind != Kind::Deno {
         return run_embedded(program);
     }
     let mut cmd = Command::new(&rt.path);
-    match rt.kind {
-        Kind::Deno => {
-            cmd.args(["run", "--ext=js", "--no-code-cache", "--no-prompt", "--no-remote", "--no-lock", "--node-modules-dir=none", "--no-config", "-"]);
-        }
-        Kind::Node => {
-            // the permission flag left experimental status in Node 23.5
-            if rt.version >= (23, 5, 0) {
-                cmd.arg("--permission");
-            } else {
-                cmd.args(["--experimental-permission", "--no-warnings=ExperimentalWarning"]);
-            }
-            cmd.arg("-");
-        }
-        Kind::Embedded => unreachable!(),
-    }
+    cmd.args([
+        "run",
+        "--ext=js",
+        "--no-code-cache",
+        "--no-prompt",
+        "--no-remote",
+        "--no-lock",
+        "--node-modules-dir=none",
+        "--no-config",
+        "-",
+    ]);
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     crate::api::streams::hide_window(&mut cmd);
     let mut child = cmd.spawn().with_context(|| format!("starting {}", rt.describe()))?;

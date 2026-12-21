@@ -1198,5 +1198,10 @@
   "Other languages": "Inne języki",
   "Auto-detect": "Wykryj automatycznie",
   "Source language": "Język źródłowy",
-  "Source language for translation (Auto-detect by default)": "Język źródłowy tłumaczenia (domyślnie automatycznie)"
+  "Source language for translation (Auto-detect by default)": "Język źródłowy tłumaczenia (domyślnie automatycznie)",
+  "YouTube challenge solver": "Solver wyzwań YouTube",
+  "Version {0} · auto-updates only if solving fails": "Wersja {0} · aktualizuje się automatycznie tylko przy błędzie",
+  "Updating YouTube challenge solver…": "Aktualizowanie solvera wyzwań YouTube…",
+  "YouTube challenge solver updated to {0}": "Zaktualizowano solver wyzwań YouTube do {0}",
+  "Could not update solver: {0}": "Nie udało się zaktualizować solvera: {0}"
 }

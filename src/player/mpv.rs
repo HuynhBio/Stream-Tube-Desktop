@@ -217,12 +217,23 @@ fn lib() -> Result<&'static (Library, Fns)> {
         #[cfg(not(target_os = "linux"))]
         let mut candidates = Vec::new();
         #[cfg(windows)]
-        if let Some(d) = &exe_dir {
-            candidates.extend(LIBRARY_NAMES.iter().map(|name| d.join(name)));
+        {
+            if let Some(d) = &exe_dir {
+                candidates.extend(LIBRARY_NAMES.iter().map(|name| d.join(name)));
+            }
+            candidates.push(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/third_party/mpv/libmpv-2.dll")));
+            // Explicit trusted system/install directories only — never bare relative names
+            // (which would search CWD and risk DLL hijacking when launched from e.g. Downloads).
+            if let Some(sys_root) = std::env::var_os("SystemRoot") {
+                let sys32 = PathBuf::from(sys_root).join("System32");
+                candidates.extend(LIBRARY_NAMES.iter().map(|name| sys32.join(name)));
+            }
+            if let Some(pf) = std::env::var_os("ProgramFiles") {
+                let mpv_dir = PathBuf::from(pf).join("mpv");
+                candidates.extend(LIBRARY_NAMES.iter().map(|name| mpv_dir.join(name)));
+            }
         }
-        #[cfg(windows)]
-        candidates.push(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/third_party/mpv/libmpv-2.dll")));
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", windows)))]
         candidates.extend(LIBRARY_NAMES.iter().map(PathBuf::from));
         open_library(candidates)
     })

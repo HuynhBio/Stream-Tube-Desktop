@@ -1198,5 +1198,10 @@
   "Other languages": "Digər dillər",
   "Auto-detect": "Avtomatik aşkarlama",
   "Source language": "Mənbə dili",
-  "Source language for translation (Auto-detect by default)": "Tərcümə üçün mənbə dili (standart olaraq avtomatik)"
+  "Source language for translation (Auto-detect by default)": "Tərcümə üçün mənbə dili (standart olaraq avtomatik)",
+  "YouTube challenge solver": "YouTube çağırış həlledicisi",
+  "Version {0} · auto-updates only if solving fails": "Versiya {0} · yalnız həll uğursuz olduqda avtomatik yenilənir",
+  "Updating YouTube challenge solver…": "YouTube çağırış həlledicisi yenilənir…",
+  "YouTube challenge solver updated to {0}": "YouTube çağırış həlledicisi {0} versiyasına yeniləndi",
+  "Could not update solver: {0}": "Həlledicini yeniləmək olmadı: {0}"
 }

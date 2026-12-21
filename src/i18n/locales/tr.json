@@ -1198,5 +1198,10 @@
   "Other languages": "Diğer diller",
   "Auto-detect": "Otomatik algıla",
   "Source language": "Kaynak dil",
-  "Source language for translation (Auto-detect by default)": "Çeviri için kaynak dil (varsayılan olarak otomatik)"
+  "Source language for translation (Auto-detect by default)": "Çeviri için kaynak dil (varsayılan olarak otomatik)",
+  "YouTube challenge solver": "YouTube doğrulama çözücüsü",
+  "Version {0} · auto-updates only if solving fails": "Sürüm {0} · yalnızca çözme başarısız olursa otomatik güncellenir",
+  "Updating YouTube challenge solver…": "YouTube doğrulama çözücüsü güncelleniyor…",
+  "YouTube challenge solver updated to {0}": "YouTube doğrulama çözücüsü {0} sürümüne güncellendi",
+  "Could not update solver: {0}": "Çözücü güncellenemedi: {0}"
 }

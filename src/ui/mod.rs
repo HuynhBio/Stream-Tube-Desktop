@@ -205,18 +205,30 @@ pub struct Toasts {
 
 impl Global for Toasts {}
 
-/// Opens a web link in the browser. Links from comments, descriptions and release
-/// notes are untrusted, so only http(s) goes to the system: never files, network
-/// shares or other programs' URL schemes.
+/// Opens a web link in the browser. Links from comments, descriptions, annotations
+/// and external sources are untrusted, so only http(s) goes to the system: never
+/// files, network shares or other programs' URL schemes.
 pub fn open_web(url: &str) {
     if is_web_url(url) {
         let _ = open::that(url.trim());
     }
 }
 
+/// Non-blocking variant of [`open_web`], enforcing the same strict http(s) check.
+pub fn open_web_detached(url: &str) {
+    if is_web_url(url) {
+        let _ = open::that_detached(url.trim());
+    }
+}
+
 pub fn is_web_url(url: &str) -> bool {
-    let u = url.trim().to_ascii_lowercase();
-    (u.starts_with("https://") || u.starts_with("http://")) && !u.contains(char::is_whitespace)
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    url::Url::parse(trimmed)
+        .ok()
+        .is_some_and(|u| matches!(u.scheme(), "http" | "https") && u.has_host())
 }
 
 pub fn toast(cx: &mut App, text: impl Into<SharedString>) {

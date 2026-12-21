@@ -278,8 +278,12 @@ fn action_for(url: &str, video_id: &str) -> Option<Action> {
     // YouTube's redirect links wrap the real address in q=
     if url.contains("youtube.com/redirect")
         && let Some(q) = url.split(['?', '&']).find_map(|kv| kv.strip_prefix("q=")) {
-            return Some(Action::Web(http::urldecode(q)));
+            let decoded = http::urldecode(q);
+            return crate::ui::is_web_url(&decoded).then_some(Action::Web(decoded));
         }
+    if !crate::ui::is_web_url(&url) {
+        return None;
+    }
     let host = url.split("://").nth(1).unwrap_or("").split(['/', '?', '#']).next().unwrap_or("").to_lowercase();
     let youtube = host == "youtu.be" || host == "youtube.com" || host.ends_with(".youtube.com");
     if !youtube {
@@ -453,6 +457,18 @@ Thanks</TEXT>
         assert_eq!(w.style, "speech");
         assert_eq!((w.bg, w.fg, w.text_size), (0xFFFFFF, 0, 3.15));
         assert_eq!(w.action, Some(Action::Web("http://example.org/page?x=1".into())));
+    }
+
+    #[test]
+    fn rejects_non_http_annotation_urls() {
+        assert_eq!(action_for("file:///C:/Windows/System32/calc.exe", "abc"), None);
+        assert_eq!(action_for("javascript:alert(1)", "abc"), None);
+        assert_eq!(action_for("ms-msdt:/id", "abc"), None);
+        assert_eq!(action_for(r"\\attacker\share\payload.exe", "abc"), None);
+        assert_eq!(
+            action_for("https://www.youtube.com/redirect?q=file%3A%2F%2F%2FC%3A%2Ftest.exe", "abc"),
+            None
+        );
     }
 
     #[test]

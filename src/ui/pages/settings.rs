@@ -1910,6 +1910,25 @@ impl SettingsPage {
                 })
                 .detach();
             }), cx))
+            .child(row(
+                "YouTube challenge solver",
+                &tf!("Version {0} · auto-updates only if solving fails", crate::api::jsc::solver_version()),
+                pill("ejs-u", Some("refresh-cw"), "Update", cx).on_click(|_, _, cx| {
+                    toast(cx, t("Updating YouTube challenge solver…"));
+                    cx.spawn(async move |cx| {
+                        let res = blocking(crate::api::jsc::update_solver).await;
+                        cx.update(|cx| {
+                            match res {
+                                Ok(tag) => toast(cx, tf!("YouTube challenge solver updated to {0}", tag)),
+                                Err(e) => toast(cx, tf!("Could not update solver: {0}", crate::ui::friendly_error(&e.to_string()))),
+                            }
+                            cx.refresh_windows();
+                        });
+                    })
+                    .detach();
+                }),
+                cx,
+            ))
     }
 
     fn downloads(&self, cx: &mut Context<Self>) -> Div {

@@ -136,20 +136,20 @@ mod windows_dlls {
         let archive = out_dir.join("mpv-dev.7z");
         println!("cargo:warning=third_party/mpv/libmpv-2.dll not found — downloading pinned libmpv from GitHub…");
 
-        let dl_script = format!(
-            "$ErrorActionPreference = 'Stop'; \
-             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; \
-             Invoke-WebRequest -Uri '{}' -OutFile '{}'; \
-             $h = (Get-FileHash '{}' -Algorithm SHA256).Hash.ToLower(); \
-             if ($h -ne '{}') {{ Remove-Item -Force '{}' -ErrorAction SilentlyContinue; throw \"SHA256 mismatch: $h\" }}",
-            MPV_URL,
-            archive.display(),
-            archive.display(),
-            MPV_SHA256,
-            archive.display()
-        );
+        const DL_SCRIPT: &str = "\
+            $ErrorActionPreference = 'Stop'; \
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; \
+            Invoke-WebRequest -Uri $env:ST_MPV_URL -OutFile $env:ST_MPV_ARCHIVE; \
+            $h = (Get-FileHash -LiteralPath $env:ST_MPV_ARCHIVE -Algorithm SHA256).Hash.ToLower(); \
+            if ($h -ne $env:ST_MPV_SHA256) { \
+                Remove-Item -Force -LiteralPath $env:ST_MPV_ARCHIVE -ErrorAction SilentlyContinue; \
+                throw \"SHA256 mismatch: $h\" \
+            }";
         let dl_ok = Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &dl_script])
+            .args(["-NoProfile", "-NonInteractive", "-Command", DL_SCRIPT])
+            .env("ST_MPV_URL", MPV_URL)
+            .env("ST_MPV_ARCHIVE", &archive)
+            .env("ST_MPV_SHA256", MPV_SHA256)
             .status()
             .is_ok_and(|s| s.success());
         if !dl_ok {

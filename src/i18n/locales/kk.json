@@ -1198,5 +1198,10 @@
   "Other languages": "Басқа тілдер",
   "Auto-detect": "Автоматты анықтау",
   "Source language": "Бастапқы тіл",
-  "Source language for translation (Auto-detect by default)": "Аударма үшін бастапқы тіл (әдепкіде автоматты)"
+  "Source language for translation (Auto-detect by default)": "Аударма үшін бастапқы тіл (әдепкіде автоматты)",
+  "YouTube challenge solver": "YouTube тапсырма шешушісі",
+  "Version {0} · auto-updates only if solving fails": "Нұсқасы {0} · тек шешу сәтсіз болғанда автожаңартылады",
+  "Updating YouTube challenge solver…": "YouTube тапсырма шешушісі жаңартылуда…",
+  "YouTube challenge solver updated to {0}": "YouTube тапсырма шешушісі {0} нұсқасына жаңартылды",
+  "Could not update solver: {0}": "Шешушіні жаңарту мүмкін болмады: {0}"
 }

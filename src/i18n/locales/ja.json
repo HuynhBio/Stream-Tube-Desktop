@@ -1198,5 +1198,10 @@
   "Other languages": "その他の言語",
   "Auto-detect": "自動検出",
   "Source language": "翻訳元の言語",
-  "Source language for translation (Auto-detect by default)": "翻訳元の言語（既定は自動検出）"
+  "Source language for translation (Auto-detect by default)": "翻訳元の言語（既定は自動検出）",
+  "YouTube challenge solver": "YouTube チャレンジソルバー",
+  "Version {0} · auto-updates only if solving fails": "バージョン {0} · 解析に失敗した場合のみ自動更新",
+  "Updating YouTube challenge solver…": "YouTube チャレンジソルバーを更新中…",
+  "YouTube challenge solver updated to {0}": "YouTube チャレンジソルバーを {0} に更新しました",
+  "Could not update solver: {0}": "ソルバーを更新できませんでした: {0}"
 }

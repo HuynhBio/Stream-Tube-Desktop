@@ -1198,5 +1198,10 @@
   "Other languages": "لغات أخرى",
   "Auto-detect": "اكتشاف تلقائي",
   "Source language": "لغة المصدر",
-  "Source language for translation (Auto-detect by default)": "لغة المصدر للترجمة (اكتشاف تلقائي افتراضيًا)"
+  "Source language for translation (Auto-detect by default)": "لغة المصدر للترجمة (اكتشاف تلقائي افتراضيًا)",
+  "YouTube challenge solver": "محلّل تحديات YouTube",
+  "Version {0} · auto-updates only if solving fails": "الإصدار {0} · يتحدّث تلقائيًا فقط عند فشل الحل",
+  "Updating YouTube challenge solver…": "جارٍ تحديث محلّل تحديات YouTube…",
+  "YouTube challenge solver updated to {0}": "تم تحديث محلّل تحديات YouTube إلى {0}",
+  "Could not update solver: {0}": "تعذّر تحديث المحلّل: {0}"
 }

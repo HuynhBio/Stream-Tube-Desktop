@@ -1198,5 +1198,10 @@
   "Other languages": "Другие языки",
   "Auto-detect": "Автоопределение",
   "Source language": "Исходный язык",
-  "Source language for translation (Auto-detect by default)": "Исходный язык перевода (по умолчанию автоопределение)"
+  "Source language for translation (Auto-detect by default)": "Исходный язык перевода (по умолчанию автоопределение)",
+  "YouTube challenge solver": "Решатель проверок YouTube",
+  "Version {0} · auto-updates only if solving fails": "Версия {0} · автообновление только при ошибке",
+  "Updating YouTube challenge solver…": "Обновление решателя проверок YouTube…",
+  "YouTube challenge solver updated to {0}": "Решатель проверок YouTube обновлён до {0}",
+  "Could not update solver: {0}": "Не удалось обновить решатель: {0}"
 }

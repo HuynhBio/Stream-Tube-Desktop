@@ -895,6 +895,9 @@ fn launch_external(id: &str, time: f64, custom: &str) -> anyhow::Result<String> 
         let n = std::path::Path::new(custom).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| custom.to_string());
         (n, custom.to_string())
     };
+    if !crate::ui::is_web_url(&video) || audio.as_deref().is_some_and(|a| !crate::ui::is_web_url(a)) {
+        anyhow::bail!("refused non-HTTP stream URL for external player");
+    }
     let lower = exe.to_lowercase();
     let mut cmd = Command::new(&exe);
     if lower.contains("vlc") {
@@ -904,7 +907,7 @@ fn launch_external(id: &str, time: f64, custom: &str) -> anyhow::Result<String> 
         if let Some(t) = start {
             cmd.arg(format!("--start-time={t}"));
         }
-        cmd.arg(format!("--meta-title={title}")).arg(&video);
+        cmd.arg(format!("--meta-title={title}")).arg("--").arg(&video);
     } else if lower.contains("celluloid") {
         if let Some(a) = &audio {
             cmd.arg(format!("--mpv-audio-file={a}"));
@@ -912,7 +915,7 @@ fn launch_external(id: &str, time: f64, custom: &str) -> anyhow::Result<String> 
         if let Some(t) = start {
             cmd.arg(format!("--mpv-start={t}"));
         }
-        cmd.arg(&video);
+        cmd.arg("--").arg(&video);
     } else if lower.contains("mpv") {
         if let Some(a) = &audio {
             cmd.arg(format!("--audio-file={a}"));
@@ -920,13 +923,16 @@ fn launch_external(id: &str, time: f64, custom: &str) -> anyhow::Result<String> 
         if let Some(t) = start {
             cmd.arg(format!("--start={t}"));
         }
-        cmd.arg(format!("--force-media-title={title}")).arg(&video);
+        cmd.arg(format!("--force-media-title={title}")).arg("--").arg(&video);
     } else {
         // any other player: one stream with sound
         let one = match (&audio, info.muxed.last()) {
             (Some(_), Some(m)) => local(m),
             _ => video.clone(),
         };
+        if !crate::ui::is_web_url(&one) {
+            anyhow::bail!("refused non-HTTP stream URL for external player");
+        }
         cmd.arg(one);
     }
     cmd.spawn().map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
@@ -1316,11 +1322,23 @@ pub fn fetch_ffmpeg(cx: &mut App) {
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir)?;
             for e in std::fs::read_dir(&bin)?.filter_map(Result::ok) {
-                // ffmpeg and ffprobe (and on Windows their DLLs); ffplay isn't needed
-                if e.file_name().to_string_lossy().starts_with("ffplay") {
+                // Reject symlinks and non-regular files from unpacked archives.
+                let Ok(meta) = std::fs::symlink_metadata(e.path()) else { continue };
+                if !meta.file_type().is_file() {
                     continue;
                 }
-                let to = dir.join(e.file_name());
+                let fname = e.file_name();
+                let lower = fname.to_string_lossy().to_ascii_lowercase();
+                // Allowlist only ffmpeg/ffprobe binaries (and their DLLs on Windows).
+                let allowed = if cfg!(windows) {
+                    matches!(lower.as_str(), "ffmpeg.exe" | "ffprobe.exe") || lower.ends_with(".dll")
+                } else {
+                    matches!(lower.as_str(), "ffmpeg" | "ffprobe")
+                };
+                if !allowed {
+                    continue;
+                }
+                let to = dir.join(&fname);
                 std::fs::copy(e.path(), &to)?;
                 #[cfg(unix)]
                 {

@@ -1198,5 +1198,10 @@
   "Other languages": "Ngôn ngữ khác",
   "Auto-detect": "Tự động phát hiện",
   "Source language": "Ngôn ngữ nguồn",
-  "Source language for translation (Auto-detect by default)": "Ngôn ngữ bắt đầu để dịch (mặc định tự động phát hiện)"
+  "Source language for translation (Auto-detect by default)": "Ngôn ngữ bắt đầu để dịch (mặc định tự động phát hiện)",
+  "YouTube challenge solver": "Bộ giải mã luồng YouTube",
+  "Version {0} · auto-updates only if solving fails": "Phiên bản {0} · chỉ tự cập nhật khi giải mã gặp lỗi",
+  "Updating YouTube challenge solver…": "Đang cập nhật bộ giải mã luồng YouTube…",
+  "YouTube challenge solver updated to {0}": "Đã cập nhật bộ giải mã luồng YouTube lên {0}",
+  "Could not update solver: {0}": "Không thể cập nhật bộ giải mã: {0}"
 }
