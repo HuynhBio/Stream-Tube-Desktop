@@ -1194,5 +1194,9 @@
   "Show Subscribe button": "إظهار زر الاشتراك",
   "Show video title in player": "إظهار عنوان الفيديو في المشغّل",
   "Use the wider player layout when opening a video": "استخدام تخطيط المشغّل العريض عند فتح فيديو",
-  "YouTube-style Shorts layout": "تخطيط Shorts بنمط YouTube"
+  "YouTube-style Shorts layout": "تخطيط Shorts بنمط YouTube",
+  "Other languages": "لغات أخرى",
+  "Auto-detect": "اكتشاف تلقائي",
+  "Source language": "لغة المصدر",
+  "Source language for translation (Auto-detect by default)": "لغة المصدر للترجمة (اكتشاف تلقائي افتراضيًا)"
 }

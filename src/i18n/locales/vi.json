@@ -1194,5 +1194,9 @@
   "Show Subscribe button": "Hiển thị nút Đăng ký",
   "Show video title in player": "Hiển thị tiêu đề video trong trình phát",
   "Use the wider player layout when opening a video": "Dùng bố cục trình phát rộng hơn khi mở video",
-  "YouTube-style Shorts layout": "Bố cục Shorts kiểu YouTube"
+  "YouTube-style Shorts layout": "Bố cục Shorts kiểu YouTube",
+  "Other languages": "Ngôn ngữ khác",
+  "Auto-detect": "Tự động phát hiện",
+  "Source language": "Ngôn ngữ nguồn",
+  "Source language for translation (Auto-detect by default)": "Ngôn ngữ bắt đầu để dịch (mặc định tự động phát hiện)"
 }

@@ -55,6 +55,7 @@ pub struct SettingsPage {
     /// open dropdown (by id) and when the last one closed (an outside click closes it
     /// right before the button's own click would reopen it)
     open_dd: Option<&'static str>,
+    dd_other_langs: bool,
     dd_closed_at: std::time::Instant,
     cap_drag: Option<u32>,
     cap_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
@@ -151,6 +152,7 @@ impl SettingsPage {
             ffmpeg_found: None,
             tools_gen: crate::downloads::tools_generation(),
             open_dd: None,
+            dd_other_langs: false,
             dd_closed_at: std::time::Instant::now() - std::time::Duration::from_secs(5),
             cap_drag: None,
             cap_bounds: std::rc::Rc::new(std::cell::Cell::new(Bounds::default())),
@@ -828,6 +830,161 @@ impl SettingsPage {
         self.select(id, label, 280., items, set, cx)
     }
 
+    /// Translation language dropdown (source or target): shows app-supported languages
+    /// at the top level, with all remaining languages grouped inside an "Other languages" sub-menu.
+    fn translation_dropdown(&self, id: &'static str, is_source: bool, cur: String, set: fn(&mut Settings, String), cx: &mut Context<Self>) -> AnyElement {
+        let p = pal(cx);
+        let open = self.open_dd == Some(id);
+        let full_list = if is_source { crate::locale::source_languages() } else { crate::locale::translation_languages() };
+        let app_list = if is_source { crate::locale::app_source_languages() } else { crate::locale::app_translation_languages() };
+        let label = format!("{} ({cur})", t(crate::locale::name(full_list, &cur)));
+        let width = 280.;
+        let mut el = div().relative().flex_none().w(px(width)).child(
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .px_3()
+                .h_9()
+                .rounded_lg()
+                .border_1()
+                .border_color(if open { p.accent } else { p.border })
+                .bg(p.bg)
+                .cursor_pointer()
+                .hover(move |s| s.bg(p.hover))
+                .child(div().flex_1().min_w_0().truncate().text_sm().text_color(p.text).child(label))
+                .child(icon(if open { "chevron-up" } else { "chevron-down" }).size_4().text_color(p.text2))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let just_closed = this.dd_closed_at.elapsed() < std::time::Duration::from_millis(300);
+                    this.open_dd = if this.open_dd == Some(id) || just_closed { None } else { Some(id) };
+                    this.dd_other_langs = false;
+                    cx.notify();
+                })),
+        );
+        if open {
+            let mut list = div()
+                .id(SharedString::from(format!("{id}-list")))
+                .occlude()
+                .flex()
+                .flex_col()
+                .max_h(px(340f32.min(f32::from(cx.global::<crate::ui::app::UiState>().viewport.height) * 0.5 - 48.).max(120.)))
+                .overflow_y_scroll()
+                .py_1()
+                .rounded_lg()
+                .bg(p.surface2)
+                .border_1()
+                .border_color(p.border)
+                .shadow_lg()
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.open_dd = None;
+                    this.dd_other_langs = false;
+                    this.dd_closed_at = std::time::Instant::now();
+                    cx.notify();
+                }));
+            let render_opt = |list: Stateful<Div>, key: String, code: &'static str, name: &'static str, active: bool| {
+                list.child(
+                    div()
+                        .id(SharedString::from(key))
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .px_3()
+                        .py_1p5()
+                        .cursor_pointer()
+                        .text_sm()
+                        .text_color(p.text)
+                        .when(active, |d| d.bg(p.hover).font_weight(FontWeight::MEDIUM))
+                        .hover(move |s| s.bg(p.hover))
+                        .child(div().w_4().child(if active { icon("check").size_4().text_color(p.accent).into_any_element() } else { div().into_any_element() }))
+                        .child(div().flex_1().child(t(name).to_string()))
+                        .child(div().text_xs().text_color(p.text2).child(code.to_string()))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            store::update_settings(|s| set(s, code.to_string()));
+                            this.open_dd = None;
+                            this.dd_other_langs = false;
+                            after_change(id, window, cx);
+                            cx.notify();
+                        })),
+                )
+            };
+            if self.dd_other_langs {
+                list = list.child(
+                    div()
+                        .id(SharedString::from(format!("{id}-back")))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .py_1p5()
+                        .mb_1()
+                        .border_b_1()
+                        .border_color(p.border)
+                        .cursor_pointer()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.text)
+                        .hover(move |s| s.bg(p.hover))
+                        .child(icon("chevron-left").size_4().text_color(p.text2))
+                        .child(div().flex_1().child(t("Other languages").to_string()))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.dd_other_langs = false;
+                            cx.notify();
+                        })),
+                );
+                for (i, &(code, name)) in crate::locale::other_translation_languages().iter().enumerate() {
+                    let active = code.eq_ignore_ascii_case(&cur);
+                    list = render_opt(list, format!("{id}-o{i}"), code, name, active);
+                }
+            } else {
+                for (i, &(code, name)) in app_list.iter().enumerate() {
+                    let active = code.eq_ignore_ascii_case(&cur);
+                    list = render_opt(list, format!("{id}-opt{i}"), code, name, active);
+                }
+                let other_active = crate::locale::other_translation_languages()
+                    .iter()
+                    .any(|&(code, _)| code.eq_ignore_ascii_case(&cur));
+                list = list.child(
+                    div()
+                        .id(SharedString::from(format!("{id}-other")))
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .px_3()
+                        .py_1p5()
+                        .mt_1()
+                        .border_t_1()
+                        .border_color(p.border)
+                        .cursor_pointer()
+                        .text_sm()
+                        .text_color(p.text)
+                        .when(other_active, |d| d.bg(p.hover).font_weight(FontWeight::MEDIUM))
+                        .hover(move |s| s.bg(p.hover))
+                        .child(div().w_4().child(if other_active { icon("check").size_4().text_color(p.accent).into_any_element() } else { icon("globe").size_4().text_color(p.text2).into_any_element() }))
+                        .child(div().flex_1().child(t("Other languages").to_string()))
+                        .child(icon("chevron-right").size_4().text_color(p.text2))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.dd_other_langs = true;
+                            cx.notify();
+                        })),
+                );
+            }
+            let list = list.with_animation(
+                SharedString::from(format!("{id}-in")),
+                Animation::new(std::time::Duration::from_millis(140)).with_easing(ease_out_quint()),
+                |d, t| d.opacity(t).mt(px((1. - t) * -6.)),
+            );
+            el = el.child(
+                div().absolute().top_0().left_0().w_full().child(
+                    deferred(anchored().child(div().w(px(width)).pt(px(40.)).child(nested_scroll(SharedString::from(format!("{id}-wrap")), list))))
+                        .with_priority(5),
+                ),
+            );
+        }
+        el.into_any_element()
+    }
+
     fn premium(&self, cx: &mut Context<Self>) -> Div {
         let s = store::settings_snapshot();
         let p = pal(cx);
@@ -1074,9 +1231,15 @@ impl SettingsPage {
             .child(row("Region", "Trending, Explore and search results", self.dropdown("dd-region", crate::locale::REGIONS, s.region.clone(), |s, v| s.region = v, cx), cx))
             .child(row("YouTube language", "Titles, dates and YouTube's text", self.dropdown("dd-lang", crate::locale::LANGUAGES, s.language.clone(), |s, v| s.language = v, cx), cx))
             .child(row(
+                "Source language",
+                "Source language for translation (Auto-detect by default)",
+                self.translation_dropdown("dd-trans-src-lang", true, s.translate_source_lang.clone(), |s, v| s.translate_source_lang = v, cx),
+                cx,
+            ))
+            .child(row(
                 "Translation language",
                 "Target language for translating comments and video descriptions",
-                self.dropdown("dd-trans-lang", crate::locale::translation_languages(), s.translate_lang.clone(), |s, v| s.translate_lang = v, cx),
+                self.translation_dropdown("dd-trans-lang", false, s.translate_lang.clone(), |s, v| s.translate_lang = v, cx),
                 cx,
             ))
             .child(row(
@@ -1190,9 +1353,9 @@ impl SettingsPage {
                 d.child(row(
                     "Subtitle translation language",
                     "Target language for real-time subtitle translation (separate from general translation)",
-                    self.dropdown(
+                    self.translation_dropdown(
                         "dd-sub-tr-lang",
-                        crate::locale::translation_languages(),
+                        false,
                         s.sub_translate_lang.clone(),
                         |s, v| s.sub_translate_lang = v,
                         cx,
@@ -1221,9 +1384,9 @@ impl SettingsPage {
             .child(row(
                 "Live chat translation language",
                 "Target language for live chat translation (separate from general & subtitle translation)",
-                self.dropdown(
+                self.translation_dropdown(
                     "dd-chat-tr-lang",
-                    crate::locale::translation_languages(),
+                    false,
                     s.chat_translate_lang.clone(),
                     |s, v| s.chat_translate_lang = v,
                     cx,

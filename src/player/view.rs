@@ -328,6 +328,7 @@ enum Menu {
     Speed,
     Captions,
     SubTranslateLang,
+    SubTranslateLangOther,
     Audio,
     Equalizer,
     Aspect,
@@ -3734,11 +3735,50 @@ impl PlayerView {
             Menu::SubTranslateLang => {
                 let cur_cfg = store::settings_snapshot().sub_translate_lang.clone();
                 panel = panel.child(header("Subtitle translation language", Menu::Captions, cx));
-                for &(code, name) in crate::locale::translation_languages() {
+                for &(code, name) in crate::locale::app_translation_languages() {
                     let active = cur_cfg == code || (cur_cfg.is_empty() && code == crate::locale::AUTO_TRANSLATE_LANG);
                     panel = panel.child(
                         row(
                             SharedString::from(format!("sub-trl-{code}")),
+                            None,
+                            translate(name).to_string(),
+                            None,
+                            active,
+                        )
+                        .on_click(cx.listener(move |t, _, _, cx| {
+                            t.menu = Some(Menu::Captions);
+                            t.player.update(cx, |p, cx| p.set_sub_translate_lang(code.to_string(), cx));
+                            cx.notify();
+                        })),
+                    );
+                }
+                let other_active = crate::locale::other_translation_languages()
+                    .iter()
+                    .find(|&&(code, _)| cur_cfg == code)
+                    .map(|&(_, name)| translate(name).to_string())
+                    .unwrap_or_default();
+                panel = panel.child(
+                    row(
+                        "sub-trl-other".into(),
+                        Some("globe"),
+                        translate("Other languages").to_string(),
+                        Some(other_active),
+                        false,
+                    )
+                    .on_click(cx.listener(|t, _, _, cx| {
+                        t.menu = Some(Menu::SubTranslateLangOther);
+                        cx.notify();
+                    })),
+                );
+            }
+            Menu::SubTranslateLangOther => {
+                let cur_cfg = store::settings_snapshot().sub_translate_lang.clone();
+                panel = panel.child(header("Other languages", Menu::SubTranslateLang, cx));
+                for &(code, name) in crate::locale::other_translation_languages() {
+                    let active = cur_cfg == code;
+                    panel = panel.child(
+                        row(
+                            SharedString::from(format!("sub-trl-o-{code}")),
                             None,
                             translate(name).to_string(),
                             None,

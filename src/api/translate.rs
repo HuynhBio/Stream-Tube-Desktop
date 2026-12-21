@@ -57,6 +57,19 @@ fn resolve_target(cfg: &str) -> (&'static str, &'static str) {
     (target_code(lang), target_name(lang))
 }
 
+/// Returns `(gt_code, display_name)` for the user's configured source language
+/// (`("auto", "Auto-detect")` by default).
+pub fn configured_source() -> (&'static str, &'static str) {
+    let cfg = crate::store::settings_snapshot().translate_source_lang.clone();
+    let cfg = cfg.trim();
+    if !cfg.is_empty() && cfg != crate::locale::AUTO_TRANSLATE_LANG {
+        if let Some(&(code, name)) = crate::locale::LANGUAGES.iter().find(|&&(c, _)| c == cfg) {
+            return (normalize_gt_code(code), name);
+        }
+    }
+    (crate::locale::AUTO_TRANSLATE_LANG, "Auto-detect")
+}
+
 /// Returns `(gt_code, display_name)` for the user's configured general translation target language.
 /// Falls back to the current app language when set to `"auto"`.
 pub fn configured_target() -> (&'static str, &'static str) {
@@ -136,8 +149,9 @@ fn parse_gtx_response(value: &Value) -> Result<String> {
     Ok(out)
 }
 
-/// Translates `text` into `target_lang` via Google Translate (`gtx`).
-fn translate_google(text: &str, target_lang: &str) -> Result<String> {
+/// Translates `text` from `source_lang` (`"auto"` for auto-detect) into `target_lang` via Google Translate (`gtx`).
+fn translate_google(text: &str, source_lang: &str, target_lang: &str) -> Result<String> {
+    let sl = if source_lang.is_empty() { "auto" } else { source_lang };
     let mut result = String::new();
     for chunk in split_chunks(text, MAX_CHUNK_CHARS) {
         if chunk.trim().is_empty() {
@@ -145,7 +159,8 @@ fn translate_google(text: &str, target_lang: &str) -> Result<String> {
             continue;
         }
         let url = format!(
-            "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={}&dt=t&q={}",
+            "https://translate.googleapis.com/translate_a/single?client=gtx&sl={}&tl={}&dt=t&q={}",
+            http::urlencode(sl),
             http::urlencode(target_lang),
             http::urlencode(chunk),
         );
@@ -196,11 +211,17 @@ fn parse_bing_response(value: &Value) -> Result<String> {
     Ok(translated.to_string())
 }
 
-/// Translates `text` into `target_lang` via Microsoft / Bing Translator (Edge endpoint).
-fn translate_bing(text: &str, target_lang: &str) -> Result<String> {
+/// Translates `text` from `source_lang` (`"auto"` or `""` for auto-detect) into `target_lang` via Microsoft / Bing Translator (Edge endpoint).
+fn translate_bing(text: &str, source_lang: &str, target_lang: &str) -> Result<String> {
+    let bing_from = if source_lang.is_empty() || source_lang == crate::locale::AUTO_TRANSLATE_LANG {
+        ""
+    } else {
+        normalize_bing_code(source_lang)
+    };
     let bing_to = normalize_bing_code(target_lang);
     let url = format!(
-        "https://api-edge.cognitive.microsofttranslator.com/translate?from=&to={}&api-version=3.0",
+        "https://api-edge.cognitive.microsofttranslator.com/translate?from={}&to={}&api-version=3.0",
+        http::urlencode(bing_from),
         http::urlencode(bing_to),
     );
     let mut token = edge_auth_token(false)?;
@@ -226,17 +247,18 @@ fn translate_bing(text: &str, target_lang: &str) -> Result<String> {
     Ok(result)
 }
 
-/// Translates `text` into `target_lang` using the specified `engine` (`"google"` or `"bing"`),
-/// automatically falling back to the other engine if the primary fails.
+/// Translates `text` into `target_lang` using the specified `engine` (`"google"` or `"bing"`)
+/// and the user's configured source language, automatically falling back to the other engine if the primary fails.
 pub fn translate_with_engine(text: &str, target_lang: &str, engine: &str) -> Result<String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return Ok(String::new());
     }
+    let source_lang = configured_source().0;
     if engine == "bing" {
-        translate_bing(text, target_lang).or_else(|_| translate_google(text, target_lang))
+        translate_bing(text, source_lang, target_lang).or_else(|_| translate_google(text, source_lang, target_lang))
     } else {
-        translate_google(text, target_lang).or_else(|_| translate_bing(text, target_lang))
+        translate_google(text, source_lang, target_lang).or_else(|_| translate_bing(text, source_lang, target_lang))
     }
 }
 

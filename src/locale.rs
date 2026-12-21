@@ -17,6 +17,65 @@ pub fn translation_languages() -> &'static [(&'static str, &'static str)] {
     })
 }
 
+fn is_app_supported_lang(code: &str) -> bool {
+    crate::i18n::AppLanguage::OPTIONS
+        .iter()
+        .any(|&(lang, _)| lang.code().eq_ignore_ascii_case(code))
+}
+
+/// Translation target languages supported directly by the app UI (`Follow app language` first).
+pub fn app_translation_languages() -> &'static [(&'static str, &'static str)] {
+    static LIST: std::sync::OnceLock<Vec<(&'static str, &'static str)>> = std::sync::OnceLock::new();
+    LIST.get_or_init(|| {
+        let mut out = Vec::with_capacity(crate::i18n::AppLanguage::OPTIONS.len() + 1);
+        out.push((AUTO_TRANSLATE_LANG, "Follow app language"));
+        for &(code, name) in LANGUAGES {
+            if is_app_supported_lang(code) {
+                out.push((code, name));
+            }
+        }
+        out
+    })
+}
+
+/// Options for *Settings -> General -> Source language* (`Auto-detect` first).
+pub fn source_languages() -> &'static [(&'static str, &'static str)] {
+    static LIST: std::sync::OnceLock<Vec<(&'static str, &'static str)>> = std::sync::OnceLock::new();
+    LIST.get_or_init(|| {
+        let mut out = Vec::with_capacity(LANGUAGES.len() + 1);
+        out.push((AUTO_TRANSLATE_LANG, "Auto-detect"));
+        out.extend_from_slice(LANGUAGES);
+        out
+    })
+}
+
+/// Source languages supported directly by the app UI (`Auto-detect` first).
+pub fn app_source_languages() -> &'static [(&'static str, &'static str)] {
+    static LIST: std::sync::OnceLock<Vec<(&'static str, &'static str)>> = std::sync::OnceLock::new();
+    LIST.get_or_init(|| {
+        let mut out = Vec::with_capacity(crate::i18n::AppLanguage::OPTIONS.len() + 1);
+        out.push((AUTO_TRANSLATE_LANG, "Auto-detect"));
+        for &(code, name) in LANGUAGES {
+            if is_app_supported_lang(code) {
+                out.push((code, name));
+            }
+        }
+        out
+    })
+}
+
+/// Remaining translation target languages (not in the app UI language list), shown under "Other languages".
+pub fn other_translation_languages() -> &'static [(&'static str, &'static str)] {
+    static LIST: std::sync::OnceLock<Vec<(&'static str, &'static str)>> = std::sync::OnceLock::new();
+    LIST.get_or_init(|| {
+        LANGUAGES
+            .iter()
+            .copied()
+            .filter(|&(code, _)| !is_app_supported_lang(code))
+            .collect()
+    })
+}
+
 /// Options for *Settings -> Player -> Caption language* (`Original language` first).
 pub const CAPTION_LANGUAGES: &[(&str, &str)] = &[
     (ORIGINAL_CAPTION_LANG, "Original language"),

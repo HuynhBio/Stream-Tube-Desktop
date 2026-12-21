@@ -997,18 +997,42 @@ pub fn has_autoplay_next(cx: &App) -> bool {
     player(cx).read(cx).autoplay_next.is_some()
 }
 
-pub fn play_next(window: &mut Window, cx: &mut App) {
-    let p = player(cx);
+fn next_video_route(p: &Entity<Player>, cx: &mut App) -> Option<Route> {
     let (pos, len) = {
         let pl = p.read(cx);
         (pl.queue_pos, pl.queue.len())
     };
     if let Some(i) = pos.filter(|i| i + 1 < len) {
         p.update(cx, |p, cx| p.play_queue_index(i + 1, cx));
-        return;
+        return None;
     }
-    if let Some(v) = p.read(cx).autoplay_next.clone() {
-        navigate(Route::Watch { id: v.id, playlist: None, start: None }, window, cx);
+    p.read(cx)
+        .autoplay_next
+        .clone()
+        .map(|v| Route::Watch { id: v.id, playlist: None, start: None })
+}
+
+fn prev_video_route(p: &Entity<Player>, cx: &mut App) -> Option<Route> {
+    if let Some(i) = p.read(cx).queue_pos.filter(|i| *i > 0) {
+        p.update(cx, |p, cx| p.play_queue_index(i - 1, cx));
+        return None;
+    }
+    match p.update(cx, |p, _| p.take_played_before()) {
+        Some(v) => Some(Route::Watch { id: v.id, playlist: None, start: None }),
+        None => {
+            p.update(cx, |p, cx| {
+                p.seek_to(0.0);
+                cx.notify();
+            });
+            None
+        }
+    }
+}
+
+pub fn play_next(window: &mut Window, cx: &mut App) {
+    let p = player(cx);
+    if let Some(route) = next_video_route(&p, cx) {
+        navigate(route, window, cx);
     }
 }
 
@@ -1016,16 +1040,8 @@ pub fn play_next(window: &mut Window, cx: &mut App) {
 /// start of this one.
 pub fn play_previous(window: &mut Window, cx: &mut App) {
     let p = player(cx);
-    if let Some(i) = p.read(cx).queue_pos.filter(|i| *i > 0) {
-        p.update(cx, |p, cx| p.play_queue_index(i - 1, cx));
-        return;
-    }
-    match p.update(cx, |p, _| p.take_played_before()) {
-        Some(v) => navigate(Route::Watch { id: v.id, playlist: None, start: None }, window, cx),
-        None => p.update(cx, |p, cx| {
-            p.seek_to(0.0);
-            cx.notify();
-        }),
+    if let Some(route) = prev_video_route(&p, cx) {
+        navigate(route, window, cx);
     }
 }
 
@@ -1044,6 +1060,112 @@ pub struct MenuItem {
     pub submenu: bool,
     /// cascading submenu shown automatically on hover
     pub submenu_items: Option<Vec<MenuItem>>,
+}
+
+fn language_menu_items<F>(
+    primary_langs: &'static [(&'static str, &'static str)],
+    cur_cfg: &str,
+    first_divider: bool,
+    on_pick: F,
+) -> Vec<MenuItem>
+where
+    F: Fn(&'static str, &mut Window, &mut App) + Clone + 'static,
+{
+    let mut items = Vec::new();
+    for (i, &(code, name)) in primary_langs.iter().enumerate() {
+        let active = cur_cfg == code || (cur_cfg.is_empty() && code == crate::locale::AUTO_TRANSLATE_LANG);
+        let on_pick = on_pick.clone();
+        let item = MenuItem::new(
+            if active { "check" } else { "globe" },
+            t(name),
+            move |window, cx| on_pick(code, window, cx),
+        );
+        items.push(if first_divider && i == 0 { item.divider(true) } else { item });
+    }
+    let other_langs = crate::locale::other_translation_languages();
+    let other_active = other_langs.iter().any(|&(code, _)| cur_cfg == code);
+    let other_items: Vec<MenuItem> = other_langs
+        .iter()
+        .map(|&(code, name)| {
+            let active = cur_cfg == code;
+            let on_pick = on_pick.clone();
+            MenuItem::new(
+                if active { "check" } else { "globe" },
+                t(name),
+                move |window, cx| on_pick(code, window, cx),
+            )
+        })
+        .collect();
+    items.push(
+        MenuItem::new(
+            if other_active { "check" } else { "globe" },
+            t("Other languages"),
+            |_, _| {},
+        )
+        .divider(true)
+        .with_submenu(other_items),
+    );
+    items
+}
+
+/// Builds menu items for choosing a translation target language: app-supported
+/// languages at the top level, with all remaining languages grouped into an
+/// "Other languages" submenu.
+pub(crate) fn translation_language_menu_items<F>(
+    cur_cfg: &str,
+    first_divider: bool,
+    on_pick: F,
+) -> Vec<MenuItem>
+where
+    F: Fn(&'static str, &mut Window, &mut App) + Clone + 'static,
+{
+    language_menu_items(crate::locale::app_translation_languages(), cur_cfg, first_divider, on_pick)
+}
+
+/// Builds flat submenu items (for 1-level hover submenus): `primary_langs` first,
+/// followed by a divider and `other_translation_languages()`.
+fn flat_language_submenu_items<F>(
+    primary_langs: &'static [(&'static str, &'static str)],
+    cur_cfg: &str,
+    on_pick: F,
+) -> Vec<MenuItem>
+where
+    F: Fn(&'static str, &mut Window, &mut App) + Clone + 'static,
+{
+    let mut items = Vec::new();
+    for &(code, name) in primary_langs {
+        let active = cur_cfg == code || (cur_cfg.is_empty() && code == crate::locale::AUTO_TRANSLATE_LANG);
+        let on_pick = on_pick.clone();
+        items.push(MenuItem::new(
+            if active { "check" } else { "globe" },
+            t(name),
+            move |window, cx| on_pick(code, window, cx),
+        ));
+    }
+    for (i, &(code, name)) in crate::locale::other_translation_languages().iter().enumerate() {
+        let active = cur_cfg == code;
+        let on_pick = on_pick.clone();
+        let item = MenuItem::new(
+            if active { "check" } else { "globe" },
+            t(name),
+            move |window, cx| on_pick(code, window, cx),
+        );
+        items.push(if i == 0 { item.divider(true) } else { item });
+    }
+    items
+}
+
+/// Builds menu items for choosing a translation source language (`Auto-detect` +
+/// app-supported languages at the top level, remaining languages under "Other languages").
+pub(crate) fn source_language_menu_items<F>(
+    cur_cfg: &str,
+    first_divider: bool,
+    on_pick: F,
+) -> Vec<MenuItem>
+where
+    F: Fn(&'static str, &mut Window, &mut App) + Clone + 'static,
+{
+    language_menu_items(crate::locale::app_source_languages(), cur_cfg, first_divider, on_pick)
 }
 
 impl MenuItem {
@@ -1964,6 +2086,7 @@ fn control_overlays(window: &Window) -> Vec<AnyElement> {
 
 struct SelectionTranslatePopup {
     source: String,
+    source_name: String,
     target_name: String,
     loading: bool,
     translated: Option<String>,
@@ -5377,11 +5500,15 @@ impl AppView {
                     return;
                 }
                 Action::NextVideo => {
-                    play_next(window, cx);
+                    if let Some(route) = next_video_route(&p, cx) {
+                        self.go(route, window, cx);
+                    }
                     return;
                 }
                 Action::PrevVideo => {
-                    play_previous(window, cx);
+                    if let Some(route) = prev_video_route(&p, cx) {
+                        self.go(route, window, cx);
+                    }
                     return;
                 }
                 _ => {}
@@ -5747,6 +5874,7 @@ impl AppView {
                     })
                     .child(self.render_dl_button(cx))
                     .child({
+                        let (_, raw_src) = crate::api::translate::configured_source();
                         let (_, raw_name) = crate::api::translate::configured_target();
                         let cur_engine = store::settings_snapshot().translate_engine.clone();
                         let engine_label = crate::api::translate::ENGINES
@@ -5754,11 +5882,12 @@ impl AppView {
                             .find(|&&(k, _)| k == cur_engine)
                             .map(|&(_, label)| label)
                             .unwrap_or("Google Translate");
-                        let tip = format!("{}: {} · {}", t("Translation language"), t(raw_name), engine_label);
+                        let tip = format!("{} → {} · {}", t(raw_src), t(raw_name), engine_label);
                         icon_button("quick-translate-lang", "globe", cx)
                             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                             .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
                                 let settings = store::settings_snapshot();
+                                let cur_src = settings.translate_source_lang.clone();
                                 let cur_cfg = settings.translate_lang.clone();
                                 let cur_eng = settings.translate_engine.clone();
                                 let popup_src = this.translate_popup.as_ref().map(|p| p.source.clone());
@@ -5780,22 +5909,48 @@ impl AppView {
                                         )
                                     })
                                     .collect();
-                                for (i, &(code, name)) in crate::locale::translation_languages().iter().enumerate() {
-                                    let active = cur_cfg == code || (cur_cfg.is_empty() && code == crate::locale::AUTO_TRANSLATE_LANG);
-                                    let popup_src = popup_src.clone();
-                                    let item = MenuItem::new(
-                                        if active { "check" } else { "globe" },
-                                        t(name),
-                                        move |window, cx| {
-                                            store::update_settings(|s| s.translate_lang = code.to_string());
-                                            if let Some(src) = popup_src.as_ref().filter(|s| !s.is_empty()) {
-                                                translate_selection(src.clone(), window, cx);
-                                            }
-                                            refresh_all_pages(cx);
-                                        },
-                                    );
-                                    items.push(if i == 0 { item.divider(true) } else { item });
-                                }
+                                let src_label = format!(
+                                    "{}: {}",
+                                    t("Source language"),
+                                    t(crate::api::translate::configured_source().1)
+                                );
+                                let popup_src_for_src = popup_src.clone();
+                                let src_items = flat_language_submenu_items(
+                                    crate::locale::app_source_languages(),
+                                    &cur_src,
+                                    move |code, window, cx| {
+                                        store::update_settings(|s| s.translate_source_lang = code.to_string());
+                                        if let Some(src) = popup_src_for_src.as_ref().filter(|s| !s.is_empty()) {
+                                            translate_selection(src.clone(), window, cx);
+                                        }
+                                        refresh_all_pages(cx);
+                                    },
+                                );
+                                items.push(
+                                    MenuItem::new("globe", src_label, |_, _| {})
+                                        .divider(true)
+                                        .with_submenu(src_items),
+                                );
+                                let dst_label = format!(
+                                    "{}: {}",
+                                    t("Translation language"),
+                                    t(crate::api::translate::configured_target().1)
+                                );
+                                let dst_items = flat_language_submenu_items(
+                                    crate::locale::app_translation_languages(),
+                                    &cur_cfg,
+                                    move |code, window, cx| {
+                                        store::update_settings(|s| s.translate_lang = code.to_string());
+                                        if let Some(src) = popup_src.as_ref().filter(|s| !s.is_empty()) {
+                                            translate_selection(src.clone(), window, cx);
+                                        }
+                                        refresh_all_pages(cx);
+                                    },
+                                );
+                                items.push(
+                                    MenuItem::new("globe", dst_label, |_, _| {})
+                                        .with_submenu(dst_items),
+                                );
                                 open_menu(ev.position(), items, window, cx);
                             }))
                     })
@@ -6919,12 +7074,15 @@ impl AppView {
     }
 
     fn start_selection_translate(&mut self, text: String, cx: &mut Context<Self>) {
+        let (_, raw_source_name) = crate::api::translate::configured_source();
+        let source_name = t(raw_source_name).to_string();
         let (target_code, raw_target_name) = crate::api::translate::configured_target();
         let target_name = t(raw_target_name).to_string();
         self.translate_serial += 1;
         let serial = self.translate_serial;
         self.translate_popup = Some(SelectionTranslatePopup {
             source: text.clone(),
+            source_name,
             target_name,
             loading: true,
             translated: None,
@@ -6993,46 +7151,73 @@ impl AppView {
                             .bg(p.surface)
                             .child(
                                 div()
-                                    .id("sel-tr-lang")
                                     .flex()
                                     .items_center()
-                                    .gap_1p5()
+                                    .gap_1()
                                     .min_w_0()
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_md()
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(p.hover))
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.text)
-                                    .child(icon("globe").size_4().text_color(p.link))
-                                    .child(div().truncate().child(tf!("Translate to {0}", popup.target_name)))
-                                    .child(icon("chevron-down").size_3p5().text_color(p.text2))
-                                    .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
-                                        cx.stop_propagation();
-                                        let cur_cfg = store::settings_snapshot().translate_lang.clone();
-                                        let src = this.translate_popup.as_ref().map(|p| p.source.clone()).unwrap_or_default();
-                                        let items: Vec<MenuItem> = crate::locale::translation_languages()
-                                            .iter()
-                                            .map(|&(code, name)| {
-                                                let active = cur_cfg == code || (cur_cfg.is_empty() && code == crate::locale::AUTO_TRANSLATE_LANG);
-                                                let src = src.clone();
-                                                MenuItem::new(
-                                                    if active { "check" } else { "globe" },
-                                                    t(name),
-                                                    move |window, cx| {
-                                                        store::update_settings(|s| s.translate_lang = code.to_string());
-                                                        if !src.is_empty() {
-                                                            translate_selection(src.clone(), window, cx);
-                                                        }
-                                                        cx.refresh_windows();
-                                                    },
-                                                )
-                                            })
-                                            .collect();
-                                        open_menu(ev.position(), items, window, cx);
-                                    })),
+                                    .child(
+                                        div()
+                                            .id("sel-tr-src-lang")
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .min_w_0()
+                                            .px_1p5()
+                                            .py_1()
+                                            .rounded_md()
+                                            .cursor_pointer()
+                                            .hover(move |s| s.bg(p.hover))
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(p.text2)
+                                            .child(div().truncate().child(popup.source_name.clone()))
+                                            .child(icon("chevron-down").size_3().text_color(p.text2))
+                                            .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
+                                                cx.stop_propagation();
+                                                let cur_src = store::settings_snapshot().translate_source_lang.clone();
+                                                let src = this.translate_popup.as_ref().map(|p| p.source.clone()).unwrap_or_default();
+                                                let items = source_language_menu_items(&cur_src, false, move |code, window, cx| {
+                                                    store::update_settings(|s| s.translate_source_lang = code.to_string());
+                                                    if !src.is_empty() {
+                                                        translate_selection(src.clone(), window, cx);
+                                                    }
+                                                    cx.refresh_windows();
+                                                });
+                                                open_menu(ev.position(), items, window, cx);
+                                            })),
+                                    )
+                                    .child(div().text_xs().text_color(p.text2).child("→"))
+                                    .child(
+                                        div()
+                                            .id("sel-tr-lang")
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .min_w_0()
+                                            .px_1p5()
+                                            .py_1()
+                                            .rounded_md()
+                                            .cursor_pointer()
+                                            .hover(move |s| s.bg(p.hover))
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(p.text)
+                                            .child(div().truncate().child(popup.target_name.clone()))
+                                            .child(icon("chevron-down").size_3().text_color(p.text2))
+                                            .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
+                                                cx.stop_propagation();
+                                                let cur_cfg = store::settings_snapshot().translate_lang.clone();
+                                                let src = this.translate_popup.as_ref().map(|p| p.source.clone()).unwrap_or_default();
+                                                let items = translation_language_menu_items(&cur_cfg, false, move |code, window, cx| {
+                                                    store::update_settings(|s| s.translate_lang = code.to_string());
+                                                    if !src.is_empty() {
+                                                        translate_selection(src.clone(), window, cx);
+                                                    }
+                                                    cx.refresh_windows();
+                                                });
+                                                open_menu(ev.position(), items, window, cx);
+                                            })),
+                                    ),
                             )
                             .child(
                                 div()
@@ -8122,10 +8307,16 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
         return Some(player_menu(pos, items, open_sub, max_h));
     }
     let open_sub_idx = open_sub.as_ref().map(|(idx, _, _)| *idx);
+    let active_bg = p.accent.opacity(if p.dark { 0.16 } else { 0.12 });
+    let active_hover_bg = p.accent.opacity(if p.dark { 0.24 } else { 0.18 });
+    let sub_active_bg = p.accent.opacity(if p.dark { 0.14 } else { 0.10 });
     let body = match content {
         MenuContent::View(view) => view.into_any_element(),
         MenuContent::Player(_) => unreachable!(),
         MenuContent::Items(items) => div()
+            .flex()
+            .flex_col()
+            .gap_0p5()
             .children(items.into_iter().enumerate().flat_map(|(i, it)| {
                 let mut elements = Vec::new();
                 if it.divider {
@@ -8135,22 +8326,34 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
                 let sub_items = it.submenu_items.clone();
                 let has_hover_sub = sub_items.is_some();
                 let active_sub = open_sub_idx == Some(i);
+                let is_selected = it.icon == "check";
+                let icon_color = if is_selected || active_sub { p.accent } else { p.text2 };
+                let hover_bg = if is_selected { active_hover_bg } else { p.hover };
                 let mut row = div()
                     .id(SharedString::from(format!("mi-{i}")))
                     .relative()
                     .flex()
                     .items_center()
-                    .gap_4()
-                    .px_4()
+                    .gap_3()
+                    .px_3()
                     .h_9()
+                    .rounded_lg()
                     .cursor_pointer()
                     .text_sm()
                     .text_color(p.text)
-                    .when(active_sub, |d| d.bg(p.hover))
-                    .hover(move |s| s.bg(p.hover))
-                    .child(icon(it.icon).size_5().flex_none().text_color(p.text))
+                    .when(is_selected, |d| d.bg(active_bg).font_weight(FontWeight::MEDIUM))
+                    .when(!is_selected && active_sub, |d| d.bg(sub_active_bg).font_weight(FontWeight::MEDIUM))
+                    .hover(move |s| s.bg(hover_bg))
+                    .child(icon(it.icon).size_4().flex_none().text_color(icon_color))
                     .child(div().flex_1().min_w_0().truncate().child(it.label.clone()))
-                    .when(it.submenu, |d| d.child(icon("chevron-right").size_4().flex_none().text_color(p.text2)));
+                    .when(it.submenu, |d| {
+                        d.child(
+                            icon("chevron-right")
+                                .size_4()
+                                .flex_none()
+                                .text_color(if active_sub { p.accent } else { p.text2 }),
+                        )
+                    });
                 if let Some(sub) = sub_items {
                     row = row
                         .child(
@@ -8199,39 +8402,55 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
                 div()
                     .id("ctx-submenu")
                     .occlude()
-                    .min_w(px(210.))
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .min_w(px(220.))
                     .max_w(px(320.))
                     .max_h(max_h)
                     .overflow_y_scroll()
-                    .py_2()
+                    .p_1p5()
                     .rounded_xl()
                     .bg(p.surface2)
                     .border_1()
                     .border_color(p.border)
                     .shadow_xl()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .children(sub_items.into_iter().enumerate().map(|(si, sit)| {
+                    .children(sub_items.into_iter().enumerate().flat_map(|(si, sit)| {
+                        let mut elements = Vec::new();
+                        if sit.divider {
+                            elements.push(div().mx_2().my_1().h(px(1.)).bg(p.border).into_any_element());
+                        }
                         let act = sit.action.clone();
-                        div()
-                            .id(SharedString::from(format!("smi-{si}")))
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .px_4()
-                            .h_9()
-                            .cursor_pointer()
-                            .text_sm()
-                            .text_color(p.text)
-                            .hover(move |s| s.bg(p.hover))
-                            .child(icon(sit.icon).size_4().flex_none().text_color(p.text))
-                            .child(div().flex_1().min_w_0().truncate().child(sit.label.clone()))
-                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                cx.stop_propagation();
-                                cx.set_global(OpenMenu(None));
-                                cx.set_global(OpenSubmenu(None));
-                                act(window, cx);
-                                cx.refresh_windows();
-                            })
+                        let is_selected = sit.icon == "check";
+                        let icon_color = if is_selected { p.accent } else { p.text2 };
+                        let hover_bg = if is_selected { active_hover_bg } else { p.hover };
+                        elements.push(
+                            div()
+                                .id(SharedString::from(format!("smi-{si}")))
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .px_3()
+                                .h_9()
+                                .rounded_lg()
+                                .cursor_pointer()
+                                .text_sm()
+                                .text_color(p.text)
+                                .when(is_selected, |d| d.bg(active_bg).font_weight(FontWeight::MEDIUM))
+                                .hover(move |s| s.bg(hover_bg))
+                                .child(icon(sit.icon).size_4().flex_none().text_color(icon_color))
+                                .child(div().flex_1().min_w_0().truncate().child(sit.label.clone()))
+                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    cx.set_global(OpenMenu(None));
+                                    cx.set_global(OpenSubmenu(None));
+                                    act(window, cx);
+                                    cx.refresh_windows();
+                                })
+                                .into_any_element(),
+                        );
+                        elements
                     })),
             ),
         )
@@ -8248,7 +8467,7 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
                             .min_w(px(240.))
                             .max_h(max_h)
                             .overflow_y_scroll()
-                            .py_2()
+                            .p_1p5()
                             .rounded_xl()
                             .bg(p.surface2)
                             .border_1()

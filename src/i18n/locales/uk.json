@@ -1194,5 +1194,9 @@
   "Show Subscribe button": "Показувати кнопку «Підписатися»",
   "Show video title in player": "Показувати назву відео в плеєрі",
   "Use the wider player layout when opening a video": "Використовувати ширший плеєр під час відкриття відео",
-  "YouTube-style Shorts layout": "Макет Shorts у стилі YouTube"
+  "YouTube-style Shorts layout": "Макет Shorts у стилі YouTube",
+  "Other languages": "Інші мови",
+  "Auto-detect": "Автовизначення",
+  "Source language": "Мова оригіналу",
+  "Source language for translation (Auto-detect by default)": "Мова оригіналу для перекладу (типово автовизначення)"
 }

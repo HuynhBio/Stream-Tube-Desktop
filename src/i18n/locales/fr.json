@@ -1194,5 +1194,9 @@
   "Show Subscribe button": "Afficher le bouton S'abonner",
   "Show video title in player": "Afficher le titre de la vidéo dans le lecteur",
   "Use the wider player layout when opening a video": "Utiliser le lecteur plus large à l'ouverture d'une vidéo",
-  "YouTube-style Shorts layout": "Disposition Shorts style YouTube"
+  "YouTube-style Shorts layout": "Disposition Shorts style YouTube",
+  "Other languages": "Autres langues",
+  "Auto-detect": "Détection automatique",
+  "Source language": "Langue source",
+  "Source language for translation (Auto-detect by default)": "Langue source pour la traduction (détection automatique par défaut)"
 }

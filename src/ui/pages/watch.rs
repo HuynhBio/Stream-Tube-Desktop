@@ -594,22 +594,14 @@ impl WatchPage {
                                         );
                                         items.push(if idx == 0 { item.divider(true) } else { item });
                                     }
-                                    for (idx, &(code, name)) in crate::locale::translation_languages().iter().enumerate() {
-                                        let active = cur_lang == code || (cur_lang.is_empty() && code == crate::locale::AUTO_TRANSLATE_LANG);
-                                        let pw = page_weak.clone();
-                                        let item = MenuItem::new(
-                                            if active { "check" } else { "globe" },
-                                            translate(name),
-                                            move |_, cx| {
-                                                store::update_settings(|s| s.chat_translate_lang = code.to_string());
-                                                if let Some(page) = pw.upgrade() {
-                                                    page.update(cx, |_, cx| cx.notify());
-                                                }
-                                                cx.refresh_windows();
-                                            },
-                                        );
-                                        items.push(if idx == 0 { item.divider(true) } else { item });
-                                    }
+                                    let pw = page_weak.clone();
+                                    items.extend(crate::ui::app::translation_language_menu_items(&cur_lang, true, move |code, _, cx| {
+                                        store::update_settings(|s| s.chat_translate_lang = code.to_string());
+                                        if let Some(page) = pw.upgrade() {
+                                            page.update(cx, |_, cx| cx.notify());
+                                        }
+                                        cx.refresh_windows();
+                                    }));
                                     open_menu(ev.position(), items, window, cx);
                                 }),
                         )

@@ -1194,5 +1194,9 @@
   "Show Subscribe button": "Abone ol düğmesini göster",
   "Show video title in player": "Oynatıcıda video başlığını göster",
   "Use the wider player layout when opening a video": "Video açarken daha geniş oynatıcı düzenini kullan",
-  "YouTube-style Shorts layout": "YouTube tarzı Shorts düzeni"
+  "YouTube-style Shorts layout": "YouTube tarzı Shorts düzeni",
+  "Other languages": "Diğer diller",
+  "Auto-detect": "Otomatik algıla",
+  "Source language": "Kaynak dil",
+  "Source language for translation (Auto-detect by default)": "Çeviri için kaynak dil (varsayılan olarak otomatik)"
 }

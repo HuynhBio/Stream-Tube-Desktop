@@ -1194,5 +1194,9 @@
   "Show Subscribe button": "Mostrar botón Suscribirse",
   "Show video title in player": "Mostrar título del video en el reproductor",
   "Use the wider player layout when opening a video": "Usar el diseño de reproductor más ancho al abrir un video",
-  "YouTube-style Shorts layout": "Diseño de Shorts estilo YouTube"
+  "YouTube-style Shorts layout": "Diseño de Shorts estilo YouTube",
+  "Other languages": "Otros idiomas",
+  "Auto-detect": "Detección automática",
+  "Source language": "Idioma de origen",
+  "Source language for translation (Auto-detect by default)": "Idioma de origen para traducir (detección automática por defecto)"
 }

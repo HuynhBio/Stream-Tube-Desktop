@@ -1194,5 +1194,9 @@
   "Show Subscribe button": "Жазылу батырмасын көрсету",
   "Show video title in player": "Ойнатқышта бейне атауын көрсету",
   "Use the wider player layout when opening a video": "Бейнені ашқанда кеңірек ойнатқыш орналасуын пайдалану",
-  "YouTube-style Shorts layout": "YouTube стиліндегі Shorts орналасуы"
+  "YouTube-style Shorts layout": "YouTube стиліндегі Shorts орналасуы",
+  "Other languages": "Басқа тілдер",
+  "Auto-detect": "Автоматты анықтау",
+  "Source language": "Бастапқы тіл",
+  "Source language for translation (Auto-detect by default)": "Аударма үшін бастапқы тіл (әдепкіде автоматты)"
 }

@@ -1194,5 +1194,9 @@
   "Show Subscribe button": "显示订阅按钮",
   "Show video title in player": "在播放器中显示视频标题",
   "Use the wider player layout when opening a video": "打开视频时使用更宽的播放器布局",
-  "YouTube-style Shorts layout": "YouTube 风格 Shorts 布局"
+  "YouTube-style Shorts layout": "YouTube 风格 Shorts 布局",
+  "Other languages": "其他语言",
+  "Auto-detect": "自动检测",
+  "Source language": "源语言",
+  "Source language for translation (Auto-detect by default)": "翻译的源语言（默认为自动检测）"
 }

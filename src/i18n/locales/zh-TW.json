@@ -1194,5 +1194,9 @@
   "Show Subscribe button": "顯示訂閱按鈕",
   "Show video title in player": "在播放器中顯示影片標題",
   "Use the wider player layout when opening a video": "開啟影片時使用較寬的播放器版面",
-  "YouTube-style Shorts layout": "YouTube 風格 Shorts 版面"
+  "YouTube-style Shorts layout": "YouTube 風格 Shorts 版面",
+  "Other languages": "其他語言",
+  "Auto-detect": "自動偵測",
+  "Source language": "來源語言",
+  "Source language for translation (Auto-detect by default)": "翻譯的來源語言（預設為自動偵測）"
 }

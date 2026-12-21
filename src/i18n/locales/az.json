@@ -1194,5 +1194,9 @@
   "Show Subscribe button": "Abunə ol düyməsini göstər",
   "Show video title in player": "Pleyerdə video başlığını göstər",
   "Use the wider player layout when opening a video": "Video açarkən daha geniş pleyer düzənindən istifadə et",
-  "YouTube-style Shorts layout": "YouTube üslubunda Shorts düzəni"
+  "YouTube-style Shorts layout": "YouTube üslubunda Shorts düzəni",
+  "Other languages": "Digər dillər",
+  "Auto-detect": "Avtomatik aşkarlama",
+  "Source language": "Mənbə dili",
+  "Source language for translation (Auto-detect by default)": "Tərcümə üçün mənbə dili (standart olaraq avtomatik)"
 }
