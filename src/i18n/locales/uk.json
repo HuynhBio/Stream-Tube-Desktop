@@ -1203,5 +1203,21 @@
   "Version {0} · auto-updates only if solving fails": "Версія {0} · автооновлення лише в разі помилки",
   "Updating YouTube challenge solver…": "Оновлення вирішувача перевірок YouTube…",
   "YouTube challenge solver updated to {0}": "Вирішувач перевірок YouTube оновлено до {0}",
-  "Could not update solver: {0}": "Не вдалося оновити вирішувач: {0}"
+  "Could not update solver: {0}": "Не вдалося оновити вирішувач: {0}",
+  "General & appearance": "Загальні та вигляд",
+  "Captions & translation": "Субтитри та переклад",
+  "Feeds & filters": "Стрічки та фільтри",
+  "Downloads & offline": "Завантаження та офлайн",
+  "Privacy, network & data": "Конфіденційність, мережа та дані",
+  "Account & startup": "Обліковий запис і запуск",
+  "Appearance & layout": "Вигляд і макет",
+  "Language & region": "Мова та регіон",
+  "Playback & quality": "Відтворення та якість",
+  "Window & controls": "Вікно та керування",
+  "Features & enhancements": "Функції та покращення",
+  "Text translation": "Переклад тексту",
+  "Blocked & hidden": "Заблоковане та приховане",
+  "SponsorBlock": "SponsorBlock",
+  "DeArrow & Dislikes": "DeArrow і дизлайки",
+  "External tools": "Зовнішні інструменти"
 }

@@ -1203,5 +1203,21 @@
   "Version {0} · auto-updates only if solving fails": "Версия {0} · автообновление только при ошибке",
   "Updating YouTube challenge solver…": "Обновление решателя проверок YouTube…",
   "YouTube challenge solver updated to {0}": "Решатель проверок YouTube обновлён до {0}",
-  "Could not update solver: {0}": "Не удалось обновить решатель: {0}"
+  "Could not update solver: {0}": "Не удалось обновить решатель: {0}",
+  "General & appearance": "Общие и внешний вид",
+  "Captions & translation": "Субтитры и перевод",
+  "Feeds & filters": "Ленты и фильтры",
+  "Downloads & offline": "Загрузки и офлайн",
+  "Privacy, network & data": "Приватность, сеть и данные",
+  "Account & startup": "Аккаунт и запуск",
+  "Appearance & layout": "Внешний вид и макет",
+  "Language & region": "Язык и регион",
+  "Playback & quality": "Воспроизведение и качество",
+  "Window & controls": "Окно и управление",
+  "Features & enhancements": "Функции и улучшения",
+  "Text translation": "Перевод текста",
+  "Blocked & hidden": "Заблокированное и скрытое",
+  "SponsorBlock": "SponsorBlock",
+  "DeArrow & Dislikes": "DeArrow и дизлайки",
+  "External tools": "Внешние инструменты"
 }

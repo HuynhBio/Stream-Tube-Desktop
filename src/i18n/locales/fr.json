@@ -1203,5 +1203,21 @@
   "Version {0} · auto-updates only if solving fails": "Version {0} · mise à jour auto uniquement en cas d'échec",
   "Updating YouTube challenge solver…": "Mise à jour du résolveur de défis YouTube…",
   "YouTube challenge solver updated to {0}": "Résolveur de défis YouTube mis à jour vers {0}",
-  "Could not update solver: {0}": "Impossible de mettre à jour le résolveur : {0}"
+  "Could not update solver: {0}": "Impossible de mettre à jour le résolveur : {0}",
+  "General & appearance": "Général et apparence",
+  "Captions & translation": "Sous-titres et traduction",
+  "Feeds & filters": "Flux et filtres",
+  "Downloads & offline": "Téléchargements et hors ligne",
+  "Privacy, network & data": "Confidentialité, réseau et données",
+  "Account & startup": "Compte et démarrage",
+  "Appearance & layout": "Apparence et mise en page",
+  "Language & region": "Langue et région",
+  "Playback & quality": "Lecture et qualité",
+  "Window & controls": "Fenêtre et contrôles",
+  "Features & enhancements": "Fonctionnalités et améliorations",
+  "Text translation": "Traduction de texte",
+  "Blocked & hidden": "Bloqués et masqués",
+  "SponsorBlock": "SponsorBlock",
+  "DeArrow & Dislikes": "DeArrow et Je n'aime pas",
+  "External tools": "Outils externes"
 }

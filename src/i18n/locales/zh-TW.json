@@ -1203,5 +1203,21 @@
   "Version {0} · auto-updates only if solving fails": "版本 {0} · 僅在解析失敗時自動更新",
   "Updating YouTube challenge solver…": "正在更新 YouTube 挑戰求解器…",
   "YouTube challenge solver updated to {0}": "YouTube 挑戰求解器已更新至 {0}",
-  "Could not update solver: {0}": "無法更新求解器：{0}"
+  "Could not update solver: {0}": "無法更新求解器：{0}",
+  "General & appearance": "一般與外觀",
+  "Captions & translation": "字幕與翻譯",
+  "Feeds & filters": "動態與篩選",
+  "Downloads & offline": "下載與離線",
+  "Privacy, network & data": "隱私、網路與資料",
+  "Account & startup": "帳戶與啟動",
+  "Appearance & layout": "外觀與版面",
+  "Language & region": "語言與地區",
+  "Playback & quality": "播放與畫質",
+  "Window & controls": "視窗與控制",
+  "Features & enhancements": "功能與強化",
+  "Text translation": "文字翻譯",
+  "Blocked & hidden": "已封鎖與已隱藏",
+  "SponsorBlock": "SponsorBlock",
+  "DeArrow & Dislikes": "DeArrow 與不喜歡次數",
+  "External tools": "外部工具"
 }

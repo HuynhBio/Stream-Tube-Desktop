@@ -1203,5 +1203,21 @@
   "Version {0} · auto-updates only if solving fails": "Versiya {0} · yalnız həll uğursuz olduqda avtomatik yenilənir",
   "Updating YouTube challenge solver…": "YouTube çağırış həlledicisi yenilənir…",
   "YouTube challenge solver updated to {0}": "YouTube çağırış həlledicisi {0} versiyasına yeniləndi",
-  "Could not update solver: {0}": "Həlledicini yeniləmək olmadı: {0}"
+  "Could not update solver: {0}": "Həlledicini yeniləmək olmadı: {0}",
+  "General & appearance": "Ümumi və görünüş",
+  "Captions & translation": "Altyazılar və tərcümə",
+  "Feeds & filters": "Lentlər və filtrlər",
+  "Downloads & offline": "Endirmələr və oflayn",
+  "Privacy, network & data": "Məxfilik, şəbəkə və məlumatlar",
+  "Account & startup": "Hesab və başlanğıc",
+  "Appearance & layout": "Görünüş və düzülüş",
+  "Language & region": "Dil və bölgə",
+  "Playback & quality": "Oxutma və keyfiyyət",
+  "Window & controls": "Pəncərə və idarəetmə",
+  "Features & enhancements": "Funksiyalar və təkmilləşdirmələr",
+  "Text translation": "Mətn tərcüməsi",
+  "Blocked & hidden": "Bloklanmış və gizlədilmiş",
+  "SponsorBlock": "SponsorBlock",
+  "DeArrow & Dislikes": "DeArrow və Bəyənməmələr",
+  "External tools": "Xarici alətlər"
 }

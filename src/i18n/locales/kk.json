@@ -1203,5 +1203,21 @@
   "Version {0} · auto-updates only if solving fails": "Нұсқасы {0} · тек шешу сәтсіз болғанда автожаңартылады",
   "Updating YouTube challenge solver…": "YouTube тапсырма шешушісі жаңартылуда…",
   "YouTube challenge solver updated to {0}": "YouTube тапсырма шешушісі {0} нұсқасына жаңартылды",
-  "Could not update solver: {0}": "Шешушіні жаңарту мүмкін болмады: {0}"
+  "Could not update solver: {0}": "Шешушіні жаңарту мүмкін болмады: {0}",
+  "General & appearance": "Жалпы және сыртқы түрі",
+  "Captions & translation": "Субтитрлер және аударма",
+  "Feeds & filters": "Таспалар және сүзгілер",
+  "Downloads & offline": "Жүктеулер және офлайн",
+  "Privacy, network & data": "Құпиялылық, желі және деректер",
+  "Account & startup": "Есептік жазба және іске қосу",
+  "Appearance & layout": "Сыртқы түрі және орналасуы",
+  "Language & region": "Тіл және аймақ",
+  "Playback & quality": "Ойнату және сапа",
+  "Window & controls": "Терезе және басқару",
+  "Features & enhancements": "Мүмкіндіктер мен жақсартулар",
+  "Text translation": "Мәтінді аудару",
+  "Blocked & hidden": "Бұғатталған және жасырылған",
+  "SponsorBlock": "SponsorBlock",
+  "DeArrow & Dislikes": "DeArrow және дизлайктар",
+  "External tools": "Сыртқы құралдар"
 }

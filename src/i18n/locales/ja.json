@@ -1203,5 +1203,21 @@
   "Version {0} · auto-updates only if solving fails": "バージョン {0} · 解析に失敗した場合のみ自動更新",
   "Updating YouTube challenge solver…": "YouTube チャレンジソルバーを更新中…",
   "YouTube challenge solver updated to {0}": "YouTube チャレンジソルバーを {0} に更新しました",
-  "Could not update solver: {0}": "ソルバーを更新できませんでした: {0}"
+  "Could not update solver: {0}": "ソルバーを更新できませんでした: {0}",
+  "General & appearance": "一般と外観",
+  "Captions & translation": "字幕と翻訳",
+  "Feeds & filters": "フィードとフィルター",
+  "Downloads & offline": "ダウンロードとオフライン",
+  "Privacy, network & data": "プライバシー・ネットワーク・データ",
+  "Account & startup": "アカウントと起動",
+  "Appearance & layout": "外観とレイアウト",
+  "Language & region": "言語と地域",
+  "Playback & quality": "再生と画質",
+  "Window & controls": "ウィンドウと操作",
+  "Features & enhancements": "機能と拡張",
+  "Text translation": "テキスト翻訳",
+  "Blocked & hidden": "ブロックと非表示",
+  "SponsorBlock": "SponsorBlock",
+  "DeArrow & Dislikes": "DeArrow と低評価",
+  "External tools": "外部ツール"
 }

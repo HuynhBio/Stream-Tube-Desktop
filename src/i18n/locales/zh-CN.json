@@ -1203,5 +1203,21 @@
   "Version {0} · auto-updates only if solving fails": "版本 {0} · 仅在解析失败时自动更新",
   "Updating YouTube challenge solver…": "正在更新 YouTube 挑战求解器…",
   "YouTube challenge solver updated to {0}": "YouTube 挑战求解器已更新至 {0}",
-  "Could not update solver: {0}": "无法更新求解器：{0}"
+  "Could not update solver: {0}": "无法更新求解器：{0}",
+  "General & appearance": "常规与外观",
+  "Captions & translation": "字幕与翻译",
+  "Feeds & filters": "动态与过滤",
+  "Downloads & offline": "下载与离线",
+  "Privacy, network & data": "隐私、网络与数据",
+  "Account & startup": "账号与启动",
+  "Appearance & layout": "外观与布局",
+  "Language & region": "语言与地区",
+  "Playback & quality": "播放与画质",
+  "Window & controls": "窗口与控制",
+  "Features & enhancements": "功能与增强",
+  "Text translation": "文本翻译",
+  "Blocked & hidden": "已屏蔽与已隐藏",
+  "SponsorBlock": "SponsorBlock",
+  "DeArrow & Dislikes": "DeArrow 与点踩数",
+  "External tools": "外部工具"
 }

@@ -1203,5 +1203,21 @@
   "Version {0} · auto-updates only if solving fails": "Phiên bản {0} · chỉ tự cập nhật khi giải mã gặp lỗi",
   "Updating YouTube challenge solver…": "Đang cập nhật bộ giải mã luồng YouTube…",
   "YouTube challenge solver updated to {0}": "Đã cập nhật bộ giải mã luồng YouTube lên {0}",
-  "Could not update solver: {0}": "Không thể cập nhật bộ giải mã: {0}"
+  "Could not update solver: {0}": "Không thể cập nhật bộ giải mã: {0}",
+  "General & appearance": "Chung & Giao diện",
+  "Captions & translation": "Phụ đề & Dịch thuật",
+  "Feeds & filters": "Bảng tin & Bộ lọc",
+  "Downloads & offline": "Tải xuống & Ngoại tuyến",
+  "Privacy, network & data": "Quyền riêng tư, Mạng & Dữ liệu",
+  "Account & startup": "Tài khoản & Khởi động",
+  "Appearance & layout": "Giao diện & Bố cục",
+  "Language & region": "Ngôn ngữ & Khu vực",
+  "Playback & quality": "Phát & Chất lượng",
+  "Window & controls": "Cửa sổ & Điều khiển",
+  "Features & enhancements": "Tính năng & Cải tiến",
+  "Text translation": "Dịch văn bản",
+  "Blocked & hidden": "Đã chặn & Đã ẩn",
+  "SponsorBlock": "SponsorBlock",
+  "DeArrow & Dislikes": "DeArrow & Lượt không thích",
+  "External tools": "Công cụ ngoài"
 }

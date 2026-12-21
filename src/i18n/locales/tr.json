@@ -1203,5 +1203,21 @@
   "Version {0} · auto-updates only if solving fails": "Sürüm {0} · yalnızca çözme başarısız olursa otomatik güncellenir",
   "Updating YouTube challenge solver…": "YouTube doğrulama çözücüsü güncelleniyor…",
   "YouTube challenge solver updated to {0}": "YouTube doğrulama çözücüsü {0} sürümüne güncellendi",
-  "Could not update solver: {0}": "Çözücü güncellenemedi: {0}"
+  "Could not update solver: {0}": "Çözücü güncellenemedi: {0}",
+  "General & appearance": "Genel ve görünüm",
+  "Captions & translation": "Altyazılar ve çeviri",
+  "Feeds & filters": "Akışlar ve filtreler",
+  "Downloads & offline": "İndirmeler ve çevrimdışı",
+  "Privacy, network & data": "Gizlilik, ağ ve veriler",
+  "Account & startup": "Hesap ve başlangıç",
+  "Appearance & layout": "Görünüm ve düzen",
+  "Language & region": "Dil ve bölge",
+  "Playback & quality": "Oynatma ve kalite",
+  "Window & controls": "Pencere ve kontroller",
+  "Features & enhancements": "Özellikler ve iyileştirmeler",
+  "Text translation": "Metin çevirisi",
+  "Blocked & hidden": "Engellenenler ve gizlenenler",
+  "SponsorBlock": "SponsorBlock",
+  "DeArrow & Dislikes": "DeArrow ve beğenmeme",
+  "External tools": "Harici araçlar"
 }
