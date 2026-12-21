@@ -12,6 +12,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-0078D6" alt="Windows và Linux">
   <img src="https://img.shields.io/badge/built%20with-Rust-B7410E" alt="Rust">
+  <img src="https://img.shields.io/badge/version-HuynhBioPatch-5B5FC7" alt="HuynhBioPatch">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="Giấy phép MIT">
 </p>
 
@@ -26,18 +27,20 @@
 ## Tính năng chính
 
 - **Không quảng cáo & lọc nội dung thông minh**: Không quảng cáo đầu/giữa/tài trợ; tích hợp sẵn **SponsorBlock**, **DeArrow**, **Return YouTube Dislike**, tự động **gắn nhãn video AI** và bộ lọc nội dung chi tiết.
-- **Trình phát libmpv mượt mà**: Hỗ trợ đến 4K, giải mã phần cứng, chọn codec (AV1/VP9/H.264), tùy biến phụ đề, danh sách chương, tỷ lệ màn hình siêu rộng, xoay video, lặp A-B, tua từng khung hình, chế độ Âm nhạc và **Hình trong hình (PiP)** thay đổi kích thước tự do từ 4 cạnh & 4 góc.
+- **Trình phát libmpv mượt mà**: Hỗ trợ đến 4K, giải mã phần cứng, ưu tiên codec (AV1/VP9/H.264 — **Enhanced bitrate** chỉ ghi đè khi có luồng Premium thực sự), tùy biến phụ đề, danh sách chương, tỷ lệ màn hình siêu rộng, xoay video, lặp A-B, tua từng khung hình, chế độ Âm nhạc và **tự động dừng thông minh** khi cửa sổ thu nhỏ hoặc bị cửa sổ khác che khuất (không dừng nhầm khi chia đôi màn hình hoặc ở chế độ Âm nhạc, hỗ trợ Windows & Linux).
+- **Hình trong hình (PiP) & Mini-player đa màn hình**: Thay đổi kích thước tự do từ 4 cạnh & 4 góc, luôn mở gọn tại góc dưới bên phải đúng màn hình đang chứa cửa sổ Stream Tube và phóng to trở về đúng hiện trạng tab/video trước đó.
 - **Đa cửa sổ & tab kiểu trình duyệt**: Kéo-thả tách/gộp tab giữa nhiều cửa sổ, **Tab ẩn danh**, mở nhanh mọi link YouTube (`Ctrl+O`), giữ nguyên trạng thái phiên trước và phát độc lập nhiều tab.
 - **Trực tiếp, Công chiếu & Shorts**: Chọn chất lượng HLS, khung chat trực tiếp, màn hình chờ công chiếu (ảnh nền + đúng múi giờ máy), hiển thị **số người đang xem theo thời gian thực** (thumbnail, trình phát, mini-player, PiP), trình phát Shorts có nút **Tự lướt** và tùy chọn hiện ngày đăng & lượt xem.
-- **Quản lý kênh đăng ký thông minh**: Hỗ trợ đăng ký cục bộ hoặc đồng bộ Google, **Kênh yêu thích**, tự động phân loại & tạo tab riêng cho **Trực tiếp** (gồm cả đang công chiếu), **Sắp trực tiếp** (gồm cả sắp công chiếu, sắp xếp theo thời gian chờ ngắn nhất), **Video mới**, lọc **Kênh lâu không đăng** (tính cả Shorts) và **Kênh đã xóa / bị khóa** kèm hủy đăng ký hàng loạt.
-- **Dịch miễn phí tích hợp sẵn**: Google Translate & Microsoft/Bing (tự dự phòng) cho **phụ đề theo thời gian thực** (có song ngữ), **dịch từng tin nhắn Live chat**, **bình luận**, **mô tả video** và **bôi đen văn bản**.
+- **Quản lý kênh đăng ký thông minh**: Hỗ trợ đăng ký cục bộ hoặc đồng bộ Google, **Kênh yêu thích**, tự động phân loại & tạo tab riêng cho **Trực tiếp** (gồm cả đang công chiếu), **Sắp trực tiếp** (gồm cả sắp công chiếu, sắp xếp theo thời gian chờ ngắn nhất và lọc sự kiện đã quá giờ), **Video mới**, lọc **Kênh lâu không đăng** (tính cả Shorts) và **Kênh đã xóa / bị khóa** kèm hủy đăng ký hàng loạt.
+- **Dịch miễn phí tích hợp sẵn**: Google Translate & Microsoft/Bing (tự dự phòng) hỗ trợ **tùy chỉnh ngôn ngữ nguồn** (tự nhận diện hoặc chọn thủ công), menu dịch nhanh trên thanh trên cùng (nhóm gọn 16 ngôn ngữ ứng dụng + *Ngôn ngữ khác*), **dịch phụ đề theo thời gian thực** giữ nguyên kích thước phụ đề gốc (có chế độ song ngữ), **dịch từng tin nhắn Live chat**, **bình luận**, **mô tả video** và **bôi đen văn bản**.
 - **Nhận diện nhạc miễn phí**: Hiển thị thẻ *Nhạc trong video này* (Content ID) kết hợp nút **Nhận diện nhạc** dùng dấu vân tay âm thanh **Shazam v2** thuần Rust ngay trên trình phát (không cần API key).
 - **Xem offline & tải xuống**: Thư viện **Video offline** tách biệt, tự động chuyển chế độ offline khi mất mạng, bảng **quản lý dung lượng ổ đĩa** (GB/% & biểu đồ Thanh/Tròn) kèm cảnh báo & giới hạn khóa tùy chỉnh; tải video đa luồng âm thanh & phụ đề qua `yt-dlp` và `FFmpeg`.
-- **Chế độ di động (Portable) & 16 ngôn ngữ**: Tạo file rỗng `streamtube.portable` cạnh file thực thi để lưu gọn toàn bộ `config/`, `offline/`, `yt-dlp/` và `ffmpeg/` trong cùng thư mục.
+- **Cài đặt 8 mục gọn gàng & 16 ngôn ngữ đồng bộ**: Bố cục 8 mục chia thẻ nhóm con rõ ràng kèm tìm kiếm trực tiếp; đồng bộ đầy đủ **16 ngôn ngữ** (`en`, `vi`, `ar`, `az`, `de`, `es-419`, `fr`, `ja`, `kk`, `pl`, `pt`, `ru`, `tr`, `uk`, `zh-CN`, `zh-TW`).
+- **Tăng cường bảo mật & Chế độ di động (Portable)**: Đã gỡ bỏ tự động cập nhật ngầm; ghim phiên bản trình giải JS YouTube (`yt-dlp/ejs`) có kiểm tra SHA-256, chạy trong sandbox (Deno không cấp quyền hoặc QuickJS tích hợp) và chỉ cập nhật thủ công/khi giải mã lỗi; kiểm tra chặt liên kết `http`/`https` và giải nén an toàn. Tạo file rỗng `streamtube.portable` cạnh file thực thi để lưu gọn `config/`, `offline/`, `yt-dlp/` và `ffmpeg/` trong cùng thư mục.
 
 ## Cài đặt
 
-Tải bản phát hành mới nhất cho Windows (`.exe` / `.zip`) hoặc Linux (`.deb`, `.rpm`, `.AppImage`, `.tar.gz`) tại trang [Releases](https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases).
+Tải bản phát hành mới nhất cho Windows (`.exe` / `.zip`) hoặc Linux (`.deb`, `.rpm`, `.AppImage`, `.tar.gz`) tại trang [Releases](https://github.com/HuynhBio/Stream-Tube-Desktop/releases), hoặc biên dịch từ mã nguồn bên dưới.
 
 ### Chế độ di động (Portable)
 
@@ -59,7 +62,7 @@ Toàn bộ cấu hình/CSDL (`config/`), công cụ (`yt-dlp/`, `ffmpeg/`) và v
 Yêu cầu **Rust 1.92+**. Trên Windows, `build.rs` tự động tìm hoặc tải sẵn `libmpv-2.dll` và `vulkan-1.dll` (giấy phép đi kèm trong `assets/licenses/`).
 
 ```powershell
-git clone https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop.git
+git clone https://github.com/HuynhBio/Stream-Tube-Desktop.git
 cd Stream-Tube-Desktop
 cargo build --release
 ```
