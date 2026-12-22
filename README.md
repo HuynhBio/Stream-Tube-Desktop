@@ -12,7 +12,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-0078D6" alt="Windows and Linux">
   <img src="https://img.shields.io/badge/built%20with-Rust-B7410E" alt="Rust">
-  <img src="https://img.shields.io/badge/version-HuynhBioPatch-5B5FC7" alt="HuynhBioPatch">
+  <img src="https://img.shields.io/badge/version-HuynhBioPatch--0.0.1-5B5FC7" alt="HuynhBioPatch-0.0.1">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license">
 </p>
 
@@ -27,10 +27,10 @@
 ## Highlights
 
 - **Ad-free & distraction-free**: No pre-roll/mid-roll/promoted ads; built-in **SponsorBlock**, **DeArrow**, **Return YouTube Dislike**, automatic **AI video detection**, and granular content filters.
-- **Native libmpv playback**: Up to 4K with hardware decoding, AV1/VP9/H.264 codec preference (with smart **Enhanced bitrate** for genuine Premium streams), custom subtitle styling, chapters, ultrawide aspect ratios, video rotation, A-B repeat, frame stepping, Music mode, and **smart auto-pause** when minimized or covered by another window (split-screen & Music-mode aware on Windows and Linux).
-- **Multi-monitor Picture-in-Picture & Miniplayer**: Resizable PiP from all 4 edges & corners, opening consistently at the bottom-right corner of the active Stream Tube window's monitor and seamlessly restoring back to the exact Watch/Shorts state on expand.
-- **Browser-style tabs & windows**: Multi-window drag-and-drop tab tear-off/merge, **Incognito tabs**, quick `Ctrl+O` YouTube link opener, session restore, and independent multi-tab playback.
-- **Live streams, Premieres & Shorts**: HLS quality picker, live chat, upcoming waiting slates (background thumbnail + local timezone), real-time concurrent viewer counts (thumbnail, player, miniplayer, PiP), Shorts vertical player with quick **Auto-scroll** toggle, and optional Shorts date & view count.
+- **Native libmpv playback**: Up to 4K with hardware decoding, AV1/VP9/H.264 codec preference (with smart **Enhanced bitrate** for genuine Premium streams), optional YouTube-style top title & channel overlay, custom subtitle styling, chapters, ultrawide aspect ratios, video rotation, A-B repeat, frame stepping, Music mode, and **smart auto-pause** when minimized or covered by another window (split-screen & Music-mode aware on Windows and Linux).
+- **Multi-monitor Picture-in-Picture & Miniplayer**: Resizable PiP from all 4 edges & corners, opening consistently at the bottom-right corner of the active Stream Tube window's monitor and seamlessly restoring back to the exact Watch/Shorts state on expand; automatic **mini player while scrolling** past the video to comments on watch pages (toggleable in Settings).
+- **Browser-style tabs & windows**: Multi-window drag-and-drop tab tear-off/merge, ordered background tabs (middle-click / `Ctrl+Click` line up in open order), **Incognito tabs**, quick `Ctrl+O` YouTube link opener, session restore, and independent multi-tab playback.
+- **Live streams, Premieres & Shorts**: Always joins live streams at the **live edge** with an easy-to-hit `LIVE` jump badge, HLS quality picker, live chat, upcoming waiting slates (background thumbnail + local timezone), real-time concurrent viewer counts (thumbnail, player, miniplayer, PiP), Shorts vertical player with quick **Auto-scroll** toggle, and optional Shorts date & view count.
 - **Smart channel management**: Local or Google-synced subscriptions, **Favorite channels**, automatic status tracking & dedicated channel tabs for **Live** (including active Premieres), **Scheduled live** (including upcoming Premieres, sorted by shortest wait time and hiding overdue events), **New videos**, **Inactive channels** (including Shorts), and **Deleted / Terminated channels** with bulk unsubscribe.
 - **Built-in free translation**: Google Translate & Microsoft/Bing (auto fallback) with **customizable source language** (auto-detect or manual), quick top-bar language switcher (16 app languages + *Other languages* submenu), **real-time video subtitles** matching native caption size (with bilingual mode), **on-demand live chat**, **comments**, **descriptions**, and **highlighted text**.
 - **Free music recognition**: YouTube Content ID *Music in this video* plus pure-Rust **Shazam v2** acoustic fingerprinting right from the player bar (no API key).

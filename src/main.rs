@@ -28,7 +28,7 @@ mod store;
 mod tray;
 mod ui;
 
-pub const APP_VERSION: &str = "HuynhBioPatch";
+pub const APP_VERSION: &str = "HuynhBioPatch-0.0.1";
 
 use gpui_kit::*;
 
