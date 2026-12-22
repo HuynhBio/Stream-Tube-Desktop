@@ -833,33 +833,244 @@ pub fn open_external_at(id: &str, time: f64, cx: &mut App) {
     .detach();
 }
 
-/// The external player "Automatic" would use: VLC or mpv when installed.
-pub fn detect_player() -> Option<(&'static str, String)> {
+/// An external media player detected on this system.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DetectedPlayer {
+    pub name: &'static str,
+    /// Path to executable, or `"flatpak:<app_id>"` for Flatpak apps on Linux.
+    pub command: String,
+}
+
+/// Lists all supported external media players currently installed on this system,
+/// ordered by preference (VLC / mpv first, deduplicated by player name and path).
+pub fn detect_players() -> Vec<DetectedPlayer> {
     let on_path = |exe: &str| -> Option<String> {
         let name = if cfg!(windows) { format!("{exe}.exe") } else { exe.to_string() };
-        std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(&name)).find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned())
+        std::env::split_paths(&std::env::var_os("PATH")?)
+            .map(|d| d.join(&name))
+            .find(|p| p.is_file())
+            .map(|p| p.to_string_lossy().into_owned())
     };
-    let mut found: Vec<(&'static str, String)> = Vec::new();
-    if cfg!(windows) {
-        for var in ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"] {
-            if let Some(root) = std::env::var_os(var) {
-                let p = std::path::Path::new(&root).join("VideoLAN").join("VLC").join("vlc.exe");
+    let mut found: Vec<DetectedPlayer> = Vec::new();
+    let mut push_unique = |name: &'static str, command: String| {
+        let dup_name = found.iter().any(|p| p.name == name);
+        let dup_cmd = found.iter().any(|p| {
+            if cfg!(windows) {
+                p.command.eq_ignore_ascii_case(&command)
+            } else {
+                p.command == command
+            }
+        });
+        if !dup_name && !dup_cmd {
+            found.push(DetectedPlayer { name, command });
+        }
+    };
+
+    #[cfg(windows)]
+    {
+        let roots: Vec<std::path::PathBuf> = ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"]
+            .iter()
+            .filter_map(std::env::var_os)
+            .map(std::path::PathBuf::from)
+            .collect();
+        let local = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from);
+        let scoop = std::env::var_os("USERPROFILE")
+            .map(|u| std::path::PathBuf::from(u).join("scoop").join("apps"));
+
+        let check_roots = |rel: &[&str]| -> Option<String> {
+            for r in &roots {
+                let mut p = r.clone();
+                for seg in rel {
+                    p.push(seg);
+                }
                 if p.is_file() {
-                    found.push(("VLC", p.to_string_lossy().into_owned()));
+                    return Some(p.to_string_lossy().into_owned());
+                }
+            }
+            None
+        };
+        let check_base = |base: &Option<std::path::PathBuf>, rel: &[&str]| -> Option<String> {
+            let mut p = base.clone()?;
+            for seg in rel {
+                p.push(seg);
+            }
+            p.is_file().then(|| p.to_string_lossy().into_owned())
+        };
+
+        // VLC
+        if let Some(p) = check_roots(&["VideoLAN", "VLC", "vlc.exe"]).or_else(|| on_path("vlc")) {
+            push_unique("VLC", p);
+        }
+        // mpv
+        if let Some(p) = check_base(&local, &["Programs", "mpv", "mpv.exe"])
+            .or_else(|| check_roots(&["mpv", "mpv.exe"]))
+            .or_else(|| check_base(&scoop, &["mpv", "current", "mpv.exe"]))
+            .or_else(|| on_path("mpv"))
+        {
+            push_unique("mpv", p);
+        }
+        // mpv.net
+        if let Some(p) = check_base(&local, &["Programs", "mpv.net", "mpvnet.exe"])
+            .or_else(|| check_roots(&["mpv.net", "mpvnet.exe"]))
+            .or_else(|| check_base(&scoop, &["mpv.net", "current", "mpvnet.exe"]))
+            .or_else(|| on_path("mpvnet"))
+        {
+            push_unique("mpv.net", p);
+        }
+        // PotPlayer
+        if let Some(p) = check_roots(&["DAUM", "PotPlayer", "PotPlayerMini64.exe"])
+            .or_else(|| check_roots(&["DAUM", "PotPlayer", "PotPlayerMini.exe"]))
+            .or_else(|| check_roots(&["DAUM", "PotPlayer", "PotPlayer64.exe"]))
+            .or_else(|| check_roots(&["DAUM", "PotPlayer", "PotPlayer.exe"]))
+            .or_else(|| on_path("PotPlayerMini64"))
+            .or_else(|| on_path("PotPlayerMini"))
+        {
+            push_unique("PotPlayer", p);
+        }
+        // MPC-HC
+        if let Some(p) = check_roots(&["MPC-HC", "mpc-hc64.exe"])
+            .or_else(|| check_roots(&["MPC-HC", "mpc-hc.exe"]))
+            .or_else(|| check_roots(&["K-Lite Codec Pack", "MPC-HC64", "mpc-hc64.exe"]))
+            .or_else(|| check_roots(&["K-Lite Codec Pack", "MPC-HC", "mpc-hc.exe"]))
+            .or_else(|| on_path("mpc-hc64"))
+            .or_else(|| on_path("mpc-hc"))
+        {
+            push_unique("MPC-HC", p);
+        }
+        // MPC-BE
+        if let Some(p) = check_roots(&["MPC-BE x64", "mpc-be64.exe"])
+            .or_else(|| check_roots(&["MPC-BE", "mpc-be.exe"]))
+            .or_else(|| on_path("mpc-be64"))
+            .or_else(|| on_path("mpc-be"))
+        {
+            push_unique("MPC-BE", p);
+        }
+        // SMPlayer
+        if let Some(p) = check_roots(&["SMPlayer", "smplayer.exe"]).or_else(|| on_path("smplayer")) {
+            push_unique("SMPlayer", p);
+        }
+    }
+
+    #[cfg(not(windows))]
+    {
+        for &(name, bin) in &[
+            ("VLC", "vlc"),
+            ("mpv", "mpv"),
+            ("Celluloid", "celluloid"),
+            ("SMPlayer", "smplayer"),
+            ("Haruna", "haruna"),
+            ("Totem", "totem"),
+            ("Dragon Player", "dragon"),
+        ] {
+            if let Some(p) = on_path(bin) {
+                push_unique(name, p);
+            }
+        }
+        // Flatpak players on Linux (pure filesystem check, no subprocess spawned)
+        if on_path("flatpak").is_some() {
+            let user_fp = std::env::var_os("HOME")
+                .map(|h| std::path::PathBuf::from(h).join(".local/share/flatpak/app"));
+            let sys_fp = std::path::PathBuf::from("/var/lib/flatpak/app");
+            for &(name, app_id) in &[
+                ("VLC (Flatpak)", "org.videolan.VLC"),
+                ("mpv (Flatpak)", "io.mpv.Mpv"),
+                ("Celluloid (Flatpak)", "io.github.celluloid_player.Celluloid"),
+                ("SMPlayer (Flatpak)", "info.smplayer.SMPlayer"),
+                ("Haruna (Flatpak)", "org.kde.haruna"),
+            ] {
+                let installed = sys_fp.join(app_id).join("current").exists()
+                    || user_fp.as_ref().is_some_and(|u| u.join(app_id).join("current").exists());
+                if installed {
+                    push_unique(name, format!("flatpak:{app_id}"));
                 }
             }
         }
-        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            let p = std::path::Path::new(&local).join("Programs").join("mpv").join("mpv.exe");
-            if p.is_file() {
-                found.push(("mpv", p.to_string_lossy().into_owned()));
-            }
-        }
     }
-    found.extend(on_path("vlc").map(|p| ("VLC", p)));
-    found.extend(on_path("mpv").map(|p| ("mpv", p)));
-    found.extend(on_path("celluloid").map(|p| ("Celluloid", p)));
-    found.into_iter().next()
+
+    found
+}
+
+/// The external player "Automatic" would use: first detected player on the system.
+pub fn detect_player() -> Option<(&'static str, String)> {
+    detect_players().into_iter().next().map(|p| (p.name, p.command))
+}
+
+/// Formats seconds as `HH:MM:SS` for players like PotPlayer (`/seek=`).
+fn format_hms(secs: u64) -> String {
+    format!("{:02}:{:02}:{:02}", secs / 3600, (secs % 3600) / 60, secs % 60)
+}
+
+/// Builds the CLI arguments for launching an external media player.
+fn build_external_args(
+    exe: &str,
+    video: &str,
+    audio: Option<&str>,
+    muxed_fallback: Option<&str>,
+    start: Option<u64>,
+    title: &str,
+) -> Vec<String> {
+    let lower = exe.to_lowercase();
+    let one = match (audio, muxed_fallback) {
+        (Some(_), Some(m)) => m,
+        _ => video,
+    };
+    let mut args = Vec::new();
+    if lower.contains("vlc") {
+        if let Some(a) = audio {
+            args.push(format!("--input-slave={a}"));
+        }
+        if let Some(t) = start {
+            args.push(format!("--start-time={t}"));
+        }
+        args.push(format!("--meta-title={title}"));
+        args.push("--".into());
+        args.push(video.into());
+    } else if lower.contains("celluloid") {
+        if let Some(a) = audio {
+            args.push(format!("--mpv-audio-file={a}"));
+        }
+        if let Some(t) = start {
+            args.push(format!("--mpv-start={t}"));
+        }
+        args.push("--".into());
+        args.push(video.into());
+    } else if lower.contains("mpv") {
+        if let Some(a) = audio {
+            args.push(format!("--audio-file={a}"));
+        }
+        if let Some(t) = start {
+            args.push(format!("--start={t}"));
+        }
+        args.push(format!("--force-media-title={title}"));
+        args.push("--".into());
+        args.push(video.into());
+    } else if lower.contains("mpc-hc") || lower.contains("mpc-be") {
+        args.push(video.into());
+        if let Some(a) = audio {
+            args.push("/dub".into());
+            args.push(a.into());
+        }
+        if let Some(t) = start {
+            args.push("/start".into());
+            args.push((t * 1000).to_string());
+        }
+    } else if lower.contains("potplayer") {
+        args.push(one.into());
+        if let Some(t) = start {
+            args.push(format!("/seek={}", format_hms(t)));
+        }
+    } else if lower.contains("smplayer") {
+        if let Some(t) = start {
+            args.push("-start".into());
+            args.push(t.to_string());
+        }
+        args.push("-media-title".into());
+        args.push(title.into());
+        args.push(one.into());
+    } else {
+        args.push(one.into());
+    }
+    args
 }
 
 /// Resolves the streams and starts a player on them. The streams are served by the
@@ -891,50 +1102,29 @@ fn launch_external(id: &str, time: f64, custom: &str) -> anyhow::Result<String> 
             Some((n, p)) => (n.to_string(), p),
             None => return open_with_default(&info, start),
         }
+    } else if let Some(app_id) = custom.strip_prefix("flatpak:") {
+        let n = app_id.rsplit('.').next().unwrap_or(app_id).to_string();
+        (n, custom.to_string())
     } else {
         let n = std::path::Path::new(custom).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| custom.to_string());
         (n, custom.to_string())
     };
-    if !crate::ui::is_web_url(&video) || audio.as_deref().is_some_and(|a| !crate::ui::is_web_url(a)) {
+    let muxed_fallback = info.muxed.last().map(local);
+    if !crate::ui::is_web_url(&video)
+        || audio.as_deref().is_some_and(|a| !crate::ui::is_web_url(a))
+        || muxed_fallback.as_deref().is_some_and(|m| !crate::ui::is_web_url(m))
+    {
         anyhow::bail!("refused non-HTTP stream URL for external player");
     }
-    let lower = exe.to_lowercase();
-    let mut cmd = Command::new(&exe);
-    if lower.contains("vlc") {
-        if let Some(a) = &audio {
-            cmd.arg(format!("--input-slave={a}"));
-        }
-        if let Some(t) = start {
-            cmd.arg(format!("--start-time={t}"));
-        }
-        cmd.arg(format!("--meta-title={title}")).arg("--").arg(&video);
-    } else if lower.contains("celluloid") {
-        if let Some(a) = &audio {
-            cmd.arg(format!("--mpv-audio-file={a}"));
-        }
-        if let Some(t) = start {
-            cmd.arg(format!("--mpv-start={t}"));
-        }
-        cmd.arg("--").arg(&video);
-    } else if lower.contains("mpv") {
-        if let Some(a) = &audio {
-            cmd.arg(format!("--audio-file={a}"));
-        }
-        if let Some(t) = start {
-            cmd.arg(format!("--start={t}"));
-        }
-        cmd.arg(format!("--force-media-title={title}")).arg("--").arg(&video);
+    let args = build_external_args(&exe, &video, audio.as_deref(), muxed_fallback.as_deref(), start, &title);
+    let mut cmd = if let Some(app_id) = exe.strip_prefix("flatpak:") {
+        let mut c = Command::new("flatpak");
+        c.arg("run").arg(app_id);
+        c
     } else {
-        // any other player: one stream with sound
-        let one = match (&audio, info.muxed.last()) {
-            (Some(_), Some(m)) => local(m),
-            _ => video.clone(),
-        };
-        if !crate::ui::is_web_url(&one) {
-            anyhow::bail!("refused non-HTTP stream URL for external player");
-        }
-        cmd.arg(one);
-    }
+        Command::new(&exe)
+    };
+    cmd.args(args);
     cmd.spawn().map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
     Ok(name)
 }
@@ -1557,5 +1747,45 @@ mod name_tests {
         assert_eq!(super::custom_name(&v, "  "), None);
         assert_eq!(super::custom_name(&v, "{channel} - {title} ({id})").as_deref(), Some("Chan - A_B_ test_ (e_04ZrNroTo)"));
         assert_eq!(super::custom_name(&v, "{title}...").as_deref(), Some("A_B_ test_"));
+    }
+}
+
+#[cfg(test)]
+mod external_player_tests {
+    use super::{build_external_args, format_hms};
+
+    #[test]
+    fn formats_potplayer_seek_timestamps() {
+        assert_eq!(format_hms(0), "00:00:00");
+        assert_eq!(format_hms(65), "00:01:05");
+        assert_eq!(format_hms(3723), "01:02:03");
+    }
+
+    #[test]
+    fn builds_player_specific_cli_arguments() {
+        let v = "http://127.0.0.1/v";
+        let a = Some("http://127.0.0.1/a");
+        let m = Some("http://127.0.0.1/m");
+
+        assert_eq!(
+            build_external_args("C:\\Program Files\\MPC-HC\\mpc-hc64.exe", v, a, m, Some(42), "Demo"),
+            vec![v, "/dub", "http://127.0.0.1/a", "/start", "42000"]
+        );
+        assert_eq!(
+            build_external_args("C:\\Program Files\\mpv.net\\mpvnet.exe", v, a, m, Some(15), "Demo"),
+            vec!["--audio-file=http://127.0.0.1/a", "--start=15", "--force-media-title=Demo", "--", v]
+        );
+        assert_eq!(
+            build_external_args("C:\\Program Files\\DAUM\\PotPlayer\\PotPlayerMini64.exe", v, a, m, Some(90), "Demo"),
+            vec!["http://127.0.0.1/m", "/seek=00:01:30"]
+        );
+        assert_eq!(
+            build_external_args("flatpak:org.videolan.VLC", v, a, m, Some(10), "Demo"),
+            vec!["--input-slave=http://127.0.0.1/a", "--start-time=10", "--meta-title=Demo", "--", v]
+        );
+        assert_eq!(
+            build_external_args("smplayer", v, a, m, Some(30), "Demo"),
+            vec!["-start", "30", "-media-title", "Demo", "http://127.0.0.1/m"]
+        );
     }
 }

@@ -38,6 +38,8 @@ pub struct SettingsPage {
     ytdlp_version: Option<String>,
     /// whether FFmpeg was found (None until checked)
     ffmpeg_found: Option<bool>,
+    /// external media players detected on this machine (populated asynchronously)
+    detected_players: Vec<crate::downloads::DetectedPlayer>,
     /// downloads::tools_generation() when the tools were last looked for
     tools_gen: u64,
     /// open dropdown (by id) and when the last one closed (an outside click closes it
@@ -149,6 +151,7 @@ impl SettingsPage {
             keyword,
             ytdlp_version: None,
             ffmpeg_found: None,
+            detected_players: Vec::new(),
             tools_gen: crate::downloads::tools_generation(),
             open_dd: None,
             dd_other_langs: false,
@@ -185,9 +188,11 @@ impl SettingsPage {
             })
             .await;
             let ff = blocking(|| crate::downloads::ffmpeg_path().is_some()).await;
+            let players = blocking(crate::downloads::detect_players).await;
             let _ = this.update(cx, |t, cx| {
                 t.ytdlp_version = v;
                 t.ffmpeg_found = Some(ff);
+                t.detected_players = players;
                 cx.notify();
             });
         })
@@ -997,6 +1002,10 @@ impl SettingsPage {
                         .on_click(cx.listener(move |this, _, window, cx| {
                             let v = v.clone();
                             store::update_settings(|s| set(s, v));
+                            if id == "dd-ext-player" {
+                                let val = store::settings_snapshot().external_player.clone();
+                                this.input("external").update(cx, |i, cx| i.set_value(val, window, cx));
+                            }
                             this.open_dd = None;
                             after_change(id, window, cx);
                             cx.notify();
@@ -1566,15 +1575,130 @@ impl SettingsPage {
                     .child(row("Hide controls after", "", self.choice("hide", &[(1500u64, "1.5s"), (2500, "2.5s"), (4000, "4s"), (8000, "8s")], s.controls_hide_ms, |s, v| s.controls_hide_ms = v, cx), cx))
                     .child(row("Seek bar preview thumbnails", "", switch("sbprev", s.show_storyboard, |s, v| s.show_storyboard = v, cx), cx))
                     .child(row("Arrow key seek step", "", self.choice("step", &[(5.0f64, "5s"), (10.0, "10s"), (15.0, "15s"), (30.0, "30s")], s.seek_step, |s, v| s.seek_step = v, cx), cx))
-                    .child(row(
-                        "External player",
-                        &match crate::downloads::detect_player() {
-                            Some((name, _)) => tf!("Leave empty to use {0}, which is installed. Or enter the path to another player", name),
-                            None => "Leave empty to use VLC or mpv when installed, or your default player. Or enter the path to another player".to_string(),
-                        },
-                        text_field(&self.input("external"), 320., cx),
-                        cx,
-                    ))
+                    .child({
+                        let ext_input = self.input("external");
+                        let ext_input_browse = ext_input.clone();
+                        let ext_input_reset = ext_input.clone();
+                        let cur_ext = s.external_player.trim().to_string();
+                        let first_detected = self.detected_players.first();
+                        let auto_label = match first_detected {
+                            Some(dp) => format!("{} ({})", t("Automatic"), dp.name),
+                            None => t("Automatic").to_string(),
+                        };
+                        let dd_label = if cur_ext.is_empty() {
+                            auto_label.clone()
+                        } else if let Some(dp) = self.detected_players.iter().find(|dp| {
+                            if cfg!(windows) {
+                                dp.command.eq_ignore_ascii_case(&cur_ext)
+                            } else {
+                                dp.command == cur_ext
+                            }
+                        }) {
+                            dp.name.to_string()
+                        } else if let Some(app_id) = cur_ext.strip_prefix("flatpak:") {
+                            app_id.rsplit('.').next().unwrap_or(app_id).to_string()
+                        } else {
+                            std::path::Path::new(&cur_ext)
+                                .file_name()
+                                .map(|f| f.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| cur_ext.clone())
+                        };
+                        let mut dd_items: Vec<(String, String, bool, String)> = vec![(
+                            auto_label,
+                            String::new(),
+                            cur_ext.is_empty(),
+                            String::new(),
+                        )];
+                        for dp in &self.detected_players {
+                            let active = !cur_ext.is_empty()
+                                && if cfg!(windows) {
+                                    dp.command.eq_ignore_ascii_case(&cur_ext)
+                                } else {
+                                    dp.command == cur_ext
+                                };
+                            dd_items.push((dp.name.to_string(), String::new(), active, dp.command.clone()));
+                        }
+                        let desc = match first_detected {
+                            Some(dp) => tf!("Leave empty to use {0}, which is installed. Or enter the path to another player", dp.name),
+                            None => t("Leave empty to use VLC or mpv when installed, or your default player. Or enter the path to another player").to_string(),
+                        };
+                        let p = pal(cx);
+                        stacked_row(
+                            "External player",
+                            &desc,
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .w_full()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .flex_wrap()
+                                        .gap_2()
+                                        .child(self.select(
+                                            "dd-ext-player",
+                                            dd_label,
+                                            260.,
+                                            dd_items,
+                                            |s, v| s.external_player = v,
+                                            cx,
+                                        ))
+                                        .child(
+                                            pill("ext-browse", Some("folder-open"), "Choose player", cx)
+                                                .flex_none()
+                                                .on_click(move |_, window, cx| {
+                                                    let win_handle = window.window_handle();
+                                                    let input = ext_input_browse.clone();
+                                                    let rx = cx.prompt_for_paths(PathPromptOptions {
+                                                        files: true,
+                                                        directories: false,
+                                                        multiple: false,
+                                                        prompt: Some(t("External player").into()),
+                                                    });
+                                                    cx.spawn(async move |cx| {
+                                                        if let Ok(Ok(Some(paths))) = rx.await
+                                                            && let Some(path) = paths.into_iter().next()
+                                                        {
+                                                            let chosen = path.to_string_lossy().into_owned();
+                                                            store::update_settings(|s| s.external_player = chosen.clone());
+                                                            let _ = win_handle.update(cx, |_, window, cx| {
+                                                                input.update(cx, |i, cx| i.set_value(chosen, window, cx));
+                                                                toast(cx, t("Saved"));
+                                                                cx.refresh_windows();
+                                                            });
+                                                        }
+                                                    })
+                                                    .detach();
+                                                }),
+                                        )
+                                        .when(!cur_ext.is_empty(), |d| {
+                                            d.child(
+                                                pill("ext-reset", Some("rotate-ccw"), "Reset", cx)
+                                                    .flex_none()
+                                                    .on_click(move |_, window, cx| {
+                                                        store::update_settings(|s| s.external_player.clear());
+                                                        ext_input_reset.update(cx, |i, cx| i.set_value("", window, cx));
+                                                        cx.refresh_windows();
+                                                    }),
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .px_3()
+                                        .py_1()
+                                        .rounded_lg()
+                                        .border_1()
+                                        .border_color(p.border)
+                                        .bg(p.bg)
+                                        .child(Input::new(&ext_input).appearance(false)),
+                                ),
+                            cx,
+                        )
+                    })
             },
             cx,
         );
