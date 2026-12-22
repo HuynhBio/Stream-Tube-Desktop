@@ -8345,7 +8345,7 @@ fn window_occluded(window: &Window, window_visible: bool) -> bool {
             };
             let mut covers = Vec::new();
             for &w in stacking.iter().skip(my_idx + 1) {
-                if let Ok(attr) = conn.get_window_attributes(w).and_then(|c| c.reply())
+                if let Some(attr) = conn.get_window_attributes(w).ok().and_then(|c| c.reply().ok())
                     && attr.map_state != MapState::VIEWABLE
                 {
                     continue;
