@@ -1221,5 +1221,10 @@
   "DeArrow & Dislikes": "DeArrow və Bəyənməmələr",
   "External tools": "Xarici alətlər",
   "Mini player while scrolling": "Sürüşdürərkən mini pleyer",
-  "Show the mini player when scrolling down past the video on a watch page": "İzləmə səhifəsində videodan aşağı sürüşdürdükdə mini pleyeri göstər"
+  "Show the mini player when scrolling down past the video on a watch page": "İzləmə səhifəsində videodan aşağı sürüşdürdükdə mini pleyeri göstər",
+  "Animations": "Animasiyalar",
+  "Transition style for menus, panels, player controls and pages": "Menyular, panellər, pleyer idarəetməsi və səhifələr üçün keçid üslubu",
+  "Standard": "Standart",
+  "Fluid": "Axıcı",
+  "Minimal": "Minimal"
 }

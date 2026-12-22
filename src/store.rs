@@ -232,6 +232,8 @@ pub struct Settings {
     pub middle_click_scroll: bool,
     /// glide the page after each mouse-wheel notch or scroll key instead of jumping a step
     pub smooth_scrolling: bool,
+    /// UI animation preset: "standard" | "fluid" | "minimal" | "off"
+    pub animations: String,
     /// show the video title in the upper-left corner of the player when controls are visible
     pub show_player_title: bool,
     /// group subscriptions feed videos into day buckets (Today, Yesterday, ...)
@@ -367,6 +369,7 @@ impl Default for Settings {
             always_scrollbars: false,
             middle_click_scroll: false,
             smooth_scrolling: true,
+            animations: "standard".into(),
             dearrow_titles: false,
             dearrow_thumbnails: false,
             ryd: true,
@@ -1970,6 +1973,16 @@ mod settings_tests {
         let off = Settings { miniplayer_while_scrolling: false, ..old };
         let restored = settings_from_value(serde_json::to_value(off).unwrap());
         assert!(!restored.miniplayer_while_scrolling);
+    }
+
+    #[test]
+    fn animations_defaults_to_standard_and_round_trips() {
+        let old = settings_from_value(serde_json::json!({}));
+        assert_eq!(old.animations, "standard");
+
+        let fluid = Settings { animations: "fluid".into(), ..old };
+        let restored = settings_from_value(serde_json::to_value(fluid).unwrap());
+        assert_eq!(restored.animations, "fluid");
     }
 
     #[test]

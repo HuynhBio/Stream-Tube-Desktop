@@ -1221,5 +1221,10 @@
   "DeArrow & Dislikes": "DeArrow және дизлайктар",
   "External tools": "Сыртқы құралдар",
   "Mini player while scrolling": "Айналдырғанда шағын ойнатқыш",
-  "Show the mini player when scrolling down past the video on a watch page": "Көру бетінде бейнеден төмен айналдырғанда шағын ойнатқышты көрсету"
+  "Show the mini player when scrolling down past the video on a watch page": "Көру бетінде бейнеден төмен айналдырғанда шағын ойнатқышты көрсету",
+  "Animations": "Анимациялар",
+  "Transition style for menus, panels, player controls and pages": "Мәзірлер, панельдер, ойнатқыш басқаруы және беттер үшін өту стилі",
+  "Standard": "Стандартты",
+  "Fluid": "Бірқалыпты",
+  "Minimal": "Минималды"
 }

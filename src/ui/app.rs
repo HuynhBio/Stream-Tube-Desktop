@@ -63,11 +63,16 @@ pub struct UiState {
     pub tab_bar_open: bool,
     /// the menu drawer is open over the page (the player dims under its scrim)
     pub drawer_open: bool,
+    /// the menu drawer is playing its slide-out closing animation
+    pub drawer_closing: bool,
+    /// generation incremented on every drawer open/close transition
+    pub drawer_anim_gen: u64,
     pub content_width: Pixels,
     pub viewport: Size<Pixels>,
 }
 impl Global for UiState {}
 
+const EXPANDED_SIDEBAR_WIDTH: f32 = 232.0;
 const COLLAPSED_SIDEBAR_WIDTH: f32 = 88.0;
 /// youtube.com's menu breakpoints: narrower than the first, the menu shrinks to the rail;
 /// narrower than the second it is hidden. Either way the menu button then slides the
@@ -2389,6 +2394,8 @@ pub struct AppView {
     /// Whether the mini player was visible on the previous render; used to reset
     /// its position to the bottom-right corner every time it appears.
     mini_visible: bool,
+    /// Generation bumped each time the mini player appears so its entrance replays cleanly.
+    mini_anim_gen: u64,
     /// Watch-page entity for which `watch_scrolled_out` / `watch_mini_dismissed` apply.
     watch_mini_page: Option<EntityId>,
     /// True while the active watch page's video player is scrolled fully out of view.
@@ -2437,6 +2444,20 @@ pub struct AppView {
     rebuild_page: bool,
     /// slide-over sidebar on the watch page
     drawer_open: bool,
+    /// true while the drawer's closing slide-out animation is still running
+    drawer_closing: bool,
+    /// incremented on each drawer open/close so GPUI starts a fresh animation
+    drawer_anim_gen: u64,
+    /// starting progress (0..=1) of the active drawer animation
+    drawer_anim_from: f32,
+    /// current visual progress (0..=1) of the drawer for seamless mid-flight reversal
+    drawer_progress: std::rc::Rc<std::cell::Cell<f32>>,
+    /// current visual width of the persistent sidebar
+    sidebar_width: std::rc::Rc<std::cell::Cell<f32>>,
+    sidebar_anim_from: f32,
+    sidebar_anim_to: f32,
+    sidebar_anim_gen: u64,
+    sidebar_animating: bool,
     /// sidebar subscriptions list: all channels instead of the first few
     subs_expanded: bool,
     /// downloads dropdown under the topbar button
@@ -3060,6 +3081,7 @@ impl AppView {
             music_bar,
             mini_geom: load_mini_geom(),
             mini_visible: false,
+            mini_anim_gen: 0,
             watch_mini_page: None,
             watch_scrolled_out: false,
             watch_mini_dismissed: false,
@@ -3089,6 +3111,19 @@ impl AppView {
             reload_page: false,
             rebuild_page: false,
             drawer_open: false,
+            drawer_closing: false,
+            drawer_anim_gen: 0,
+            drawer_anim_from: 0.0,
+            drawer_progress: std::rc::Rc::new(std::cell::Cell::new(0.0)),
+            sidebar_width: std::rc::Rc::new(std::cell::Cell::new(if cx.global::<UiState>().sidebar_open {
+                EXPANDED_SIDEBAR_WIDTH
+            } else {
+                COLLAPSED_SIDEBAR_WIDTH
+            })),
+            sidebar_anim_from: EXPANDED_SIDEBAR_WIDTH,
+            sidebar_anim_to: EXPANDED_SIDEBAR_WIDTH,
+            sidebar_anim_gen: 0,
+            sidebar_animating: false,
             subs_expanded: false,
             dl_panel: false,
             translate_popup: None,
@@ -3471,7 +3506,7 @@ impl AppView {
         cx.set_global(OpenMenu(None));
         crate::player::preview::stop(cx);
         self.dialog = None;
-        self.drawer_open = false;
+        self.close_drawer_immediately();
         self.dl_panel = false;
         self.show_suggestions = false;
         self.sel_suggestion = None;
@@ -3628,7 +3663,7 @@ impl AppView {
         cx.set_global(OpenMenu(None));
         crate::player::preview::stop(cx);
         crate::ui::image_cache::on_navigate(cx);
-        self.drawer_open = false;
+        self.close_drawer_immediately();
         self.bg_tab_run = 0;
         if route == self.route {
             // re-navigating to the same place refreshes it (like clicking Home again)
@@ -3748,7 +3783,7 @@ impl AppView {
         cx.set_global(OpenMenu(None));
         crate::player::preview::stop(cx);
         crate::ui::image_cache::on_navigate(cx);
-        self.drawer_open = false;
+        self.close_drawer_immediately();
         self.bg_tab_run = 0;
         // When crossing between a normal tab and an incognito tab on a shared player,
         // stop playback BEFORE flipping incognito state so normal playback flushes its
@@ -5223,58 +5258,61 @@ impl AppView {
                         ),
                     )
                     .child(
-                        div()
-                            .id("dlp")
-                            .occlude()
-                            .absolute()
-                            .top(px(52.))
-                            .right_4()
-                            .w(px(400.))
-                            .max_w(relative(0.92))
-                            .rounded_xl()
-                            .bg(p.surface2)
-                            .border_1()
-                            .border_color(p.border)
-                            .shadow_2xl()
-                            .overflow_hidden()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_2()
-                                    .px_4()
-                                    .pt_3()
-                                    .pb_2()
-                                    .child(div().min_w_0().truncate().text_base().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(t("Downloads")))
-                                    .when(has_finished, |d| {
-                                        d.child(footer_btn("dlp-clear", "Clear list").flex_none().on_click(|_, _, cx| downloads::clear_history(cx)))
-                                    }),
-                            )
-                            .child(list)
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_1()
-                                    .px_2()
-                                    .py_2()
-                                    .border_t_1()
-                                    .border_color(p.border)
-                                    .child(footer_btn("dlp-folder", "Open folder").on_click(|_, _, _| {
-                                        let d = store::settings_snapshot().download_dir.clone();
-                                        let _ = std::fs::create_dir_all(&d);
-                                        let _ = open::that(d);
-                                    }))
-                                    .child(footer_btn("dlp-page", "Open downloads page").on_click(cx.listener(|this, _, window, cx| {
-                                        this.dl_panel = false;
-                                        this.go(Route::Downloads, window, cx)
-                                    }))),
-                            ),
+                        crate::ui::motion::popover_in(
+                            "dlp-in",
+                            div()
+                                .id("dlp")
+                                .occlude()
+                                .absolute()
+                                .top(px(52.))
+                                .right_4()
+                                .w(px(400.))
+                                .max_w(relative(0.92))
+                                .rounded_xl()
+                                .bg(p.surface2)
+                                .border_1()
+                                .border_color(p.border)
+                                .shadow_2xl()
+                                .overflow_hidden()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .px_4()
+                                        .pt_3()
+                                        .pb_2()
+                                        .child(div().min_w_0().truncate().text_base().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(t("Downloads")))
+                                        .when(has_finished, |d| {
+                                            d.child(footer_btn("dlp-clear", "Clear list").flex_none().on_click(|_, _, cx| downloads::clear_history(cx)))
+                                        }),
+                                )
+                                .child(list)
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_1()
+                                        .px_2()
+                                        .py_2()
+                                        .border_t_1()
+                                        .border_color(p.border)
+                                        .child(footer_btn("dlp-folder", "Open folder").on_click(|_, _, _| {
+                                            let d = store::settings_snapshot().download_dir.clone();
+                                            let _ = std::fs::create_dir_all(&d);
+                                            let _ = open::that(d);
+                                        }))
+                                        .child(footer_btn("dlp-page", "Open downloads page").on_click(cx.listener(|this, _, window, cx| {
+                                            this.dl_panel = false;
+                                            this.go(Route::Downloads, window, cx)
+                                        }))),
+                                ),
+                        ),
                     ),
             )
             .with_priority(3)
@@ -5431,8 +5469,7 @@ impl AppView {
             }
             // an open menu drawer closes before Esc goes back a page
             if self.drawer_open {
-                self.drawer_open = false;
-                cx.notify();
+                self.set_drawer_open(false, cx);
                 return;
             }
             if search_focused {
@@ -5721,13 +5758,10 @@ impl AppView {
                     .gap_2()
                     .child(icon_button("menu", "menu", cx).on_click(cx.listener(|this, _, window, cx| {
                         if this.menu_is_drawer(window) {
-                            this.drawer_open ^= true;
+                            this.set_drawer_open(!this.drawer_open, cx);
                         } else {
-                            let ui = cx.global_mut::<UiState>();
-                            ui.sidebar_open ^= true;
-                            store::kv_set("sidebar_open", &ui.sidebar_open.to_string());
+                            this.toggle_sidebar(window, cx);
                         }
-                        cx.refresh_windows();
                     })))
                     .child(
                         icon_button("back", "arrow-left", cx)
@@ -6372,7 +6406,7 @@ impl AppView {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(232.))
+            .w(px(EXPANDED_SIDEBAR_WIDTH))
             .h_full()
             .px_2()
             .pt_1()
@@ -6651,13 +6685,231 @@ impl AppView {
         col.into_any_element()
     }
 
-    /// The sidebar as a slide-over (watch pages and narrow windows).
+    /// Opens or closes the overlay drawer with a smooth two-way slide/fade animation.
+    fn set_drawer_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.drawer_open == open {
+            return;
+        }
+        let drawer_ms = crate::ui::motion::drawer_ms();
+        let from = self.drawer_progress.get().clamp(0.0, 1.0);
+        self.drawer_open = open;
+        self.drawer_anim_from = from;
+        self.drawer_anim_gen = self.drawer_anim_gen.wrapping_add(1);
+        if drawer_ms == 0 {
+            self.drawer_closing = false;
+            self.drawer_progress.set(if open { 1.0 } else { 0.0 });
+        } else if open {
+            self.drawer_closing = false;
+        } else if from <= 0.01 {
+            self.drawer_closing = false;
+            self.drawer_progress.set(0.0);
+        } else {
+            self.drawer_closing = true;
+            let anim_gen = self.drawer_anim_gen;
+            let dur_ms = ((from * drawer_ms as f32).max(60.0) as u64) + 16;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(dur_ms)).await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.drawer_anim_gen == anim_gen && !this.drawer_open {
+                        this.drawer_closing = false;
+                        this.drawer_progress.set(0.0);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    /// Drops the overlay drawer immediately (used on route navigation, tab switch, or widening).
+    fn close_drawer_immediately(&mut self) {
+        if self.drawer_open || self.drawer_closing {
+            self.drawer_open = false;
+            self.drawer_closing = false;
+            self.drawer_progress.set(0.0);
+            self.drawer_anim_gen = self.drawer_anim_gen.wrapping_add(1);
+        }
+    }
+
+    /// Smoothly toggles the persistent sidebar between `COLLAPSED_SIDEBAR_WIDTH` and
+    /// `EXPANDED_SIDEBAR_WIDTH` without mid-animation grid reflows or blocking SQLite writes.
+    fn toggle_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let open = !cx.global::<UiState>().sidebar_open;
+        cx.global_mut::<UiState>().sidebar_open = open;
+        cx.background_executor()
+            .spawn(async move {
+                store::kv_set("sidebar_open", &open.to_string());
+            })
+            .detach();
+
+        let sidebar_ms = crate::ui::motion::sidebar_ms();
+        let from = self.sidebar_width.get().clamp(COLLAPSED_SIDEBAR_WIDTH, EXPANDED_SIDEBAR_WIDTH);
+        let to = if open { EXPANDED_SIDEBAR_WIDTH } else { COLLAPSED_SIDEBAR_WIDTH };
+        self.sidebar_anim_from = from;
+        self.sidebar_anim_to = to;
+        self.sidebar_anim_gen = self.sidebar_anim_gen.wrapping_add(1);
+        self.sidebar_animating = sidebar_ms > 0 && (to - from).abs() > 0.5;
+
+        // Pre-set the page's final content width once so video grids snap cleanly
+        // to their final column count instead of reflowing 15 times mid-slide.
+        let target_content_w = (window.viewport_size().width - px(to) - px(48.)).max(px(0.));
+        if cx.global::<UiState>().content_width != target_content_w {
+            cx.global_mut::<UiState>().content_width = target_content_w;
+            gpui_kit::App::notify(cx, self.page.entity_id());
+        }
+
+        if self.sidebar_animating {
+            let anim_gen = self.sidebar_anim_gen;
+            let span = (EXPANDED_SIDEBAR_WIDTH - COLLAPSED_SIDEBAR_WIDTH).max(1.0);
+            let frac = ((to - from).abs() / span).clamp(0.25, 1.0);
+            let dur_ms = (sidebar_ms as f32 * frac) as u64 + 16;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(dur_ms)).await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.sidebar_anim_gen == anim_gen {
+                        this.sidebar_animating = false;
+                        this.sidebar_width.set(to);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        } else {
+            self.sidebar_width.set(to);
+        }
+        cx.notify();
+    }
+
+    /// Renders the persistent sidebar, smoothly animating width and cross-fading
+    /// between the compact rail and full guide during a toggle.
+    fn render_animated_sidebar(&mut self, full: bool, cx: &mut Context<Self>) -> AnyElement {
+        let target_w = if full { EXPANDED_SIDEBAR_WIDTH } else { COLLAPSED_SIDEBAR_WIDTH };
+        let sidebar_ms = crate::ui::motion::sidebar_ms();
+        if !self.sidebar_animating || sidebar_ms == 0 {
+            self.sidebar_animating = false;
+            self.sidebar_width.set(target_w);
+            return self.render_sidebar(full, cx);
+        }
+        let from = self.sidebar_anim_from;
+        let to = self.sidebar_anim_to;
+        let anim_gen = self.sidebar_anim_gen;
+        let span = (EXPANDED_SIDEBAR_WIDTH - COLLAPSED_SIDEBAR_WIDTH).max(1.0);
+        let frac = ((to - from).abs() / span).clamp(0.25, 1.0);
+        let dur = std::time::Duration::from_millis((sidebar_ms as f32 * frac) as u64);
+        let width_cell = self.sidebar_width.clone();
+        let rail = self.render_sidebar(false, cx);
+        let expanded = self.render_sidebar(true, cx);
+        div()
+            .id("sidebar-shell")
+            .relative()
+            .flex_none()
+            .h_full()
+            .overflow_hidden()
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .bottom_0()
+                    .w(px(COLLAPSED_SIDEBAR_WIDTH))
+                    .child(rail)
+                    .with_animation(
+                        SharedString::from(format!("sb-rail-{anim_gen}")),
+                        Animation::new(dur).with_easing(ease_out_quint()),
+                        move |d, t| {
+                            let w = from + (to - from) * t;
+                            let norm = ((w - COLLAPSED_SIDEBAR_WIDTH) / span).clamp(0.0, 1.0);
+                            d.opacity(1.0 - norm)
+                        },
+                    ),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .bottom_0()
+                    .w(px(EXPANDED_SIDEBAR_WIDTH))
+                    .child(expanded)
+                    .with_animation(
+                        SharedString::from(format!("sb-full-{anim_gen}")),
+                        Animation::new(dur).with_easing(ease_out_quint()),
+                        move |d, t| {
+                            let w = from + (to - from) * t;
+                            let norm = ((w - COLLAPSED_SIDEBAR_WIDTH) / span).clamp(0.0, 1.0);
+                            d.opacity(norm)
+                        },
+                    ),
+            )
+            .with_animation(
+                SharedString::from(format!("sb-w-{anim_gen}")),
+                Animation::new(dur).with_easing(ease_out_quint()),
+                move |d, t| {
+                    let w = from + (to - from) * t;
+                    width_cell.set(w);
+                    d.w(px(w))
+                },
+            )
+            .into_any_element()
+    }
+
+    /// The sidebar as a slide-over (watch pages and narrow windows), animated smoothly
+    /// on both open and close like youtube.com.
     fn render_drawer(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.drawer_open || !self.menu_is_drawer(window) {
+        if (!self.drawer_open && !self.drawer_closing) || !self.menu_is_drawer(window) {
             return None;
         }
         let p = pal(cx);
         let side = self.render_sidebar(true, cx);
+        let open = self.drawer_open;
+        let drawer_ms = crate::ui::motion::drawer_ms();
+        let from = self.drawer_anim_from;
+        let target = if open { 1.0f32 } else { 0.0f32 };
+        let anim_gen = self.drawer_anim_gen;
+        let progress = self.drawer_progress.clone();
+        if drawer_ms == 0 {
+            if !open {
+                return None;
+            }
+            progress.set(1.0);
+            return Some(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .top(px(56.))
+                    .child(
+                        div()
+                            .id("drawer-scrim")
+                            .absolute()
+                            .inset_0()
+                            .bg(hsla(0., 0., 0., 0.45))
+                            .occlude()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.set_drawer_open(false, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("drawer")
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left_0()
+                            .bg(p.bg)
+                            .border_r_1()
+                            .border_color(p.border)
+                            .shadow_2xl()
+                            .occlude()
+                            .child(side),
+                    )
+                    .into_any_element(),
+            );
+        }
+        let dur = std::time::Duration::from_millis(((target - from).abs() * drawer_ms as f32).max(60.0) as u64);
+        let slide = crate::ui::motion::mode() != crate::ui::motion::MotionMode::Minimal;
         Some(
             div()
                 .absolute()
@@ -6665,22 +6917,23 @@ impl AppView {
                 .right_0()
                 .bottom_0()
                 .top(px(56.))
-                // like youtube.com, the menu slides in over a fading scrim (the animations
-                // run once per opening: a closed drawer drops their state)
                 .child(
                     div()
                         .id("drawer-scrim")
                         .absolute()
                         .inset_0()
-                        .occlude()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.drawer_open = false;
-                            cx.notify();
-                        }))
+                        .when(open, |d| {
+                            d.occlude().on_click(cx.listener(|this, _, _, cx| {
+                                this.set_drawer_open(false, cx);
+                            }))
+                        })
                         .with_animation(
-                            "drawer-scrim-in",
-                            Animation::new(std::time::Duration::from_millis(200)),
-                            |d, t| d.bg(hsla(0., 0., 0., 0.45 * t)),
+                            SharedString::from(format!("drawer-scrim-{anim_gen}")),
+                            Animation::new(dur).with_easing(ease_out_quint()),
+                            move |d, t| {
+                                let v = from + (target - from) * t;
+                                d.bg(hsla(0., 0., 0., 0.45 * v))
+                            },
                         ),
                 )
                 .child(
@@ -6693,12 +6946,20 @@ impl AppView {
                         .border_r_1()
                         .border_color(p.border)
                         .shadow_2xl()
-                        .occlude()
+                        .when(open, |d| d.occlude())
                         .child(side)
                         .with_animation(
-                            "drawer-slide-in",
-                            Animation::new(std::time::Duration::from_millis(220)).with_easing(ease_out_quint()),
-                            |d, t| d.left(px(-250. * (1. - t))),
+                            SharedString::from(format!("drawer-slide-{anim_gen}")),
+                            Animation::new(dur).with_easing(ease_out_quint()),
+                            move |d, t| {
+                                let v = from + (target - from) * t;
+                                progress.set(v);
+                                if slide {
+                                    d.left(px(-EXPANDED_SIDEBAR_WIDTH * (1.0 - v)))
+                                } else {
+                                    d.left_0().opacity(v)
+                                }
+                            },
                         ),
                 )
                 .into_any_element(),
@@ -6761,6 +7022,7 @@ impl AppView {
                 vp.height.into(),
             );
             self.mini_visible = true;
+            self.mini_anim_gen = self.mini_anim_gen.wrapping_add(1);
         }
         let id = video.id.clone();
         let is_short = video.is_short;
@@ -6774,8 +7036,7 @@ impl AppView {
                 cx.notify();
             })
         };
-        Some(
-            div()
+        let mini_box = div()
                 .absolute()
                 .right(px(right))
                 .bottom(px(bottom))
@@ -6824,9 +7085,25 @@ impl AppView {
                 // thin strips, so the player's own buttons stay clickable
                 .child(deferred(div().id("mini-resize-top").absolute().top_0().left_0().right_0().h(px(6.)).cursor(CursorStyle::ResizeUpDown).on_mouse_down(MouseButton::Left, start(true))))
                 .child(deferred(div().id("mini-resize-left").absolute().top_0().left_0().bottom_0().w(px(6.)).cursor(CursorStyle::ResizeLeftRight).on_mouse_down(MouseButton::Left, start(true))))
-                .child(deferred(div().id("mini-resize-corner").absolute().top_0().left_0().size(px(12.)).cursor(CursorStyle::ResizeUpLeftDownRight).on_mouse_down(MouseButton::Left, start(true))))
+                .child(deferred(div().id("mini-resize-corner").absolute().top_0().left_0().size(px(12.)).cursor(CursorStyle::ResizeUpLeftDownRight).on_mouse_down(MouseButton::Left, start(true))));
+        if self.mini_drag.is_some() {
+            return Some(mini_box.into_any_element());
+        }
+        let rise = crate::ui::motion::slide_px(14.0);
+        let anim_gen = self.mini_anim_gen;
+        Some(match crate::ui::motion::base() {
+            Some(dur) => mini_box
+                .with_animation(
+                    SharedString::from(format!("mini-in-{anim_gen}")),
+                    Animation::new(dur).with_easing(ease_out_quint()),
+                    move |d, t| {
+                        let d = d.opacity(t);
+                        if rise > 0.0 { d.bottom(px(bottom - (1.0 - t) * rise)) } else { d }
+                    },
+                )
                 .into_any_element(),
-        )
+            None => mini_box.into_any_element(),
+        })
     }
 
     /// While the mini player is dragged: a layer over the whole window that follows
@@ -7149,38 +7426,36 @@ impl AppView {
         };
         Some(
             deferred(
-                div()
-                    .id("dialog-backdrop")
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(hsla(0., 0., 0., 0.5))
-                    .occlude()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.dialog = None;
-                        cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .id("dialog")
-                            .w(px(if wide { 420. } else { 380. }))
-                            .max_h(px(520.))
-                            .overflow_y_scroll()
-                            .p_5()
-                            .rounded(px(12.))
-                            .bg(p.surface2)
-                            .shadow_2xl()
-                            .on_click(|_, _, cx| cx.stop_propagation())
-                            .child(body)
-                            // open: fade in while rising a little
-                            .with_animation(
-                                "dialog-in",
-                                Animation::new(std::time::Duration::from_millis(220)).with_easing(ease_out_quint()),
-                                |d, t| d.opacity(t).mt(px((1. - t) * 18.)),
-                            ),
-                    ),
+                crate::ui::motion::backdrop_in(
+                    "dialog-bg-in",
+                    0.5,
+                    div()
+                        .id("dialog-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .occlude()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.dialog = None;
+                            cx.notify();
+                        }))
+                        .child(crate::ui::motion::dialog_in(
+                            "dialog-in",
+                            div()
+                                .id("dialog")
+                                .w(px(if wide { 420. } else { 380. }))
+                                .max_h(px(520.))
+                                .overflow_y_scroll()
+                                .p_5()
+                                .rounded(px(12.))
+                                .bg(p.surface2)
+                                .shadow_2xl()
+                                .on_click(|_, _, cx| cx.stop_propagation())
+                                .child(body),
+                        )),
+                ),
             )
             .with_priority(4)
             .into_any_element(),
@@ -7227,32 +7502,34 @@ impl AppView {
         let serial = popup.serial;
         Some(
             deferred(
-                div()
-                    .id("selection-translate-popup")
-                    .occlude()
-                    .absolute()
-                    .top(px(64.))
-                    .right_4()
-                    .w(px(380.))
-                    .max_w(relative(0.92))
-                    .max_h(px(420.))
-                    .flex()
-                    .flex_col()
-                    .rounded_xl()
-                    .bg(p.surface2)
-                    .border_1()
-                    .border_color(p.border)
-                    .shadow_2xl()
-                    .overflow_hidden()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        if cx.try_global::<OpenMenu>().and_then(|m| m.0.as_ref()).is_some() {
-                            return;
-                        }
-                        this.translate_popup = None;
-                        cx.notify();
-                    }))
-                    .child(
+                crate::ui::motion::popover_in(
+                    SharedString::from(format!("sel-tr-pop-{serial}")),
+                    div()
+                        .id("selection-translate-popup")
+                        .occlude()
+                        .absolute()
+                        .top(px(64.))
+                        .right_4()
+                        .w(px(380.))
+                        .max_w(relative(0.92))
+                        .max_h(px(420.))
+                        .flex()
+                        .flex_col()
+                        .rounded_xl()
+                        .bg(p.surface2)
+                        .border_1()
+                        .border_color(p.border)
+                        .shadow_2xl()
+                        .overflow_hidden()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            if cx.try_global::<OpenMenu>().and_then(|m| m.0.as_ref()).is_some() {
+                                return;
+                            }
+                            this.translate_popup = None;
+                            cx.notify();
+                        }))
+                        .child(
                         div()
                             .flex()
                             .items_center()
@@ -7430,6 +7707,7 @@ impl AppView {
                                 div().into_any_element()
                             }),
                     ),
+                ),
             )
             .with_priority(2)
             .into_any_element(),
@@ -7447,7 +7725,7 @@ impl AppView {
             .gap_2()
             .children(toasts.into_iter().map(|t| {
                 let anim_id = SharedString::from(format!("toast-in-{}", t.id));
-                div()
+                let el = div()
                     .flex()
                     .items_center()
                     .gap_4()
@@ -7488,12 +7766,8 @@ impl AppView {
                                 cx.default_global::<Toasts>().items.retain(|x| x.id != id);
                                 cx.refresh_windows();
                             })
-                    }))
-                .with_animation(
-                    anim_id,
-                    Animation::new(std::time::Duration::from_millis(240)).with_easing(ease_out_quint()),
-                    |d, t| d.opacity(t).ml(px((1. - t) * -24.)),
-                )
+                    }));
+                crate::ui::motion::toast_in(anim_id, el)
             }))
     }
 }
@@ -7556,16 +7830,26 @@ impl Render for AppView {
         let tab_bar_open = self.tab_bar_visible(cx);
         if !self.menu_is_drawer(window) {
             // widened past the breakpoint: the menu sits beside the page again
-            self.drawer_open = false;
+            self.close_drawer_immediately();
         }
         let drawer_open = self.drawer_open;
+        let drawer_closing = self.drawer_closing;
+        let drawer_anim_gen = self.drawer_anim_gen;
         let ui = *cx.global::<UiState>();
-        if ui.viewport != vp || ui.shorts != is_shorts || ui.tab_bar_open != tab_bar_open || ui.drawer_open != drawer_open {
+        if ui.viewport != vp
+            || ui.shorts != is_shorts
+            || ui.tab_bar_open != tab_bar_open
+            || ui.drawer_open != drawer_open
+            || ui.drawer_closing != drawer_closing
+            || ui.drawer_anim_gen != drawer_anim_gen
+        {
             let ui = cx.global_mut::<UiState>();
             ui.viewport = vp;
             ui.shorts = is_shorts;
             ui.tab_bar_open = tab_bar_open;
             ui.drawer_open = drawer_open;
+            ui.drawer_closing = drawer_closing;
+            ui.drawer_anim_gen = drawer_anim_gen;
         }
         let fullscreen = ui.fullscreen && (is_watch || is_shorts);
         let mut root = div()
@@ -7614,6 +7898,7 @@ impl Render for AppView {
             crate::player::shorts_preload::clear();
         }
         let page_id = self.page.entity_id();
+        let sidebar_animating = self.sidebar_animating;
         let clip = cx.global::<crate::ui::slot::PageClip>().for_window(window);
         let page_area = div()
             .relative()
@@ -7624,6 +7909,9 @@ impl Render for AppView {
             .child(
                 canvas(
                     move |bounds, _, cx| {
+                        if sidebar_animating {
+                            return;
+                        }
                         let width = bounds.size.width;
                         if cx.global::<UiState>().content_width != width {
                             cx.global_mut::<UiState>().content_width = width;
@@ -7638,35 +7926,32 @@ impl Render for AppView {
                 .top_0()
                 .h_0(),
             )
-            .child(
-                // each newly shown page fades in; the animation stops after 160 ms
+            .child(crate::ui::motion::page_in(
+                SharedString::from(format!("page-in-{}", self.page.entity_id())),
                 div()
                     .size_full()
-                    .child(self.page.clone().cached(StyleRefinement::default().size_full()))
-                    .with_animation(
-                        SharedString::from(format!("page-in-{}", self.page.entity_id())),
-                        Animation::new(std::time::Duration::from_millis(160)).with_easing(ease_out_quint()),
-                        |d, t| d.opacity(0.35 + 0.65 * t),
-                    ),
-            )
+                    .child(self.page.clone().cached(StyleRefinement::default().size_full())),
+            ))
             // youtube.com's thin bar across the top while a page opens: it runs to the
             // end and fades, once for each page shown (back and forward too)
-            .child({
+            .when(crate::ui::motion::mode() != crate::ui::motion::MotionMode::Off, |d| {
                 let accent = pal(cx).accent;
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .h(px(3.))
-                    .bg(accent)
-                    .with_animation(
-                        SharedString::from(format!("page-bar-{}", self.page.entity_id())),
-                        Animation::new(std::time::Duration::from_millis(650)),
-                        |d, t| {
-                            let grow = ease_out_quint()((t / 0.7).min(1.0));
-                            d.w(relative(grow)).opacity(if t < 0.7 { 1.0 } else { 1.0 - (t - 0.7) / 0.3 })
-                        },
-                    )
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .h(px(3.))
+                        .bg(accent)
+                        .with_animation(
+                            SharedString::from(format!("page-bar-{}", self.page.entity_id())),
+                            Animation::new(std::time::Duration::from_millis(650)),
+                            |d, t| {
+                                let grow = ease_out_quint()((t / 0.7).min(1.0));
+                                d.w(relative(grow)).opacity(if t < 0.7 { 1.0 } else { 1.0 - (t - 0.7) / 0.3 })
+                            },
+                        ),
+                )
             });
         let page_area = page_area.id("page-area");
         if fullscreen {
@@ -7677,7 +7962,7 @@ impl Render for AppView {
                 // on watch pages and very narrow windows the menu is only the drawer (like YouTube)
                 None
             } else {
-                Some(self.render_sidebar(ui.sidebar_open && vp.width >= px(RAIL_BELOW), cx))
+                Some(self.render_animated_sidebar(ui.sidebar_open && vp.width >= px(RAIL_BELOW), cx))
             };
             let incognito_banner = crate::incognito::active().then(|| {
                 let is_global = crate::incognito::global_active();
@@ -8534,62 +8819,65 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
             }))
             .into_any_element(),
     };
-    let sub_el = open_sub.map(|(_, sub_pos, sub_items)| {
+    let sub_el = open_sub.map(|(sub_idx, sub_pos, sub_items)| {
         deferred(
             anchored().position(sub_pos).snap_to_window_with_margin(px(8.)).child(
-                div()
-                    .id("ctx-submenu")
-                    .occlude()
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .min_w(px(220.))
-                    .max_w(px(320.))
-                    .max_h(max_h)
-                    .overflow_y_scroll()
-                    .p_1p5()
-                    .rounded_xl()
-                    .bg(p.surface2)
-                    .border_1()
-                    .border_color(p.border)
-                    .shadow_xl()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .children(sub_items.into_iter().enumerate().flat_map(|(si, sit)| {
-                        let mut elements = Vec::new();
-                        if sit.divider {
-                            elements.push(div().mx_2().my_1().h(px(1.)).bg(p.border).into_any_element());
-                        }
-                        let act = sit.action.clone();
-                        let is_selected = sit.icon == "check";
-                        let icon_color = if is_selected { p.accent } else { p.text2 };
-                        let hover_bg = if is_selected { active_hover_bg } else { p.hover };
-                        elements.push(
-                            div()
-                                .id(SharedString::from(format!("smi-{si}")))
-                                .flex()
-                                .items_center()
-                                .gap_3()
-                                .px_3()
-                                .h_9()
-                                .rounded_lg()
-                                .cursor_pointer()
-                                .text_sm()
-                                .text_color(p.text)
-                                .when(is_selected, |d| d.bg(active_bg).font_weight(FontWeight::MEDIUM))
-                                .hover(move |s| s.bg(hover_bg))
-                                .child(icon(sit.icon).size_4().flex_none().text_color(icon_color))
-                                .child(div().flex_1().min_w_0().truncate().child(sit.label.clone()))
-                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                    cx.stop_propagation();
-                                    cx.set_global(OpenMenu(None));
-                                    cx.set_global(OpenSubmenu(None));
-                                    act(window, cx);
-                                    cx.refresh_windows();
-                                })
-                                .into_any_element(),
-                        );
-                        elements
-                    })),
+                crate::ui::motion::popover_in(
+                    SharedString::from(format!("ctx-submenu-in-{sub_idx}")),
+                    div()
+                        .id("ctx-submenu")
+                        .occlude()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .min_w(px(220.))
+                        .max_w(px(320.))
+                        .max_h(max_h)
+                        .overflow_y_scroll()
+                        .p_1p5()
+                        .rounded_xl()
+                        .bg(p.surface2)
+                        .border_1()
+                        .border_color(p.border)
+                        .shadow_xl()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .children(sub_items.into_iter().enumerate().flat_map(|(si, sit)| {
+                            let mut elements = Vec::new();
+                            if sit.divider {
+                                elements.push(div().mx_2().my_1().h(px(1.)).bg(p.border).into_any_element());
+                            }
+                            let act = sit.action.clone();
+                            let is_selected = sit.icon == "check";
+                            let icon_color = if is_selected { p.accent } else { p.text2 };
+                            let hover_bg = if is_selected { active_hover_bg } else { p.hover };
+                            elements.push(
+                                div()
+                                    .id(SharedString::from(format!("smi-{si}")))
+                                    .flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .px_3()
+                                    .h_9()
+                                    .rounded_lg()
+                                    .cursor_pointer()
+                                    .text_sm()
+                                    .text_color(p.text)
+                                    .when(is_selected, |d| d.bg(active_bg).font_weight(FontWeight::MEDIUM))
+                                    .hover(move |s| s.bg(hover_bg))
+                                    .child(icon(sit.icon).size_4().flex_none().text_color(icon_color))
+                                    .child(div().flex_1().min_w_0().truncate().child(sit.label.clone()))
+                                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                        cx.stop_propagation();
+                                        cx.set_global(OpenMenu(None));
+                                        cx.set_global(OpenSubmenu(None));
+                                        act(window, cx);
+                                        cx.refresh_windows();
+                                    })
+                                    .into_any_element(),
+                            );
+                            elements
+                        })),
+                ),
             ),
         )
         .with_priority(4)
@@ -8599,24 +8887,27 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
             .child(
                 deferred(
                     anchored().position(pos).snap_to_window_with_margin(px(8.)).child(
-                        div()
-                            .id("ctx-menu")
-                            .occlude()
-                            .min_w(px(240.))
-                            .max_h(max_h)
-                            .overflow_y_scroll()
-                            .p_1p5()
-                            .rounded_xl()
-                            .bg(p.surface2)
-                            .border_1()
-                            .border_color(p.border)
-                            .shadow_xl()
-                            .on_mouse_down_out(|_, _, cx| {
-                                cx.set_global(OpenMenu(None));
-                                cx.set_global(OpenSubmenu(None));
-                                cx.refresh_windows();
-                            })
-                            .child(body),
+                        crate::ui::motion::popover_in(
+                            "ctx-menu-in",
+                            div()
+                                .id("ctx-menu")
+                                .occlude()
+                                .min_w(px(240.))
+                                .max_h(max_h)
+                                .overflow_y_scroll()
+                                .p_1p5()
+                                .rounded_xl()
+                                .bg(p.surface2)
+                                .border_1()
+                                .border_color(p.border)
+                                .shadow_xl()
+                                .on_mouse_down_out(|_, _, cx| {
+                                    cx.set_global(OpenMenu(None));
+                                    cx.set_global(OpenSubmenu(None));
+                                    cx.refresh_windows();
+                                })
+                                .child(body),
+                        ),
                     ),
                 )
                 .with_priority(3),

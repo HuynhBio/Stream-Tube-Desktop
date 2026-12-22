@@ -1221,5 +1221,10 @@
   "DeArrow & Dislikes": "DeArrow і дизлайки",
   "External tools": "Зовнішні інструменти",
   "Mini player while scrolling": "Мініплеєр під час прокручування",
-  "Show the mini player when scrolling down past the video on a watch page": "Показувати мініплеєр під час прокручування сторінки перегляду нижче відео"
+  "Show the mini player when scrolling down past the video on a watch page": "Показувати мініплеєр під час прокручування сторінки перегляду нижче відео",
+  "Animations": "Анімації",
+  "Transition style for menus, panels, player controls and pages": "Стиль переходів для меню, панелей, елементів плеєра та сторінок",
+  "Standard": "Стандартні",
+  "Fluid": "Плавні",
+  "Minimal": "Мінімальні"
 }

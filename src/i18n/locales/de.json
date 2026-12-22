@@ -1221,5 +1221,10 @@
   "DeArrow & Dislikes": "DeArrow & Dislikes",
   "External tools": "Externe Tools",
   "Mini player while scrolling": "Miniplayer beim Scrollen",
-  "Show the mini player when scrolling down past the video on a watch page": "Miniplayer anzeigen, wenn auf der Wiedergabeseite am Video vorbeigescrollt wird"
+  "Show the mini player when scrolling down past the video on a watch page": "Miniplayer anzeigen, wenn auf der Wiedergabeseite am Video vorbeigescrollt wird",
+  "Animations": "Animationen",
+  "Transition style for menus, panels, player controls and pages": "Übergangsstil für Menüs, Bereiche, Player-Steuerung und Seiten",
+  "Standard": "Standard",
+  "Fluid": "Flüssig",
+  "Minimal": "Minimal"
 }

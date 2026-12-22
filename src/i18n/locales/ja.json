@@ -1221,5 +1221,10 @@
   "DeArrow & Dislikes": "DeArrow と低評価",
   "External tools": "外部ツール",
   "Mini player while scrolling": "スクロール時にミニプレーヤーを表示",
-  "Show the mini player when scrolling down past the video on a watch page": "視聴ページで動画より下にスクロールしたときにミニプレーヤーを表示します"
+  "Show the mini player when scrolling down past the video on a watch page": "視聴ページで動画より下にスクロールしたときにミニプレーヤーを表示します",
+  "Animations": "アニメーション",
+  "Transition style for menus, panels, player controls and pages": "メニュー、パネル、プレーヤー操作、ページのトランジションスタイル",
+  "Standard": "標準",
+  "Fluid": "滑らか",
+  "Minimal": "最小"
 }

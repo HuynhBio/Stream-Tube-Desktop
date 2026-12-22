@@ -1221,5 +1221,10 @@
   "DeArrow & Dislikes": "DeArrow & Lượt không thích",
   "External tools": "Công cụ ngoài",
   "Mini player while scrolling": "Trình phát thu nhỏ khi cuộn trang",
-  "Show the mini player when scrolling down past the video on a watch page": "Hiển thị trình phát thu nhỏ khi cuộn xuống qua khỏi video trên trang xem"
+  "Show the mini player when scrolling down past the video on a watch page": "Hiển thị trình phát thu nhỏ khi cuộn xuống qua khỏi video trên trang xem",
+  "Animations": "Hoạt ảnh",
+  "Transition style for menus, panels, player controls and pages": "Kiểu hiệu ứng chuyển động cho menu, bảng nổi, thanh điều khiển video và trang",
+  "Standard": "Chuẩn",
+  "Fluid": "Mềm mại",
+  "Minimal": "Tối giản"
 }

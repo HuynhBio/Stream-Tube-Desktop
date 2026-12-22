@@ -1221,5 +1221,10 @@
   "DeArrow & Dislikes": "DeArrow 與不喜歡次數",
   "External tools": "外部工具",
   "Mini player while scrolling": "捲動時顯示迷你播放器",
-  "Show the mini player when scrolling down past the video on a watch page": "在觀看頁面往下捲動離開影片區域時顯示迷你播放器"
+  "Show the mini player when scrolling down past the video on a watch page": "在觀看頁面往下捲動離開影片區域時顯示迷你播放器",
+  "Animations": "動畫效果",
+  "Transition style for menus, panels, player controls and pages": "選單、面板、播放器控制列與頁面的轉場動畫風格",
+  "Standard": "標準",
+  "Fluid": "流暢",
+  "Minimal": "精簡"
 }

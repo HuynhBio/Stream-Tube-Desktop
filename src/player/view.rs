@@ -409,7 +409,12 @@ pub struct PlayerView {
     pub pip: bool,
     show_until: Instant,
     hovering: bool,
+    controls_anim_shown: bool,
+    controls_closing: bool,
+    controls_anim_gen: u64,
     menu: Option<Menu>,
+    last_menu: Option<std::mem::Discriminant<Menu>>,
+    menu_anim_gen: u64,
     dl: DownloadSelection,
     /// the whole player, measured each frame (captions sit above the controls)
     root_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -462,7 +467,12 @@ impl PlayerView {
             pip: false,
             show_until: Instant::now() + Duration::from_secs(3),
             hovering: false,
+            controls_anim_shown: true,
+            controls_closing: false,
+            controls_anim_gen: 0,
             menu: None,
+            last_menu: None,
+            menu_anim_gen: 0,
             dl: DownloadSelection::default(),
             root_bounds: Rc::new(Cell::new(Bounds::default())),
             menu_closed_at: std::time::Instant::now() - std::time::Duration::from_secs(5),
@@ -1109,13 +1119,25 @@ impl Render for PlayerView {
         }
 
         // the watch page's menu drawer dims the page; the video is drawn over the
-        // page, so it dims itself to match
-        if !mini && !self.pip && ui.drawer_open {
-            root = root.child(div().absolute().inset_0().with_animation(
-                "drawer-dim-in",
-                Animation::new(std::time::Duration::from_millis(200)),
-                |d, t| d.bg(hsla(0., 0., 0., 0.45 * t)),
-            ));
+        // page, so it dims itself to match (smoothly on both open and close)
+        if !mini && !self.pip && (ui.drawer_open || ui.drawer_closing) {
+            let open = ui.drawer_open;
+            let anim_gen = ui.drawer_anim_gen;
+            let drawer_ms = crate::ui::motion::drawer_ms();
+            if drawer_ms == 0 {
+                if open {
+                    root = root.child(div().absolute().inset_0().bg(hsla(0., 0., 0., 0.45)));
+                }
+            } else {
+                root = root.child(div().absolute().inset_0().with_animation(
+                    SharedString::from(format!("drawer-dim-{anim_gen}")),
+                    Animation::new(std::time::Duration::from_millis(drawer_ms)).with_easing(ease_out_quint()),
+                    move |d, t| {
+                        let alpha = if open { 0.45 * t } else { 0.45 * (1.0 - t) };
+                        d.bg(hsla(0., 0., 0., alpha))
+                    },
+                ));
+            }
         }
 
         let player = self.player.read(cx);
@@ -1740,7 +1762,48 @@ impl Render for PlayerView {
             // the controls faded out under a still pointer: no hover-out comes for them
             self.vol_hover = false;
         }
-        if show {
+        if show != self.controls_anim_shown {
+            self.controls_anim_shown = show;
+            self.controls_anim_gen = self.controls_anim_gen.wrapping_add(1);
+            let dur_ms = crate::ui::motion::controls_ms();
+            if show {
+                self.controls_closing = false;
+            } else if dur_ms > 0 {
+                self.controls_closing = true;
+                let anim_gen = self.controls_anim_gen;
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_millis(dur_ms + 16)).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.controls_anim_gen == anim_gen && !this.controls_anim_shown {
+                            this.controls_closing = false;
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            } else {
+                self.controls_closing = false;
+            }
+        }
+        let controls_ms = crate::ui::motion::controls_ms();
+        let controls_gen = self.controls_anim_gen;
+        let wrap_controls_fade = |el: AnyElement, tag: &'static str| -> AnyElement {
+            if controls_ms == 0 || controls_gen == 0 {
+                return el;
+            }
+            let opening = show;
+            div()
+                .absolute()
+                .inset_0()
+                .child(el)
+                .with_animation(
+                    SharedString::from(format!("{tag}-{controls_gen}")),
+                    Animation::new(Duration::from_millis(controls_ms)).with_easing(ease_out_quint()),
+                    move |d, t| d.opacity(if opening { t } else { 1.0 - t }),
+                )
+                .into_any_element()
+        };
+        if show || self.controls_closing {
             let st = store::settings_snapshot();
             if !self.mini && !self.pip && st.show_player_title
                 && let Some(v) = self.player.read(cx).video.clone()
@@ -1751,50 +1814,58 @@ impl Render for PlayerView {
                     _ => 0.75,
                 };
                 let fs = ui.fullscreen;
-                root = root.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .flex_col()
-                        .min_w_0()
-                        .gap_0p5()
-                        .when(fs, |d| d.px_6().pt_5().pb_12())
-                        .when(!fs, |d| d.px_5().pt_4().pb_10())
-                        .when(!ui.fullscreen && !ui.windowed && !st.theater_mode, |d| d.rounded_t_xl())
-                        .bg(linear_gradient(
-                            180.,
-                            linear_color_stop(hsla(0., 0., 0., shade), 0.),
-                            linear_color_stop(hsla(0., 0., 0., 0.), 1.),
-                        ))
-                        .child(
+                let title_bar = div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .gap_0p5()
+                    .when(fs, |d| d.px_6().pt_5().pb_12())
+                    .when(!fs, |d| d.px_5().pt_4().pb_10())
+                    .when(!ui.fullscreen && !ui.windowed && !st.theater_mode, |d| d.rounded_t_xl())
+                    .bg(linear_gradient(
+                        180.,
+                        linear_color_stop(hsla(0., 0., 0., shade), 0.),
+                        linear_color_stop(hsla(0., 0., 0., 0.), 1.),
+                    ))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .max_w(relative(0.85))
+                            .text_color(white())
+                            .when(fs, |d| d.text_xl())
+                            .when(!fs, |d| d.text_base())
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .truncate()
+                            .child(v.title),
+                    )
+                    .when(!v.channel_name.is_empty(), |d| {
+                        d.child(
                             div()
                                 .min_w_0()
                                 .max_w(relative(0.85))
-                                .text_color(white())
-                                .when(fs, |d| d.text_xl())
-                                .when(!fs, |d| d.text_base())
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(hsla(0., 0., 1., 0.8))
+                                .when(fs, |d| d.text_sm())
+                                .when(!fs, |d| d.text_xs())
                                 .truncate()
-                                .child(v.title),
+                                .child(v.channel_name),
                         )
-                        .when(!v.channel_name.is_empty(), |d| {
-                            d.child(
-                                div()
-                                    .min_w_0()
-                                    .max_w(relative(0.85))
-                                    .text_color(hsla(0., 0., 1., 0.8))
-                                    .when(fs, |d| d.text_sm())
-                                    .when(!fs, |d| d.text_xs())
-                                    .truncate()
-                                    .child(v.channel_name),
-                            )
-                        }),
-                );
+                    })
+                    .into_any_element();
+                root = root.child(wrap_controls_fade(title_bar, "p-title"));
             }
-            root = root.child(self.render_controls(time, duration, ui, window, cx));
+            let controls_el = self.render_controls(time, duration, ui, window, cx).into_any_element();
+            root = root.child(wrap_controls_fade(controls_el, "p-ctl"));
+        }
+        let cur_menu = self.menu.as_ref().map(std::mem::discriminant);
+        if cur_menu != self.last_menu {
+            self.last_menu = cur_menu;
+            if cur_menu.is_some() {
+                self.menu_anim_gen = self.menu_anim_gen.wrapping_add(1);
+            }
         }
         if let Some(m) = self.menu {
             root = root.child(self.render_menu(m, cx));
@@ -4379,13 +4450,17 @@ impl PlayerView {
                 }
             }
         }
-        div()
-            .id("player-menu-wrap")
-            .absolute()
-            .right_3()
-            .bottom(px(64.))
-            .on_scroll(|_, _, cx| cx.stop_propagation())
-            .child(panel.relative().right_0().bottom_0())
+        let anim_gen = self.menu_anim_gen;
+        crate::ui::motion::panel_up_in(
+            SharedString::from(format!("player-menu-{anim_gen}")),
+            div()
+                .id("player-menu-wrap")
+                .absolute()
+                .right_3()
+                .bottom(px(64.))
+                .on_scroll(|_, _, cx| cx.stop_propagation())
+                .child(panel.relative().right_0().bottom_0()),
+        )
     }
 }
 

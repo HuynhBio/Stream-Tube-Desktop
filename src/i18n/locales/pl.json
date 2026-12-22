@@ -1221,5 +1221,10 @@
   "DeArrow & Dislikes": "DeArrow i łapki w dół",
   "External tools": "Narzędzia zewnętrzne",
   "Mini player while scrolling": "Miniodtwarzacz podczas przewijania",
-  "Show the mini player when scrolling down past the video on a watch page": "Pokazuj miniodtwarzacz po przewinięciu poniżej filmu na stronie odtwarzania"
+  "Show the mini player when scrolling down past the video on a watch page": "Pokazuj miniodtwarzacz po przewinięciu poniżej filmu na stronie odtwarzania",
+  "Animations": "Animacje",
+  "Transition style for menus, panels, player controls and pages": "Styl przejść dla menu, paneli, sterowania odtwarzaczem i stron",
+  "Standard": "Standardowy",
+  "Fluid": "Płynny",
+  "Minimal": "Minimalny"
 }

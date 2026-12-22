@@ -1221,5 +1221,10 @@
   "DeArrow & Dislikes": "DeArrow وعدد عدم الإعجاب",
   "External tools": "الأدوات الخارجية",
   "Mini player while scrolling": "المشغّل المصغّر أثناء التمرير",
-  "Show the mini player when scrolling down past the video on a watch page": "إظهار المشغّل المصغّر عند التمرير لأسفل متجاوزاً الفيديو في صفحة المشاهدة"
+  "Show the mini player when scrolling down past the video on a watch page": "إظهار المشغّل المصغّر عند التمرير لأسفل متجاوزاً الفيديو في صفحة المشاهدة",
+  "Animations": "الرسوم المتحركة",
+  "Transition style for menus, panels, player controls and pages": "نمط الانتقال للقوائم واللوحات وعناصر تحكم المشغّل والصفحات",
+  "Standard": "قياسي",
+  "Fluid": "سلس",
+  "Minimal": "مبسّط"
 }

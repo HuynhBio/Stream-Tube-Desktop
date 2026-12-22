@@ -416,7 +416,12 @@ impl Render for PreviewView {
                     )
                 })
         });
-        el.with_animation(fade_id, Animation::new(std::time::Duration::from_millis(200)).with_easing(ease_out_quint()), |d, t| d.opacity(t))
+        match crate::ui::motion::fast() {
+            Some(dur) => el
+                .with_animation(fade_id, Animation::new(dur).with_easing(ease_out_quint()), |d, t| d.opacity(t))
+                .into_any_element(),
+            None => el.into_any_element(),
+        }
     }
 }
 

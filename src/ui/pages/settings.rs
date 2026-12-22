@@ -582,7 +582,7 @@ fn switch(id: &'static str, on: bool, set: fn(&mut Settings, bool), cx: &App) ->
         .rounded_full()
         .cursor_pointer()
         .bg(if on { p.accent } else { p.hover })
-        .child(div().absolute().top(px(3.)).left(if on { px(21.) } else { px(3.) }).size(px(16.)).rounded_full().bg(white()))
+        .child(crate::ui::motion::switch_knob(id, on))
         .on_click(move |_, window, cx| {
             store::update_settings(|s| set(s, !on));
             after_change(id, window, cx);
@@ -825,11 +825,7 @@ impl SettingsPage {
                         })),
                 );
             }
-            let list = list.with_animation(
-                SharedString::from(format!("{id}-in")),
-                Animation::new(std::time::Duration::from_millis(140)).with_easing(ease_out_quint()),
-                |d, t| d.opacity(t).mt(px((1. - t) * -6.)),
-            );
+            let list = crate::ui::motion::popover_in(SharedString::from(format!("{id}-in")), list);
             // Anchored at the button: the list opens below it, or above it when
             // the window has no room below. The 40px top padding is the button's
             // height, so in either case the list sits just beside the button.
@@ -990,11 +986,7 @@ impl SettingsPage {
                         })),
                 );
             }
-            let list = list.with_animation(
-                SharedString::from(format!("{id}-in")),
-                Animation::new(std::time::Duration::from_millis(140)).with_easing(ease_out_quint()),
-                |d, t| d.opacity(t).mt(px((1. - t) * -6.)),
-            );
+            let list = crate::ui::motion::popover_in(SharedString::from(format!("{id}-in")), list);
             el = el.child(
                 div().absolute().top_0().left_0().w_full().child(
                     deferred(anchored().child(div().w(px(width)).pt(px(40.)).child(nested_scroll(SharedString::from(format!("{id}-wrap")), list))))
@@ -1162,6 +1154,18 @@ impl SettingsPage {
                     cx,
                 ))
                 .child(row("Accent color", "Switches, highlights, progress and the seek bar", accent_swatches(s.accent, cx), cx))
+                .child(row(
+                    "Animations",
+                    "Transition style for menus, panels, player controls and pages",
+                    self.choice(
+                        "animations",
+                        &crate::ui::motion::OPTIONS.iter().map(|&(k, l)| (k.to_string(), l)).collect::<Vec<_>>(),
+                        s.animations.clone(),
+                        |s, v| s.animations = v,
+                        cx,
+                    ),
+                    cx,
+                ))
                 .child(row("Interface size", "", self.choice("scale", &scale_refs, s.ui_scale, |s, v| s.ui_scale = v, cx), cx))
                 .child(row(
                     "Density",
@@ -2558,7 +2562,10 @@ impl Render for SettingsPage {
                     ),
                 );
         }
-        let content = render_section(self, self.section, cx);
+        let content = crate::ui::motion::section_in(
+            SharedString::from(format!("settings-sec-{}", self.section as u8)),
+            render_section(self, self.section, cx),
+        );
         let title = SECTIONS.iter().find(|s| s.0 == self.section).map(|s| t(s.1)).unwrap_or("");
         div()
             .size_full()
