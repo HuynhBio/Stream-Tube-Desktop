@@ -702,8 +702,8 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool, extra_save_it
                     crate::ui::app::open_in_new_tab_offline(v_tab.clone(), p_tab.clone(), false, window, cx);
                 }));
                 let (v_win, p_win) = (off_video.clone(), off_path.clone());
-                items.push(MenuItem::new("app-window", t("Open in new window"), move |_, cx| {
-                    crate::ui::app::open_new_window_offline(v_win.clone(), p_win.clone(), cx);
+                items.push(MenuItem::new("app-window", t("Open in new window"), move |window, cx| {
+                    crate::ui::app::open_new_window_offline(v_win.clone(), p_win.clone(), window, cx);
                 }));
                 let (v_inc, p_inc) = (off_video, off_path.clone());
                 items.push(MenuItem::new("incognito", t("Open in incognito tab"), move |window, cx| {
@@ -728,11 +728,11 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool, extra_save_it
 
                 let (r_win, v_win, p_win) = (route.clone(), off_video.clone(), off_path.clone());
                 items.push(MenuItem::new("app-window", t("Open in new window"), |_, _| {}).with_submenu(vec![
-                    MenuItem::new("globe", t("Play online"), move |_, cx| {
-                        crate::ui::app::open_new_window(r_win.clone(), false, None, cx);
+                    MenuItem::new("globe", t("Play online"), move |window, cx| {
+                        crate::ui::app::open_new_window_from(r_win.clone(), false, window, cx);
                     }),
-                    MenuItem::new("database", off_label.clone(), move |_, cx| {
-                        crate::ui::app::open_new_window_offline(v_win.clone(), p_win.clone(), cx);
+                    MenuItem::new("database", off_label.clone(), move |window, cx| {
+                        crate::ui::app::open_new_window_offline(v_win.clone(), p_win.clone(), window, cx);
                     }),
                 ]));
 
@@ -763,8 +763,8 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool, extra_save_it
             items.push(MenuItem::new("app-window", t("Open in new tab"), move |window, cx| {
                 crate::ui::app::open_in_new_tab(route.clone(), false, window, cx)
             }));
-            items.push(MenuItem::new("app-window", t("Open in new window"), move |_, cx| {
-                crate::ui::app::open_new_window(route_win.clone(), false, None, cx);
+            items.push(MenuItem::new("app-window", t("Open in new window"), move |window, cx| {
+                crate::ui::app::open_new_window_from(route_win.clone(), false, window, cx);
             }));
             items.push(MenuItem::new("incognito", t("Open in incognito tab"), move |window, cx| {
                 crate::ui::app::open_in_incognito_tab(route_incog.clone(), true, window, cx)

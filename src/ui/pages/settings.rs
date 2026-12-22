@@ -45,6 +45,12 @@ pub struct SettingsPage {
     open_dd: Option<&'static str>,
     dd_other_langs: bool,
     dd_closed_at: std::time::Instant,
+    dd_rects: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<&'static str, Bounds<Pixels>>>>,
+    dd_scroll: ScrollHandle,
+    dd_scroll_pending: std::cell::Cell<bool>,
+    dd_opened_scroll_y: Pixels,
+    dd_clip: std::cell::Cell<Option<Bounds<Pixels>>>,
+    dd_overlay: std::cell::RefCell<Option<AnyElement>>,
     cap_drag: Option<u32>,
     cap_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     search: Entity<InputState>,
@@ -142,6 +148,12 @@ impl SettingsPage {
             open_dd: None,
             dd_other_langs: false,
             dd_closed_at: std::time::Instant::now() - std::time::Duration::from_secs(5),
+            dd_rects: std::rc::Rc::new(std::cell::RefCell::new(std::collections::HashMap::new())),
+            dd_scroll: ScrollHandle::new(),
+            dd_scroll_pending: std::cell::Cell::new(false),
+            dd_opened_scroll_y: px(0.),
+            dd_clip: std::cell::Cell::new(None),
+            dd_overlay: std::cell::RefCell::new(None),
             cap_drag: None,
             cap_bounds: std::rc::Rc::new(std::cell::Cell::new(Bounds::default())),
             search,
@@ -752,13 +764,106 @@ impl SettingsPage {
         self.select("app-language", label, 280., items, set_app_language, cx)
     }
 
+    /// Positions an open dropdown outside `page_scroll` so it is never clipped by the
+    /// scroll viewport or topbar, flipping above its button when room below is tighter.
+    /// On open, scrolls the list so the currently selected item (`active_idx`) sits at
+    /// the top (or cleanly in view near the bottom if it is at the end of the list).
+    fn mount_dropdown(
+        &self,
+        id: &'static str,
+        width: f32,
+        list: Stateful<Div>,
+        active_idx: Option<usize>,
+        item_count: usize,
+        cx: &mut Context<Self>,
+    ) {
+        const ROW_H: f32 = 32.0;
+        let p = pal(cx);
+        let Some(btn) = self.dd_rects.borrow().get(id).copied().filter(|b| b.size.height > px(0.)) else {
+            return;
+        };
+        let clip = self.dd_clip.get();
+        let vp_h: f32 = cx.global::<crate::ui::app::UiState>().viewport.height.into();
+        let top_limit = clip.map(|c| f32::from(c.top()) + 8.0).unwrap_or(64.0);
+        let bottom_limit = clip.map(|c| f32::from(c.bottom()) - 8.0).unwrap_or(vp_h - 12.0);
+        let space_below = (bottom_limit - f32::from(btn.bottom()) - 4.0).max(0.0);
+        let space_above = (f32::from(btn.top()) - top_limit - 4.0).max(0.0);
+        let open_below = space_below >= 220.0 || space_below >= space_above;
+        let avail_h = if open_below { space_below } else { space_above };
+        let max_h = avail_h.min(340.0).max(96.0);
+
+        if self.dd_scroll_pending.replace(false) {
+            let content_h = item_count as f32 * ROW_H + 8.0;
+            let max_scroll = (content_h - max_h).max(0.0);
+            let target_y = active_idx
+                .map(|idx| (idx as f32 * ROW_H).min(max_scroll))
+                .unwrap_or(0.0);
+            self.dd_scroll.set_offset(point(px(0.), px(-target_y)));
+        }
+
+        let body = div()
+            .relative()
+            .w(px(width))
+            .rounded_lg()
+            .bg(p.surface2)
+            .border_1()
+            .border_color(p.border)
+            .shadow_xl()
+            .overflow_hidden()
+            .occlude()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.open_dd = None;
+                this.dd_other_langs = false;
+                this.dd_closed_at = std::time::Instant::now();
+                cx.notify();
+            }))
+            .child(
+                list.w_full()
+                    .max_h(px(max_h))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.dd_scroll)
+                    .py_1()
+                    .pr_2(),
+            )
+            .child(
+                div().absolute().inset_0().child(
+                    gpui_kit::component::scroll::Scrollbar::vertical(&self.dd_scroll)
+                        .id(SharedString::from(format!("{id}-sb")))
+                        .mode(gpui_kit::component::scroll::ScrollbarMode::Hover)
+                        .viewport_from_layout(),
+                ),
+            );
+        let animated = if open_below {
+            crate::ui::motion::popover_in(SharedString::from(format!("{id}-in")), body)
+        } else {
+            crate::ui::motion::panel_up_in(SharedString::from(format!("{id}-in")), body)
+        };
+        let (anchor, pos) = if open_below {
+            (Anchor::TopLeft, point(btn.left(), btn.bottom() + px(4.)))
+        } else {
+            (Anchor::BottomLeft, point(btn.left(), btn.top() - px(4.)))
+        };
+        let overlay = deferred(
+            anchored()
+                .anchor(anchor)
+                .position(pos)
+                .snap_to_window_with_margin(px(8.))
+                .child(nested_scroll(SharedString::from(format!("{id}-wrap")), animated)),
+        )
+        .with_priority(5)
+        .into_any_element();
+        *self.dd_overlay.borrow_mut() = Some(overlay);
+    }
+
     /// A dropdown button: `items` are (label, detail, active, value).
     fn select<T: Clone + 'static>(&self, id: &'static str, label: String, width: f32, items: Vec<(String, String, bool, T)>, set: fn(&mut Settings, T), cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
         let open = self.open_dd == Some(id);
-        let mut el = div().relative().flex_none().w(px(width)).child(
+        let rects = self.dd_rects.clone();
+        let el = div().relative().flex_none().w(px(width)).child(
             div()
                 .id(id)
+                .relative()
                 .flex()
                 .items_center()
                 .justify_between()
@@ -771,51 +876,51 @@ impl SettingsPage {
                 .bg(p.bg)
                 .cursor_pointer()
                 .hover(move |s| s.bg(p.hover))
+                .child(
+                    canvas(
+                        move |b, _, _| {
+                            rects.borrow_mut().insert(id, b);
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
                 .child(div().flex_1().min_w_0().truncate().text_sm().text_color(p.text).child(label))
                 .child(icon(if open { "chevron-up" } else { "chevron-down" }).size_4().text_color(p.text2))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let just_closed = this.dd_closed_at.elapsed() < std::time::Duration::from_millis(300);
-                    this.open_dd = if this.open_dd == Some(id) || just_closed { None } else { Some(id) };
+                    let opening = !(this.open_dd == Some(id) || just_closed);
+                    this.open_dd = opening.then_some(id);
+                    if opening {
+                        this.dd_scroll_pending.set(true);
+                        this.dd_opened_scroll_y = this.scroll.offset().y;
+                    }
                     cx.notify();
                 })),
         );
         if open {
-            let mut list = div()
-                .id(SharedString::from(format!("{id}-list")))
-                .occlude()
-                .flex()
-                .flex_col()
-                // short enough to fit above or below the button in any window
-                .max_h(px(340f32.min(f32::from(cx.global::<crate::ui::app::UiState>().viewport.height) * 0.5 - 48.).max(120.)))
-                .overflow_y_scroll()
-                .py_1()
-                .rounded_lg()
-                .bg(p.surface2)
-                .border_1()
-                .border_color(p.border)
-                .shadow_lg()
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    this.open_dd = None;
-                    this.dd_closed_at = std::time::Instant::now();
-                    cx.notify();
-                }));
+            let active_idx = items.iter().position(|(_, _, active, _)| *active);
+            let item_count = items.len();
+            let mut list = div().id(SharedString::from(format!("{id}-list"))).flex().flex_col();
             for (i, (name, detail, active, v)) in items.into_iter().enumerate() {
                 list = list.child(
                     div()
                         .id(SharedString::from(format!("{id}-opt{i}")))
                         .flex()
+                        .flex_none()
                         .items_center()
                         .gap_3()
+                        .h_8()
                         .px_3()
-                        .py_1p5()
                         .cursor_pointer()
                         .text_sm()
                         .text_color(p.text)
                         .when(active, |d| d.bg(p.hover).font_weight(FontWeight::MEDIUM))
                         .hover(move |s| s.bg(p.hover))
-                        .child(div().w_4().child(if active { icon("check").size_4().text_color(p.accent).into_any_element() } else { div().into_any_element() }))
-                        .child(div().flex_1().child(name))
-                        .when(!detail.is_empty(), |d| d.child(div().text_xs().text_color(p.text2).child(detail)))
+                        .child(div().w_4().flex_none().child(if active { icon("check").size_4().text_color(p.accent).into_any_element() } else { div().into_any_element() }))
+                        .child(div().flex_1().min_w_0().truncate().child(name))
+                        .when(!detail.is_empty(), |d| d.child(div().flex_none().text_xs().text_color(p.text2).child(detail)))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             let v = v.clone();
                             store::update_settings(|s| set(s, v));
@@ -825,16 +930,7 @@ impl SettingsPage {
                         })),
                 );
             }
-            let list = crate::ui::motion::popover_in(SharedString::from(format!("{id}-in")), list);
-            // Anchored at the button: the list opens below it, or above it when
-            // the window has no room below. The 40px top padding is the button's
-            // height, so in either case the list sits just beside the button.
-            el = el.child(
-                div().absolute().top_0().left_0().w_full().child(
-                    deferred(anchored().child(div().w(px(width)).pt(px(40.)).child(nested_scroll(SharedString::from(format!("{id}-wrap")), list))))
-                        .with_priority(5),
-                ),
-            );
+            self.mount_dropdown(id, width, list, active_idx, item_count, cx);
         }
         el.into_any_element()
     }
@@ -855,9 +951,11 @@ impl SettingsPage {
         let app_list = if is_source { crate::locale::app_source_languages() } else { crate::locale::app_translation_languages() };
         let label = format!("{} ({cur})", t(crate::locale::name(full_list, &cur)));
         let width = 280.;
-        let mut el = div().relative().flex_none().w(px(width)).child(
+        let rects = self.dd_rects.clone();
+        let el = div().relative().flex_none().w(px(width)).child(
             div()
                 .id(id)
+                .relative()
                 .flex()
                 .items_center()
                 .justify_between()
@@ -870,52 +968,50 @@ impl SettingsPage {
                 .bg(p.bg)
                 .cursor_pointer()
                 .hover(move |s| s.bg(p.hover))
+                .child(
+                    canvas(
+                        move |b, _, _| {
+                            rects.borrow_mut().insert(id, b);
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
                 .child(div().flex_1().min_w_0().truncate().text_sm().text_color(p.text).child(label))
                 .child(icon(if open { "chevron-up" } else { "chevron-down" }).size_4().text_color(p.text2))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let just_closed = this.dd_closed_at.elapsed() < std::time::Duration::from_millis(300);
-                    this.open_dd = if this.open_dd == Some(id) || just_closed { None } else { Some(id) };
+                    let opening = !(this.open_dd == Some(id) || just_closed);
+                    this.open_dd = opening.then_some(id);
                     this.dd_other_langs = false;
+                    if opening {
+                        this.dd_scroll_pending.set(true);
+                        this.dd_opened_scroll_y = this.scroll.offset().y;
+                    }
                     cx.notify();
                 })),
         );
         if open {
-            let mut list = div()
-                .id(SharedString::from(format!("{id}-list")))
-                .occlude()
-                .flex()
-                .flex_col()
-                .max_h(px(340f32.min(f32::from(cx.global::<crate::ui::app::UiState>().viewport.height) * 0.5 - 48.).max(120.)))
-                .overflow_y_scroll()
-                .py_1()
-                .rounded_lg()
-                .bg(p.surface2)
-                .border_1()
-                .border_color(p.border)
-                .shadow_lg()
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    this.open_dd = None;
-                    this.dd_other_langs = false;
-                    this.dd_closed_at = std::time::Instant::now();
-                    cx.notify();
-                }));
+            let mut list = div().id(SharedString::from(format!("{id}-list"))).flex().flex_col();
             let render_opt = |list: Stateful<Div>, key: String, code: &'static str, name: &'static str, active: bool| {
                 list.child(
                     div()
                         .id(SharedString::from(key))
                         .flex()
+                        .flex_none()
                         .items_center()
                         .gap_3()
+                        .h_8()
                         .px_3()
-                        .py_1p5()
                         .cursor_pointer()
                         .text_sm()
                         .text_color(p.text)
                         .when(active, |d| d.bg(p.hover).font_weight(FontWeight::MEDIUM))
                         .hover(move |s| s.bg(p.hover))
-                        .child(div().w_4().child(if active { icon("check").size_4().text_color(p.accent).into_any_element() } else { div().into_any_element() }))
-                        .child(div().flex_1().child(t(name).to_string()))
-                        .child(div().text_xs().text_color(p.text2).child(code.to_string()))
+                        .child(div().w_4().flex_none().child(if active { icon("check").size_4().text_color(p.accent).into_any_element() } else { div().into_any_element() }))
+                        .child(div().flex_1().min_w_0().truncate().child(t(name).to_string()))
+                        .child(div().flex_none().text_xs().text_color(p.text2).child(code.to_string()))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             store::update_settings(|s| set(s, code.to_string()));
                             this.open_dd = None;
@@ -925,16 +1021,16 @@ impl SettingsPage {
                         })),
                 )
             };
-            if self.dd_other_langs {
+            let (active_idx, item_count) = if self.dd_other_langs {
                 list = list.child(
                     div()
                         .id(SharedString::from(format!("{id}-back")))
                         .flex()
+                        .flex_none()
                         .items_center()
                         .gap_2()
+                        .h_8()
                         .px_3()
-                        .py_1p5()
-                        .mb_1()
                         .border_b_1()
                         .border_color(p.border)
                         .cursor_pointer()
@@ -943,33 +1039,47 @@ impl SettingsPage {
                         .text_color(p.text)
                         .hover(move |s| s.bg(p.hover))
                         .child(icon("chevron-left").size_4().text_color(p.text2))
-                        .child(div().flex_1().child(t("Other languages").to_string()))
+                        .child(div().flex_1().min_w_0().truncate().child(t("Other languages").to_string()))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.dd_other_langs = false;
+                            this.dd_scroll_pending.set(true);
                             cx.notify();
                         })),
                 );
-                for (i, &(code, name)) in crate::locale::other_translation_languages().iter().enumerate() {
+                let others = crate::locale::other_translation_languages();
+                let mut found = None;
+                for (i, &(code, name)) in others.iter().enumerate() {
                     let active = code.eq_ignore_ascii_case(&cur);
+                    if active {
+                        found = Some(i + 1);
+                    }
                     list = render_opt(list, format!("{id}-o{i}"), code, name, active);
                 }
+                (found, others.len() + 1)
             } else {
+                let mut found = None;
                 for (i, &(code, name)) in app_list.iter().enumerate() {
                     let active = code.eq_ignore_ascii_case(&cur);
+                    if active {
+                        found = Some(i);
+                    }
                     list = render_opt(list, format!("{id}-opt{i}"), code, name, active);
                 }
                 let other_active = crate::locale::other_translation_languages()
                     .iter()
                     .any(|&(code, _)| code.eq_ignore_ascii_case(&cur));
+                if found.is_none() && other_active {
+                    found = Some(app_list.len());
+                }
                 list = list.child(
                     div()
                         .id(SharedString::from(format!("{id}-other")))
                         .flex()
+                        .flex_none()
                         .items_center()
                         .gap_3()
+                        .h_8()
                         .px_3()
-                        .py_1p5()
-                        .mt_1()
                         .border_t_1()
                         .border_color(p.border)
                         .cursor_pointer()
@@ -977,22 +1087,18 @@ impl SettingsPage {
                         .text_color(p.text)
                         .when(other_active, |d| d.bg(p.hover).font_weight(FontWeight::MEDIUM))
                         .hover(move |s| s.bg(p.hover))
-                        .child(div().w_4().child(if other_active { icon("check").size_4().text_color(p.accent).into_any_element() } else { icon("globe").size_4().text_color(p.text2).into_any_element() }))
-                        .child(div().flex_1().child(t("Other languages").to_string()))
+                        .child(div().w_4().flex_none().child(if other_active { icon("check").size_4().text_color(p.accent).into_any_element() } else { icon("globe").size_4().text_color(p.text2).into_any_element() }))
+                        .child(div().flex_1().min_w_0().truncate().child(t("Other languages").to_string()))
                         .child(icon("chevron-right").size_4().text_color(p.text2))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.dd_other_langs = true;
+                            this.dd_scroll_pending.set(true);
                             cx.notify();
                         })),
                 );
-            }
-            let list = crate::ui::motion::popover_in(SharedString::from(format!("{id}-in")), list);
-            el = el.child(
-                div().absolute().top_0().left_0().w_full().child(
-                    deferred(anchored().child(div().w(px(width)).pt(px(40.)).child(nested_scroll(SharedString::from(format!("{id}-wrap")), list))))
-                        .with_priority(5),
-                ),
-            );
+                (found, app_list.len() + 1)
+            };
+            self.mount_dropdown(id, width, list, active_idx, item_count, cx);
         }
         el.into_any_element()
     }
@@ -2469,6 +2575,12 @@ impl Render for SettingsPage {
             self.tools_gen = tools_gen;
             self.check_tools(cx);
         }
+        if self.open_dd.is_some() && (self.scroll.offset().y - self.dd_opened_scroll_y).abs() > px(2.) {
+            self.open_dd = None;
+            self.dd_other_langs = false;
+        }
+        self.dd_clip.set(cx.global::<crate::ui::slot::PageClip>().for_window(window).get());
+        *self.dd_overlay.borrow_mut() = None;
         let p = pal(cx);
         let query = settings_search_text(self.search.read(cx).value().trim());
         QUERY.with(|q| *q.borrow_mut() = query.clone());
@@ -2550,7 +2662,9 @@ impl Render for SettingsPage {
                 all = all.child(div().text_sm().text_color(p.text2).child(t("No settings match your search")));
             }
             QUERY.with(|q| q.borrow_mut().clear());
+            let dd_overlay = self.dd_overlay.borrow_mut().take();
             return div()
+                .relative()
                 .size_full()
                 .track_focus(&self.focus)
                 .on_key_down(cx.listener(Self::on_shortcut_key))
@@ -2560,14 +2674,17 @@ impl Render for SettingsPage {
                             div().flex().flex_col().gap_4().flex_1().max_w(px(860.)).min_w_0().child(section_title(tf!("Results for “{0}”", query), cx).text_2xl()).child(all),
                         ),
                     ),
-                );
+                )
+                .children(dd_overlay);
         }
         let content = crate::ui::motion::section_in(
             SharedString::from(format!("settings-sec-{}", self.section as u8)),
             render_section(self, self.section, cx),
         );
         let title = SECTIONS.iter().find(|s| s.0 == self.section).map(|s| t(s.1)).unwrap_or("");
+        let dd_overlay = self.dd_overlay.borrow_mut().take();
         div()
+            .relative()
             .size_full()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_shortcut_key))
@@ -2585,6 +2702,7 @@ impl Render for SettingsPage {
                     ),
                 ),
             )
+            .children(dd_overlay)
     }
 }
 

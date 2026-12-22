@@ -248,11 +248,17 @@ impl TransferredTab {
 
 /// Opens a new Stream Tube window at `route` (optionally incognito).
 pub fn open_new_window(route: Route, incognito: bool, bounds: Option<WindowBounds>, cx: &mut App) {
-    open_window_with_tab(TransferredTab::fresh(route, incognito), bounds, cx);
+    open_window_with_tab(TransferredTab::fresh(route, incognito), bounds, None, cx);
 }
 
-/// Opens a new Stream Tube window playing a saved offline video directly.
-pub fn open_new_window_offline(video: VideoItem, path: String, cx: &mut App) {
+/// Opens a new Stream Tube window matching the exact size (and maximized state) of `source`.
+pub fn open_new_window_from(route: Route, incognito: bool, source: &Window, cx: &mut App) {
+    let (bounds, display_id) = placement_matching_window(source, cx);
+    open_window_with_tab(TransferredTab::fresh(route, incognito), Some(bounds), display_id, cx);
+}
+
+/// Opens a new Stream Tube window playing a saved offline video directly, matching `source`'s size.
+pub fn open_new_window_offline(video: VideoItem, path: String, source: &Window, cx: &mut App) {
     let id = video.id.clone();
     let p = new_tab_player(cx);
     p.update(cx, |pl, cx| {
@@ -261,24 +267,86 @@ pub fn open_new_window_offline(video: VideoItem, path: String, cx: &mut App) {
     });
     let mut transferred = TransferredTab::fresh(Route::Watch { id, playlist: None, start: None }, false);
     transferred.player = Some(p);
-    open_window_with_tab(transferred, None, cx);
+    let (bounds, display_id) = placement_matching_window(source, cx);
+    open_window_with_tab(transferred, Some(bounds), display_id, cx);
+}
+
+fn clamp_window_to_visible(bounds: Bounds<Pixels>, visible: Bounds<Pixels>) -> Bounds<Pixels> {
+    let w = bounds.size.width.min(visible.size.width).max(px(720.).min(visible.size.width));
+    let h = bounds.size.height.min(visible.size.height).max(px(480.).min(visible.size.height));
+    let max_x = (visible.right() - w).max(visible.left());
+    let max_y = (visible.bottom() - h).max(visible.top());
+    let x = bounds.origin.x.clamp(visible.left(), max_x);
+    let y = bounds.origin.y.clamp(visible.top(), max_y);
+    Bounds::new(point(x, y), size(w, h))
+}
+
+/// Computes placement for a new window matching `source`'s exact size (and maximized state),
+/// staying strictly inside its display's visible area.
+fn placement_matching_window(source: &Window, cx: &App) -> (WindowBounds, Option<DisplayId>) {
+    let display = source.display(cx).or_else(|| cx.primary_display());
+    let display_id = display.as_ref().map(|d| d.id());
+    let visible = display.as_ref().map(|d| d.visible_bounds());
+    let cur = source.window_bounds();
+    let next = if source.is_maximized() {
+        let b = cur.get_bounds();
+        WindowBounds::Maximized(match visible {
+            Some(v) => clamp_window_to_visible(b, v),
+            None => b,
+        })
+    } else {
+        let b = cur.get_bounds();
+        let raw = Bounds::new(point(b.origin.x + px(28.), b.origin.y + px(28.)), b.size);
+        WindowBounds::Windowed(match visible {
+            Some(v) => clamp_window_to_visible(raw, v),
+            None => raw,
+        })
+    };
+    (next, display_id)
 }
 
 /// Opens a new Stream Tube window carrying a live `TransferredTab` without reloading it.
-fn open_window_with_tab(transferred: TransferredTab, bounds: Option<WindowBounds>, cx: &mut App) {
+fn open_window_with_tab(
+    transferred: TransferredTab,
+    bounds: Option<WindowBounds>,
+    explicit_display: Option<DisplayId>,
+    cx: &mut App,
+) {
     let (window_bounds, display_id) = if let Some(b) = bounds {
-        (b, None)
+        let display = explicit_display
+            .and_then(|id| cx.displays().into_iter().find(|d| d.id() == id))
+            .or_else(|| {
+                let rect = b.get_bounds();
+                cx.displays().into_iter().find(|d| d.bounds().intersects(&rect))
+            })
+            .or_else(|| cx.primary_display());
+        let clamped = match (b, display.as_ref().map(|d| d.visible_bounds())) {
+            (WindowBounds::Windowed(r), Some(v)) => WindowBounds::Windowed(clamp_window_to_visible(r, v)),
+            (other, _) => other,
+        };
+        (clamped, explicit_display.or_else(|| display.map(|d| d.id())))
+    } else if let Some(active) = cx.active_window()
+        && let Ok(pair) = active.update(cx, |_, window, cx| placement_matching_window(window, cx))
+    {
+        pair
     } else {
         let (base, disp) = crate::saved_window_placement(cx);
+        let visible = disp
+            .and_then(|id| cx.displays().into_iter().find(|d| d.id() == id))
+            .or_else(|| cx.primary_display())
+            .map(|d| d.visible_bounds());
         let cascaded = match base {
-            WindowBounds::Windowed(b) => WindowBounds::Windowed(Bounds::new(
-                point(b.origin.x + px(36.), b.origin.y + px(36.)),
-                b.size,
-            )),
-            WindowBounds::Maximized(b) => WindowBounds::Windowed(Bounds::new(
-                point(b.origin.x + px(36.), b.origin.y + px(36.)),
-                size((b.size.width * 0.85).max(px(900.)), (b.size.height * 0.85).max(px(620.))),
-            )),
+            WindowBounds::Windowed(b) => {
+                let raw = Bounds::new(point(b.origin.x + px(28.), b.origin.y + px(28.)), b.size);
+                WindowBounds::Windowed(match visible {
+                    Some(v) => clamp_window_to_visible(raw, v),
+                    None => raw,
+                })
+            }
+            WindowBounds::Maximized(b) => WindowBounds::Maximized(match visible {
+                Some(v) => clamp_window_to_visible(b, v),
+                None => b,
+            }),
             other => other,
         };
         (cascaded, disp)
@@ -1456,7 +1524,7 @@ fn open_account_menu(pos: Point<Pixels>, window: &mut Window, cx: &mut App) {
             .detach();
         }),
         MenuItem::new("link", t("Open YouTube link"), |window, cx| open_link_dialog(window, cx)),
-        MenuItem::new("app-window", t("New window"), |_, cx| open_new_window(Route::Home, false, None, cx)),
+        MenuItem::new("app-window", t("New window"), |window, cx| open_new_window_from(Route::Home, false, window, cx)),
         MenuItem::new("incognito", t("New incognito tab"), |window, cx| open_in_incognito_tab(Route::Home, true, window, cx)),
         MenuItem::new("incognito", t("Turn on Incognito"), |_, cx| set_incognito(true, cx)),
         MenuItem::new("log-out", t("Sign out"), |_, cx| sign_out(cx)),
@@ -4135,29 +4203,23 @@ impl AppView {
         let Some((transferred, _)) = self.take_tab_for_transfer(tab_id, window, cx) else {
             return;
         };
-        let bounds = window.window_bounds();
-        let next_bounds = if let Some(pos) = drop_screen_pos {
-            let sz = match bounds {
-                WindowBounds::Windowed(b) => b.size,
-                _ => size(px(1200.), px(780.)),
-            };
-            Some(WindowBounds::Windowed(Bounds::new(
-                point((pos.x - px(100.)).max(px(0.)), (pos.y - px(24.)).max(px(0.))),
-                sz,
-            )))
-        } else {
-            match bounds {
-                WindowBounds::Windowed(b) => Some(WindowBounds::Windowed(Bounds::new(
-                    point(b.origin.x + px(40.), b.origin.y + px(40.)),
-                    b.size,
+        let (next_bounds, next_display) = if let Some(pos) = drop_screen_pos {
+            let sz = window.window_bounds().get_bounds().size;
+            (
+                Some(WindowBounds::Windowed(Bounds::new(
+                    point((pos.x - px(100.)).max(px(0.)), (pos.y - px(24.)).max(px(0.))),
+                    sz,
                 ))),
-                _ => None,
-            }
+                None,
+            )
+        } else {
+            let (b, d) = placement_matching_window(window, cx);
+            (Some(b), d)
         };
         let mut payload = Some(transferred);
         window.defer(cx, move |_, cx| {
             if let Some(t) = payload.take() {
-                open_window_with_tab(t, next_bounds, cx);
+                open_window_with_tab(t, next_bounds, next_display, cx);
             }
         });
     }
@@ -5390,7 +5452,7 @@ impl AppView {
             return;
         }
         if (!typing || has_mod) && shortcuts::matches_event(sc, Action::NewWindow, ev) {
-            open_new_window(Route::Home, false, None, cx);
+            open_new_window_from(Route::Home, false, window, cx);
             return;
         }
         if (!typing || has_mod) && shortcuts::matches_event(sc, Action::NewIncognitoTab, ev) {
@@ -5740,13 +5802,17 @@ impl AppView {
         // buttons always fit (they used to be pushed off the right edge)
         let width = window.viewport_size().width;
         let rem = window.rem_size();
-        let roomy = width >= rem * 62.5;
-        let wide = width >= rem * 56.;
+        // Reserve enough room for the extra left buttons + wordmark + right buttons + window controls
+        // so the rightmost close (×) button is never pushed off-screen on new or narrower windows.
+        let roomy = width >= rem * 75.;
+        let wide = width >= rem * 64.;
         let wid = self.window_id;
         let bar = div()
             .id("topbar")
             .flex()
             .flex_none()
+            .w_full()
+            .min_w_0()
             .items_center()
             .h(px(56.))
             .pl_4()
@@ -5788,7 +5854,7 @@ impl AppView {
                             .child(
                                 icon_button("new-window", "app-window", cx)
                                     .tooltip(|window, cx| Tooltip::new(t("New window")).build(window, cx))
-                                    .on_click(|_, _, cx| open_new_window(Route::Home, false, None, cx)),
+                                    .on_click(|_, window, cx| open_new_window_from(Route::Home, false, window, cx)),
                             )
                             .child(
                                 icon_button("open-link", "link", cx)
@@ -5819,7 +5885,7 @@ impl AppView {
                     .items_center()
                     // YouTube-width search box that gives way on narrow windows
                     .flex_shrink(1.)
-                    .min_w(px(160.))
+                    .min_w(px(120.))
                     .w(px(640.))
                     .child(
                         div()
@@ -6061,7 +6127,9 @@ impl AppView {
                                     MenuItem::new("globe", dst_label, |_, _| {})
                                         .with_submenu(dst_items),
                                 );
-                                open_menu(ev.position(), items, window, cx);
+                                // Anchor cleanly below the 56px topbar so the menu never overlaps the globe icon.
+                                let pos = point(ev.position().x, ev.position().y.max(px(52.)));
+                                open_menu(pos, items, window, cx);
                             }))
                     })
                     .child(icon_button("settings", "settings", cx).on_click(cx.listener(|this, _, window, cx| this.go(Route::Settings, window, cx))))
@@ -7574,7 +7642,9 @@ impl AppView {
                                                     }
                                                     cx.refresh_windows();
                                                 });
-                                                open_menu(ev.position(), items, window, cx);
+                                                // Anchor cleanly below the 56px topbar so the menu never overlaps the globe icon.
+                                let pos = point(ev.position().x, ev.position().y.max(px(52.)));
+                                open_menu(pos, items, window, cx);
                                             })),
                                     )
                                     .child(div().text_xs().text_color(p.text2).child("→"))
@@ -7606,7 +7676,9 @@ impl AppView {
                                                     }
                                                     cx.refresh_windows();
                                                 });
-                                                open_menu(ev.position(), items, window, cx);
+                                                // Anchor cleanly below the 56px topbar so the menu never overlaps the globe icon.
+                                let pos = point(ev.position().x, ev.position().y.max(px(52.)));
+                                open_menu(pos, items, window, cx);
                                             })),
                                     ),
                             )
@@ -8711,7 +8783,8 @@ fn submenu_anchor_for_row(i: usize, window: &Window) -> Point<Pixels> {
             } else {
                 (b.left() - px(220.)).max(px(8.))
             };
-            point(x, (b.top() - px(8.)).max(px(8.)))
+            let y = if b.top() >= px(52.) { (b.top() - px(8.)).max(px(52.)) } else { (b.top() - px(8.)).max(px(8.)) };
+            point(x, y)
         } else {
             window.mouse_position()
         }
@@ -8820,6 +8893,9 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
             .into_any_element(),
     };
     let sub_el = open_sub.map(|(sub_idx, sub_pos, sub_items)| {
+        // Keep the submenu scrolled inside the space below its anchor so window
+        // snapping never pushes a tall language list up over the topbar / globe icon.
+        let sub_max_h = (window.viewport_size().height - sub_pos.y - px(12.)).clamp(px(160.), max_h);
         deferred(
             anchored().position(sub_pos).snap_to_window_with_margin(px(8.)).child(
                 crate::ui::motion::popover_in(
@@ -8832,7 +8908,7 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
                         .gap_0p5()
                         .min_w(px(220.))
                         .max_w(px(320.))
-                        .max_h(max_h)
+                        .max_h(sub_max_h)
                         .overflow_y_scroll()
                         .p_1p5()
                         .rounded_xl()
@@ -8882,6 +8958,7 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
         )
         .with_priority(4)
     });
+    let menu_max_h = (window.viewport_size().height - pos.y - px(12.)).clamp(px(160.), max_h);
     Some(
         div()
             .child(
@@ -8893,7 +8970,7 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
                                 .id("ctx-menu")
                                 .occlude()
                                 .min_w(px(240.))
-                                .max_h(max_h)
+                                .max_h(menu_max_h)
                                 .overflow_y_scroll()
                                 .p_1p5()
                                 .rounded_xl()
