@@ -2895,21 +2895,17 @@ impl PlayerView {
                 .id("c-live")
                 .flex()
                 .items_center()
-                .gap_1p5()
-                .px_1()
-                .rounded_md()
-                .when(behind_live, |d| d.cursor_pointer().hover(|s| s.bg(hsla(0., 0., 1., 0.15))))
+                .gap_2()
+                .h(if compact { px(28.) } else { px(32.) })
+                .px_2p5()
+                .rounded_full()
+                .cursor_pointer()
+                .hover(|s| s.bg(hsla(0., 0., 1., 0.18)))
                 .child(div().size_2().rounded_full().bg(if behind_live { hsla(0., 0., 0.75, 1.) } else { rgb(0xff0000).into() }))
                 .child(translate("LIVE").to_string())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    if behind_live {
-                        this.player.update(cx, |p, cx| {
-                            let end = p.duration;
-                            p.seek_to(end);
-                            cx.notify();
-                        });
-                    }
+                    this.player.update(cx, |p, cx| p.seek_to_live(cx));
                 }))
                 .into_any_element()
         } else {

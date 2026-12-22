@@ -1407,7 +1407,8 @@ impl Player {
                         }
                         p.storyboard = info.storyboard.clone();
                         let endscreen = info.endscreen.clone();
-                        let is_live_or_short = info.is_live || p.video.as_ref().is_some_and(|v| v.is_short);
+                        let is_live = info.is_live;
+                        let is_live_or_short = is_live || p.video.as_ref().is_some_and(|v| v.is_short);
                         p.endscreen = Arc::new(endscreen);
                         if p.endscreen.is_empty() && !is_live_or_short {
                             p.load_endscreen(cx);
@@ -1417,7 +1418,7 @@ impl Player {
                         // default caption
                         let s = store::settings_snapshot();
                         p.audio_only = s.audio_only;
-                        let resume = start.or_else(|| s.resume_playback.then(|| store::resume_position(&id)).flatten());
+                        let resume = start_position_for_play(is_live, start, s.resume_playback, || store::resume_position(&id));
                         p.caption = if s.captions_enabled {
                             p.streams.as_ref().and_then(|i| pick_caption(i, &s.captions_lang))
                         } else {
@@ -2374,6 +2375,23 @@ impl Player {
 
     pub fn seek_to(&mut self, t: f64) {
         self.seek(t, "absolute+exact");
+    }
+
+    /// Jumps a live stream to the newest available second (the live edge).
+    pub fn seek_to_live(&mut self, cx: &mut Context<Self>) {
+        let end = self
+            .mpv
+            .as_ref()
+            .and_then(|m| m.get_f64("duration").or_else(|| m.get_f64("demuxer-cache-time")))
+            .filter(|&d| d > 0.0)
+            .unwrap_or(self.duration);
+        if end > 0.0 {
+            if end > self.duration {
+                self.duration = end;
+            }
+            self.seek(end, "absolute+keyframes");
+            cx.notify();
+        }
     }
 
     pub fn seek_interactive(&mut self, t: f64) {
@@ -3827,5 +3845,33 @@ mod caption_align_tests {
         assert_eq!(Settings::default().caption_align, "center");
         let old: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(old.caption_align, "center");
+    }
+}
+
+/// Start position when opening a video: live streams always join at the live
+/// edge (`None`) even when "Resume where you left off" is enabled (#697).
+fn start_position_for_play(is_live: bool, explicit_start: Option<f64>, resume_playback: bool, saved: impl FnOnce() -> Option<f64>) -> Option<f64> {
+    if is_live {
+        None
+    } else {
+        explicit_start.or_else(|| resume_playback.then(saved).flatten())
+    }
+}
+
+#[cfg(test)]
+mod live_start_tests {
+    use super::start_position_for_play;
+
+    #[test]
+    fn live_streams_ignore_saved_resume_position() {
+        assert_eq!(start_position_for_play(true, None, true, || Some(1800.0)), None);
+        assert_eq!(start_position_for_play(true, Some(120.0), true, || Some(1800.0)), None);
+    }
+
+    #[test]
+    fn ordinary_videos_keep_explicit_and_saved_resume_position() {
+        assert_eq!(start_position_for_play(false, None, true, || Some(345.0)), Some(345.0));
+        assert_eq!(start_position_for_play(false, None, false, || Some(345.0)), None);
+        assert_eq!(start_position_for_play(false, Some(60.0), true, || Some(345.0)), Some(60.0));
     }
 }
