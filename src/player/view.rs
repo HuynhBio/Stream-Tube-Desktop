@@ -1741,25 +1741,59 @@ impl Render for PlayerView {
             self.vol_hover = false;
         }
         if show {
-            if !self.mini && !self.pip && store::settings_snapshot().show_player_title
-                && let Some(v) = &self.player.read(cx).video {
-                    root = root.child(
-                        div()
-                            .absolute()
-                            .top_3()
-                            .left_3()
-                            .max_w(relative(0.65))
-                            .px_3()
-                            .py_1()
-                            .rounded_md()
-                            .bg(hsla(0., 0., 0., 0.55))
-                            .text_color(white())
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .truncate()
-                            .child(v.title.clone()),
-                    );
-                }
+            let st = store::settings_snapshot();
+            if !self.mini && !self.pip && st.show_player_title
+                && let Some(v) = self.player.read(cx).video.clone()
+            {
+                let shade = match st.controls_shade.as_str() {
+                    "light" => 0.45,
+                    "strong" => 0.92,
+                    _ => 0.75,
+                };
+                let fs = ui.fullscreen;
+                root = root.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
+                        .gap_0p5()
+                        .when(fs, |d| d.px_6().pt_5().pb_12())
+                        .when(!fs, |d| d.px_5().pt_4().pb_10())
+                        .when(!ui.fullscreen && !ui.windowed && !st.theater_mode, |d| d.rounded_t_xl())
+                        .bg(linear_gradient(
+                            180.,
+                            linear_color_stop(hsla(0., 0., 0., shade), 0.),
+                            linear_color_stop(hsla(0., 0., 0., 0.), 1.),
+                        ))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .max_w(relative(0.85))
+                                .text_color(white())
+                                .when(fs, |d| d.text_xl())
+                                .when(!fs, |d| d.text_base())
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .truncate()
+                                .child(v.title),
+                        )
+                        .when(!v.channel_name.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .min_w_0()
+                                    .max_w(relative(0.85))
+                                    .text_color(hsla(0., 0., 1., 0.8))
+                                    .when(fs, |d| d.text_sm())
+                                    .when(!fs, |d| d.text_xs())
+                                    .truncate()
+                                    .child(v.channel_name),
+                            )
+                        }),
+                );
+            }
             root = root.child(self.render_controls(time, duration, ui, window, cx));
         }
         if let Some(m) = self.menu {
