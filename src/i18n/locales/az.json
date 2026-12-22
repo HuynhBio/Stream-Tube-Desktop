@@ -1219,5 +1219,7 @@
   "Blocked & hidden": "Bloklanmış və gizlədilmiş",
   "SponsorBlock": "SponsorBlock",
   "DeArrow & Dislikes": "DeArrow və Bəyənməmələr",
-  "External tools": "Xarici alətlər"
+  "External tools": "Xarici alətlər",
+  "Mini player while scrolling": "Sürüşdürərkən mini pleyer",
+  "Show the mini player when scrolling down past the video on a watch page": "İzləmə səhifəsində videodan aşağı sürüşdürdükdə mini pleyeri göstər"
 }

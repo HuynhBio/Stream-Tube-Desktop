@@ -1223,6 +1223,8 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
                             d.child(
                                 div()
                                     .id(SharedString::from(format!("vn-{}", v.id)))
+                                    .self_start()
+                                    .max_w_full()
                                     .text_sm()
                                     .text_color(p.text2)
                                     .hover(move |s| s.text_color(p.text))
@@ -1427,6 +1429,8 @@ pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
                     d.child(
                         div()
                             .id(SharedString::from(format!("vrc-{}", v.id)))
+                            .self_start()
+                            .max_w_full()
                             .flex()
                             .items_center()
                             .gap_2()
@@ -1444,7 +1448,7 @@ pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
                                 }
                             })
                             .child(avatar(v.channel_avatar.as_deref(), px(24.), &v.channel_name, cx))
-                            .child(gpui_kit::base::SelectableText::new(SharedString::from(format!("vrcn-{}", v.id)), v.channel_name.clone())),
+                            .child(div().min_w_0().truncate().child(gpui_kit::base::SelectableText::new(SharedString::from(format!("vrcn-{}", v.id)), v.channel_name.clone()))),
                     )
                 })
                 .when_some(v.description_snippet.clone(), |d, s| {
@@ -1508,24 +1512,28 @@ pub fn compact_row(v: &VideoItem, thumb_size: Size<Pixels>, active: bool, on_cli
                 .min_w_0()
                 .gap_1()
                 .child(video_title(SharedString::from(format!("crt-{}", v.id)), title).text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text))
-                .child({
+                .when(!v.channel_name.is_empty(), |d| {
                     // the channel name opens the channel, like on youtube.com; the rest of the row opens the video
                     let cid = v.channel_id.clone();
-                    div()
-                        .id(SharedString::from(format!("crc-{}", v.id)))
-                        .text_xs()
-                        .text_color(p.text2)
-                        .truncate()
-                        .when(cid.is_some(), |d| d.cursor_pointer().hover(move |s| s.text_color(p.text)))
-                        .on_click(move |_, window, cx| {
-                            let Some(id) = cid.clone() else { return };
-                            cx.stop_propagation();
-                            if has_text_selection(window, cx) {
-                                return;
-                            }
-                            navigate(Route::Channel(id), window, cx);
-                        })
-                        .child(gpui_kit::base::SelectableText::new(SharedString::from(format!("crn-{}", v.id)), v.channel_name.clone()))
+                    d.child(
+                        div()
+                            .id(SharedString::from(format!("crc-{}", v.id)))
+                            .self_start()
+                            .max_w_full()
+                            .text_xs()
+                            .text_color(p.text2)
+                            .truncate()
+                            .when(cid.is_some(), |d| d.cursor_pointer().hover(move |s| s.text_color(p.text)))
+                            .on_click(move |_, window, cx| {
+                                let Some(id) = cid.clone() else { return };
+                                cx.stop_propagation();
+                                if has_text_selection(window, cx) {
+                                    return;
+                                }
+                                navigate(Route::Channel(id), window, cx);
+                            })
+                            .child(gpui_kit::base::SelectableText::new(SharedString::from(format!("crn-{}", v.id)), v.channel_name.clone())),
+                    )
                 })
                 .child(div().text_xs().text_color(p.text2).truncate().child(meta_line(v)))
                 .children(members_only_label(v, p)),

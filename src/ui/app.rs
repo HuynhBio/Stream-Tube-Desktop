@@ -784,16 +784,66 @@ pub(crate) fn return_to_player_tab(route: Route, player: &Entity<Player>, window
             && let Some(i) = (0..a.tabs.len()).find(|&i| i != a.active_tab && owns(&a.tabs[i])) {
                 a.switch_tab(i, window, cx);
                 if already_on_video(&a.route, &route) {
+                    a.scroll_watch_to_top(cx);
                     cx.notify();
                     return;
                 }
             }
         if already_on_video(&a.route, &route) {
+            a.scroll_watch_to_top(cx);
             cx.notify();
             return;
         }
         a.go(route, window, cx);
     });
+}
+
+/// Updates whether the active `WatchPage`'s video player has scrolled fully out of view.
+/// Resets any manual dismissal once the video comes back into view.
+pub(crate) fn set_watch_scrolled_out(window: &mut Window, page_id: EntityId, out_of_view: bool, cx: &mut App) {
+    let Some(app) = app_for_window(window, cx) else { return };
+    let needs_update = {
+        let a = app.read(cx);
+        if a.page.entity_id() != page_id {
+            false
+        } else if a.watch_mini_page != Some(page_id) {
+            out_of_view
+        } else {
+            a.watch_scrolled_out != out_of_view || (!out_of_view && a.watch_mini_dismissed)
+        }
+    };
+    if !needs_update {
+        return;
+    }
+    cx.defer(move |cx| {
+        app.update(cx, |a, cx| {
+            if a.page.entity_id() != page_id {
+                return;
+            }
+            a.watch_mini_page = Some(page_id);
+            a.watch_scrolled_out = out_of_view;
+            if !out_of_view {
+                a.watch_mini_dismissed = false;
+            }
+            cx.notify();
+        });
+    });
+}
+
+/// Closes the watch-page scroll mini player without stopping playback.
+/// Returns `true` if a scroll mini player was active and dismissed; `false` otherwise
+/// so normal mini-player close continues to stop playback.
+pub(crate) fn dismiss_scroll_mini_player(window: &Window, cx: &mut App) -> bool {
+    let Some(app) = app_for_window(window, cx) else { return false };
+    app.update(cx, |a, cx| {
+        if !a.watch_scroll_mini_active(cx) {
+            return false;
+        }
+        a.watch_mini_dismissed = true;
+        a.mini_visible = false;
+        cx.notify();
+        true
+    })
 }
 
 /// Opens a page in a new tab, in the background unless `switch` is set.
@@ -2138,8 +2188,9 @@ impl Render for Shell {
         let music = super::music::state(cx);
         // music mode's "Now playing" shows the cover art unless the video is asked
         // for (fullscreen always shows the video)
+        let scroll_mini = a.watch_scroll_mini_active(cx);
         let has_slot = match a.route {
-            Route::Watch { .. } => !music.on || music.video || cx.global::<UiState>().fullscreen,
+            Route::Watch { .. } => (!music.on || music.video || cx.global::<UiState>().fullscreen) && !scroll_mini,
             Route::Shorts(_) => true,
             _ => false,
         };
@@ -2312,6 +2363,9 @@ pub struct AppView {
     tabs: Vec<Tab>,
     active_tab: usize,
     next_tab_id: u64,
+    /// Number of consecutive background tabs opened from the current page/tab,
+    /// so each new background tab lines up in open order after `active_tab`.
+    bg_tab_run: usize,
     independent_tab_playback: bool,
     pub route: Route,
     /// space is down: released quickly it toggles pause, held it plays at 2x
@@ -2335,6 +2389,13 @@ pub struct AppView {
     /// Whether the mini player was visible on the previous render; used to reset
     /// its position to the bottom-right corner every time it appears.
     mini_visible: bool,
+    /// Watch-page entity for which `watch_scrolled_out` / `watch_mini_dismissed` apply.
+    watch_mini_page: Option<EntityId>,
+    /// True while the active watch page's video player is scrolled fully out of view.
+    watch_scrolled_out: bool,
+    /// True after the user closes the scroll mini player with X; cleared once the video
+    /// comes back into view.
+    watch_mini_dismissed: bool,
     mini_drag: Option<MiniDrag>,
     /// the last press on the mini player's title moved it (so its click doesn't open the video)
     mini_dragged: bool,
@@ -2981,6 +3042,7 @@ impl AppView {
             tabs,
             active_tab,
             next_tab_id,
+            bg_tab_run: 0,
             independent_tab_playback,
             had_mini_video: false,
             route: start,
@@ -2998,6 +3060,9 @@ impl AppView {
             music_bar,
             mini_geom: load_mini_geom(),
             mini_visible: false,
+            watch_mini_page: None,
+            watch_scrolled_out: false,
+            watch_mini_dismissed: false,
             mini_drag: None,
             mini_dragged: false,
             explicit_miniplayer: false,
@@ -3564,6 +3629,7 @@ impl AppView {
         crate::player::preview::stop(cx);
         crate::ui::image_cache::on_navigate(cx);
         self.drawer_open = false;
+        self.bg_tab_run = 0;
         if route == self.route {
             // re-navigating to the same place refreshes it (like clicking Home again)
             if !matches!(route, Route::Watch { .. }) {
@@ -3633,8 +3699,8 @@ impl AppView {
         }
         let id = self.next_tab_id;
         self.next_tab_id += 1;
-        // right after the current tab, like a browser
-        let at = self.active_tab + 1;
+        // line up consecutive background tabs in open order after the current tab, like a browser
+        let at = next_tab_insert_index(self.active_tab, self.tabs.len(), switch, &mut self.bg_tab_run);
         let tab = if incognito {
             Tab::new_incognito(id, route)
         } else {
@@ -3678,10 +3744,12 @@ impl AppView {
         let old_incognito = self.tabs[self.active_tab].incognito;
         let new_incognito = self.tabs[index].incognito;
         let incognito_changed = old_incognito != new_incognito;
+        self.bg_tab_run = 0;
         cx.set_global(OpenMenu(None));
         crate::player::preview::stop(cx);
         crate::ui::image_cache::on_navigate(cx);
         self.drawer_open = false;
+        self.bg_tab_run = 0;
         // When crossing between a normal tab and an incognito tab on a shared player,
         // stop playback BEFORE flipping incognito state so normal playback flushes its
         // progress cleanly and incognito playback drops silently without recording.
@@ -3843,6 +3911,7 @@ impl AppView {
             let to = if index + 1 < self.tabs.len() { index + 1 } else { index - 1 };
             self.switch_tab(to, window, cx);
         }
+        self.bg_tab_run = 0;
         let tab = self.tabs.remove(index);
         let closed_video = tab.playback.as_ref().map(|(id, ..)| id.clone());
         let had_own_player = tab.player.is_some();
@@ -3891,6 +3960,7 @@ impl AppView {
             return;
         }
         let active_id = self.tabs[self.active_tab].id;
+        self.bg_tab_run = 0;
         let tab = self.tabs.remove(from);
         self.tabs.insert(to, tab);
         if let Some(new_active) = self.tabs.iter().position(|t| t.id == active_id) {
@@ -3969,6 +4039,7 @@ impl AppView {
         }
 
         // Background tab: remove directly and preserve its cached live page/history/player.
+        self.bg_tab_run = 0;
         let tab = self.tabs.remove(idx);
         if idx < self.active_tab {
             self.active_tab -= 1;
@@ -4736,6 +4807,7 @@ impl AppView {
     /// still minimize even when automatic minimization is turned off.
     fn back_inner(&mut self, keep_playing: bool, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((r, p)) = self.history.pop() {
+            self.bg_tab_run = 0;
             crate::ui::slot::clear_slot(window, cx);
             let cur_r = std::mem::replace(&mut self.route, r);
             let cur_p = std::mem::replace(&mut self.page, p);
@@ -4768,6 +4840,7 @@ impl AppView {
 
     pub fn forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((r, p)) = self.forward.pop() {
+            self.bg_tab_run = 0;
             crate::ui::slot::clear_slot(window, cx);
             let cur_r = std::mem::replace(&mut self.route, r);
             let cur_p = std::mem::replace(&mut self.page, p);
@@ -6632,6 +6705,38 @@ impl AppView {
         )
     }
 
+    pub(crate) fn watch_scroll_mini_active(&self, cx: &App) -> bool {
+        if !matches!(self.route, Route::Watch { .. }) {
+            return false;
+        }
+        if !store::settings_snapshot().miniplayer_while_scrolling {
+            return false;
+        }
+        if cx.global::<UiState>().fullscreen || super::music::on(cx) {
+            return false;
+        }
+        if self.watch_mini_page != Some(self.page.entity_id()) || !self.watch_scrolled_out || self.watch_mini_dismissed {
+            return false;
+        }
+        let pl = self.current_player(cx);
+        if crate::ui::pip::owner(cx).as_ref() == Some(&pl) {
+            return false;
+        }
+        Self::mini_video(pl.read(cx)).is_some()
+    }
+
+    fn scroll_watch_to_top(&mut self, cx: &mut Context<Self>) {
+        if let Ok(watch) = self.page.clone().downcast::<crate::ui::pages::watch::WatchPage>() {
+            watch.update(cx, |page, cx| {
+                page.scroll_to_top();
+                cx.notify();
+            });
+        }
+        self.watch_scrolled_out = false;
+        self.watch_mini_dismissed = false;
+        self.mini_visible = false;
+    }
+
     fn render_mini_player(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let pl = self.current_player(cx);
         if crate::ui::pip::owner(cx).as_ref() == Some(&pl) || super::music::on(cx) {
@@ -6643,7 +6748,8 @@ impl AppView {
             self.mini_visible = false;
             return None;
         };
-        if matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
+        let scroll_mini = self.watch_scroll_mini_active(cx);
+        if matches!(self.route, Route::Shorts(_)) || (matches!(self.route, Route::Watch { .. }) && !scroll_mini) {
             self.mini_visible = false;
             return None;
         }
@@ -6697,6 +6803,11 @@ impl AppView {
                         .on_mouse_down(MouseButton::Left, start(false))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             if std::mem::take(&mut this.mini_dragged) {
+                                return;
+                            }
+                            if this.watch_scroll_mini_active(cx) {
+                                this.scroll_watch_to_top(cx);
+                                cx.notify();
                                 return;
                             }
                             let route = if is_short && !store::settings_snapshot().shorts_in_player {
@@ -8716,5 +8827,62 @@ mod occlusion_tests {
         // Half covered (50%) -> not occluded
         let half = RectI { left: 100, top: 100, right: 600, bottom: 800 };
         assert!(!is_rect_covered(stream_tube, &[half], OCCLUSION_COVER_RATIO));
+    }
+}
+
+/// Insertion index for a newly opened tab. Consecutive background tabs opened
+/// from the same page line up after `active_tab` in the order they were opened;
+/// switching or opening a foreground tab resets the run.
+fn next_tab_insert_index(active_tab: usize, tabs_len: usize, switch: bool, bg_tab_run: &mut usize) -> usize {
+    if switch {
+        *bg_tab_run = 0;
+        (active_tab + 1).min(tabs_len)
+    } else {
+        let at = (active_tab + 1 + *bg_tab_run).min(tabs_len);
+        *bg_tab_run = at.saturating_sub(active_tab);
+        at
+    }
+}
+
+#[cfg(test)]
+mod background_tab_order_tests {
+    use super::next_tab_insert_index;
+
+    #[test]
+    fn background_tabs_line_up_in_open_order() {
+        let mut tabs = vec!["home", "existing"];
+        let active = 0;
+        let mut run = 0;
+
+        for name in ["v1", "v2", "v3"] {
+            let at = next_tab_insert_index(active, tabs.len(), false, &mut run);
+            tabs.insert(at, name);
+        }
+        assert_eq!(tabs, vec!["home", "v1", "v2", "v3", "existing"]);
+        assert_eq!(run, 3);
+    }
+
+    #[test]
+    fn reset_or_foreground_tab_starts_a_new_run() {
+        let mut tabs = vec!["home", "existing"];
+        let active = 0;
+        let mut run = 0;
+
+        for name in ["v1", "v2"] {
+            let at = next_tab_insert_index(active, tabs.len(), false, &mut run);
+            tabs.insert(at, name);
+        }
+        // Navigating, switching, or closing a tab resets `run = 0`
+        run = 0;
+        for name in ["v3", "v4"] {
+            let at = next_tab_insert_index(active, tabs.len(), false, &mut run);
+            tabs.insert(at, name);
+        }
+        assert_eq!(tabs, vec!["home", "v3", "v4", "v1", "v2", "existing"]);
+
+        // Opening a foreground tab resets the run and inserts right after active
+        let at = next_tab_insert_index(active, tabs.len(), true, &mut run);
+        assert_eq!(at, 1);
+        assert_eq!(run, 0);
     }
 }

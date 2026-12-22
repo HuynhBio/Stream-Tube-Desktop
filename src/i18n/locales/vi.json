@@ -1219,5 +1219,7 @@
   "Blocked & hidden": "Đã chặn & Đã ẩn",
   "SponsorBlock": "SponsorBlock",
   "DeArrow & Dislikes": "DeArrow & Lượt không thích",
-  "External tools": "Công cụ ngoài"
+  "External tools": "Công cụ ngoài",
+  "Mini player while scrolling": "Trình phát thu nhỏ khi cuộn trang",
+  "Show the mini player when scrolling down past the video on a watch page": "Hiển thị trình phát thu nhỏ khi cuộn xuống qua khỏi video trên trang xem"
 }

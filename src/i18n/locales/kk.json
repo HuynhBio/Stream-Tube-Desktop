@@ -1219,5 +1219,7 @@
   "Blocked & hidden": "Бұғатталған және жасырылған",
   "SponsorBlock": "SponsorBlock",
   "DeArrow & Dislikes": "DeArrow және дизлайктар",
-  "External tools": "Сыртқы құралдар"
+  "External tools": "Сыртқы құралдар",
+  "Mini player while scrolling": "Айналдырғанда шағын ойнатқыш",
+  "Show the mini player when scrolling down past the video on a watch page": "Көру бетінде бейнеден төмен айналдырғанда шағын ойнатқышты көрсету"
 }

@@ -1219,5 +1219,7 @@
   "Blocked & hidden": "Заблоковане та приховане",
   "SponsorBlock": "SponsorBlock",
   "DeArrow & Dislikes": "DeArrow і дизлайки",
-  "External tools": "Зовнішні інструменти"
+  "External tools": "Зовнішні інструменти",
+  "Mini player while scrolling": "Мініплеєр під час прокручування",
+  "Show the mini player when scrolling down past the video on a watch page": "Показувати мініплеєр під час прокручування сторінки перегляду нижче відео"
 }

@@ -1219,5 +1219,7 @@
   "Blocked & hidden": "المحظورة والمخفية",
   "SponsorBlock": "SponsorBlock",
   "DeArrow & Dislikes": "DeArrow وعدد عدم الإعجاب",
-  "External tools": "الأدوات الخارجية"
+  "External tools": "الأدوات الخارجية",
+  "Mini player while scrolling": "المشغّل المصغّر أثناء التمرير",
+  "Show the mini player when scrolling down past the video on a watch page": "إظهار المشغّل المصغّر عند التمرير لأسفل متجاوزاً الفيديو في صفحة المشاهدة"
 }

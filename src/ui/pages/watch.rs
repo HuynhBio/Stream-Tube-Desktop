@@ -146,6 +146,11 @@ impl WatchPage {
         (!chat.messages.is_empty()).then(|| (chat.scroll.bounds(), chat.scroll.max_offset(), chat.messages.len(), chat.scroll.offset().y))
     }
 
+    pub(crate) fn scroll_to_top(&mut self) {
+        crate::ui::widgets::stop_glides();
+        self.scroll.set_offset(Point::default());
+    }
+
     pub fn new(id: String, playlist_id: Option<String>, start: Option<f64>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let pl = player(cx);
         let sub = cx.subscribe(&pl, |this: &mut Self, _, ev: &PlayerEvent, cx| {
@@ -2847,7 +2852,10 @@ impl Render for WatchPage {
                 h.a = if pal(cx).dark { 0.55 } else { 0.35 };
                 h
             });
+        let page_id = cx.entity_id();
+        let page_clip = cx.global::<crate::ui::slot::PageClip>().for_window(window);
         let player_box = div()
+            .relative()
             .w(if theater { vp.width } else { primary_w })
             .h(player_h)
             .flex_none()
@@ -2857,7 +2865,20 @@ impl Render for WatchPage {
             .when_some(glow, |d, color| {
                 d.shadow(vec![BoxShadow { color, offset: point(px(0.), px(0.)), blur_radius: px(90.), spread_radius: px(12.), inset: false }])
             })
-            .child(crate::ui::slot::player_slot(cx));
+            .child(crate::ui::slot::player_slot(cx))
+            .child(
+                canvas(
+                    move |b, window, cx| {
+                        let out_of_view = page_clip
+                            .get()
+                            .is_some_and(|clip| b.size.height > px(0.) && b.bottom() <= clip.origin.y + px(1.));
+                        crate::ui::app::set_watch_scrolled_out(window, page_id, out_of_view, cx);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            );
 
         let body = if theater {
             return page_scroll("watch-scroll", &self.scroll)

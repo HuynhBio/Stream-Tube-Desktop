@@ -1219,5 +1219,7 @@
   "Blocked & hidden": "已封鎖與已隱藏",
   "SponsorBlock": "SponsorBlock",
   "DeArrow & Dislikes": "DeArrow 與不喜歡次數",
-  "External tools": "外部工具"
+  "External tools": "外部工具",
+  "Mini player while scrolling": "捲動時顯示迷你播放器",
+  "Show the mini player when scrolling down past the video on a watch page": "在觀看頁面往下捲動離開影片區域時顯示迷你播放器"
 }

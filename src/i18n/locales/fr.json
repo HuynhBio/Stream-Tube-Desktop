@@ -1219,5 +1219,7 @@
   "Blocked & hidden": "Bloqués et masqués",
   "SponsorBlock": "SponsorBlock",
   "DeArrow & Dislikes": "DeArrow et Je n'aime pas",
-  "External tools": "Outils externes"
+  "External tools": "Outils externes",
+  "Mini player while scrolling": "Mini-lecteur lors du défilement",
+  "Show the mini player when scrolling down past the video on a watch page": "Afficher le mini-lecteur en faisant défiler la page sous la vidéo"
 }

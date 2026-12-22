@@ -1219,5 +1219,7 @@
   "Blocked & hidden": "ブロックと非表示",
   "SponsorBlock": "SponsorBlock",
   "DeArrow & Dislikes": "DeArrow と低評価",
-  "External tools": "外部ツール"
+  "External tools": "外部ツール",
+  "Mini player while scrolling": "スクロール時にミニプレーヤーを表示",
+  "Show the mini player when scrolling down past the video on a watch page": "視聴ページで動画より下にスクロールしたときにミニプレーヤーを表示します"
 }

@@ -1285,8 +1285,11 @@ impl Render for PlayerView {
                                 .hover(|s| s.bg(hsla(0., 0., 0., 0.8)))
                                 .child(icon("x").size_5().text_color(white()))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(cx.listener(|this, _, _, cx| {
+                                .on_click(cx.listener(|this, _, window, cx| {
                                     cx.stop_propagation();
+                                    if crate::ui::app::dismiss_scroll_mini_player(window, cx) {
+                                        return;
+                                    }
                                     this.player.update(cx, |p, cx| p.stop(cx));
                                 })),
                         ),
@@ -2601,8 +2604,11 @@ impl PlayerView {
                                 .cursor_pointer()
                                 .hover(|s| s.bg(hsla(0., 0., 1., 0.2)))
                                 .child(icon("x").size_5().text_color(white()))
-                                .on_click(cx.listener(|this, _, _, cx| {
+                                .on_click(cx.listener(|this, _, window, cx| {
                                     cx.stop_propagation();
+                                    if crate::ui::app::dismiss_scroll_mini_player(window, cx) {
+                                        return;
+                                    }
                                     this.player.update(cx, |p, cx| p.stop(cx));
                                 })),
                         ),

@@ -192,6 +192,8 @@ pub struct Settings {
     pub independent_tab_playback: bool,
     /// keep playing in the mini player when leaving a video page or closing its tab
     pub miniplayer_on_leave: bool,
+    /// show the mini player on a watch page when the video scrolls fully out of view
+    pub miniplayer_while_scrolling: bool,
     // Tweaks (from YouTube patch sets like Morphe/ReVanced)
     pub ambient_mode: bool,
     pub shorts_in_player: bool,
@@ -438,6 +440,7 @@ impl Default for Settings {
             background_play: true,
             independent_tab_playback: false,
             miniplayer_on_leave: true,
+            miniplayer_while_scrolling: true,
             ambient_mode: true,
             shorts_in_player: false,
             shorts_autoadvance: false,
@@ -1957,6 +1960,16 @@ mod settings_tests {
         let off = Settings { miniplayer_on_leave: false, ..old };
         let restored = settings_from_value(serde_json::to_value(off).unwrap());
         assert!(!restored.miniplayer_on_leave);
+    }
+
+    #[test]
+    fn miniplayer_while_scrolling_defaults_to_on_and_round_trips() {
+        let old = settings_from_value(serde_json::json!({}));
+        assert!(old.miniplayer_while_scrolling);
+
+        let off = Settings { miniplayer_while_scrolling: false, ..old };
+        let restored = settings_from_value(serde_json::to_value(off).unwrap());
+        assert!(!restored.miniplayer_while_scrolling);
     }
 
     #[test]
