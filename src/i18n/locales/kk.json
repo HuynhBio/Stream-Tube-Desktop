@@ -1226,5 +1226,22 @@
   "Transition style for menus, panels, player controls and pages": "Мәзірлер, панельдер, ойнатқыш басқаруы және беттер үшін өту стилі",
   "Standard": "Стандартты",
   "Fluid": "Бірқалыпты",
-  "Minimal": "Минималды"
+  "Minimal": "Минималды",
+  "More": "Тағы",
+  "Built-in shortcuts": "Кірістірілген пернелер",
+  "Close menu / exit full screen / back": "Мәзірді жабу / толық экраннан шығу / артқа",
+  "Forward": "Алға",
+  "Jump to live": "Тікелей эфирге өту",
+  "Next tab": "Келесі қойынды",
+  "Open settings": "Баптауларды ашу",
+  "Play / pause (hold for 2x speed)": "Ойнату / кідірту (2x жылдамдық үшін басып тұрыңыз)",
+  "Previous / next Short": "Алдыңғы / келесі Short",
+  "Previous tab": "Алдыңғы қойынды",
+  "Reset zoom": "Масштабты қалпына келтіру",
+  "Seek to 0%–90%": "0%–90% аралығына өту",
+  "Start / end of video": "Бейненің басы / соңы",
+  "Switch to tab 1–9": "1–9 қойындысына ауысу",
+  "Toggle sidebar": "Бүйірлік панельді ашу/жабу",
+  "Zoom in": "Үлкейту",
+  "Zoom out": "Кішірейту"
 }

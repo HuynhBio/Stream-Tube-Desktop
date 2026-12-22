@@ -1226,5 +1226,22 @@
   "Transition style for menus, panels, player controls and pages": "菜单、面板、播放器控制栏和页面的过渡动画风格",
   "Standard": "标准",
   "Fluid": "流畅",
-  "Minimal": "精简"
+  "Minimal": "精简",
+  "More": "更多",
+  "Built-in shortcuts": "内置快捷键",
+  "Close menu / exit full screen / back": "关闭菜单 / 退出全屏 / 返回",
+  "Forward": "前进",
+  "Jump to live": "跳到直播最新位置",
+  "Next tab": "下一个标签页",
+  "Open settings": "打开设置",
+  "Play / pause (hold for 2x speed)": "播放 / 暂停（长按 2 倍速）",
+  "Previous / next Short": "上一个 / 下一个 Short",
+  "Previous tab": "上一个标签页",
+  "Reset zoom": "重置缩放",
+  "Seek to 0%–90%": "跳转到 0%–90%",
+  "Start / end of video": "视频开头 / 结尾",
+  "Switch to tab 1–9": "切换到标签页 1–9",
+  "Toggle sidebar": "切换侧边栏",
+  "Zoom in": "放大",
+  "Zoom out": "缩小"
 }

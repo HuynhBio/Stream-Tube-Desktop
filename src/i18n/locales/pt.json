@@ -1226,5 +1226,22 @@
   "Transition style for menus, panels, player controls and pages": "Estilo de transição para menus, painéis, controles do player e páginas",
   "Standard": "Padrão",
   "Fluid": "Fluido",
-  "Minimal": "Mínimo"
+  "Minimal": "Mínimo",
+  "More": "Mais",
+  "Built-in shortcuts": "Atalhos integrados",
+  "Close menu / exit full screen / back": "Fechar menu / sair da tela cheia / voltar",
+  "Forward": "Avançar",
+  "Jump to live": "Ir para o ao vivo",
+  "Next tab": "Próxima aba",
+  "Open settings": "Abrir configurações",
+  "Play / pause (hold for 2x speed)": "Reproduzir / pausar (segure para velocidade 2x)",
+  "Previous / next Short": "Short anterior / próximo",
+  "Previous tab": "Aba anterior",
+  "Reset zoom": "Redefinir zoom",
+  "Seek to 0%–90%": "Ir para 0%–90%",
+  "Start / end of video": "Início / fim do vídeo",
+  "Switch to tab 1–9": "Mudar para a aba 1–9",
+  "Toggle sidebar": "Alternar barra lateral",
+  "Zoom in": "Aumentar zoom",
+  "Zoom out": "Diminuir zoom"
 }

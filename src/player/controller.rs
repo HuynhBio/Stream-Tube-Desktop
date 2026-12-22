@@ -2140,6 +2140,42 @@ impl Player {
         self.load_current(t, true, cx);
     }
 
+    /// Steps to the next higher or lower available video quality.
+    /// Returns the newly selected quality (e.g. 1080) if it changed.
+    pub fn step_quality(&mut self, higher: bool, cx: &mut Context<Self>) -> Option<u32> {
+        let quals = self.available_qualities();
+        if quals.is_empty() {
+            return None;
+        }
+        let cur = if self.quality > 0 {
+            self.quality
+        } else {
+            self.mpv
+                .as_ref()
+                .and_then(|m| m.get_f64("video-params/h").or_else(|| m.get_f64("height")))
+                .filter(|&h| h > 0.0)
+                .map(|h| h.round() as u32)
+                .unwrap_or(quals[0])
+        };
+        let idx = quals
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, q)| q.abs_diff(cur))
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+        let next_idx = if higher {
+            idx.checked_sub(1)?
+        } else {
+            (idx + 1 < quals.len()).then_some(idx + 1)?
+        };
+        let next = quals[next_idx];
+        if next == self.quality {
+            return None;
+        }
+        self.set_quality(next, cx);
+        Some(next)
+    }
+
     pub fn set_audio_track(&mut self, lang: Option<String>, cx: &mut Context<Self>) {
         self.audio_track = lang;
         let t = self.reload_start();
@@ -2503,6 +2539,12 @@ impl Player {
     /// Steps the speed from the keyboard and shows the new one over the video.
     pub fn step_speed_with_feedback(&mut self, increase: bool, cx: &mut Context<Self>) {
         self.step_speed(increase);
+        self.show_keyboard_feedback(KeyboardFeedback::Speed(self.speed), cx);
+    }
+
+    /// Resets playback speed to 1x and shows it over the video.
+    pub fn reset_speed_with_feedback(&mut self, cx: &mut Context<Self>) {
+        self.set_speed(1.0);
         self.show_keyboard_feedback(KeyboardFeedback::Speed(self.speed), cx);
     }
 

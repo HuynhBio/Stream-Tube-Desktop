@@ -1226,5 +1226,22 @@
   "Transition style for menus, panels, player controls and pages": "Стиль переходов для меню, панелей, элементов плеера и страниц",
   "Standard": "Стандартные",
   "Fluid": "Плавные",
-  "Minimal": "Минимальные"
+  "Minimal": "Минимальные",
+  "More": "Ещё",
+  "Built-in shortcuts": "Встроенные клавиши",
+  "Close menu / exit full screen / back": "Закрыть меню / выйти из полного экрана / назад",
+  "Forward": "Вперёд",
+  "Jump to live": "Перейти к прямому эфиру",
+  "Next tab": "Следующая вкладка",
+  "Open settings": "Открыть настройки",
+  "Play / pause (hold for 2x speed)": "Воспроизвести / пауза (удерживайте для 2x)",
+  "Previous / next Short": "Предыдущий / следующий Short",
+  "Previous tab": "Предыдущая вкладка",
+  "Reset zoom": "Сбросить масштаб",
+  "Seek to 0%–90%": "Перемотка на 0%–90%",
+  "Start / end of video": "Начало / конец видео",
+  "Switch to tab 1–9": "Переключиться на вкладку 1–9",
+  "Toggle sidebar": "Показать/скрыть боковую панель",
+  "Zoom in": "Увеличить масштаб",
+  "Zoom out": "Уменьшить масштаб"
 }

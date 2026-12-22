@@ -3006,6 +3006,7 @@ impl PlayerView {
                 .rounded_full()
                 .cursor_pointer()
                 .hover(|s| s.bg(hsla(0., 0., 1., 0.18)))
+                .tooltip(control_tip("Jump to live", crate::shortcuts::Action::JumpToLive))
                 .child(div().size_2().rounded_full().bg(if behind_live { hsla(0., 0., 0.75, 1.) } else { rgb(0xff0000).into() }))
                 .child(translate("LIVE").to_string())
                 .on_click(cx.listener(move |this, _, _, cx| {

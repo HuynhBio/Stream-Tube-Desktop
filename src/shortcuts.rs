@@ -33,8 +33,15 @@ pub enum Action {
     VolumeDown,
     Mute,
     Captions,
+    SubTranslate,
     SpeedDown,
     SpeedUp,
+    ResetSpeed,
+    QualityUp,
+    QualityDown,
+    ToggleLoop,
+    Screenshot,
+    JumpToLive,
     FramePrev,
     FrameNext,
     ChapterPrev,
@@ -54,15 +61,22 @@ pub enum Action {
     RotateVideo,
     Stats,
     // Navigation & app
+    ToggleSidebar,
     FocusSearch,
     Refresh,
     NavBack,
     NavForward,
     NewTab,
     NewIncognitoTab,
+    CloseTab,
+    NextTab,
+    PrevTab,
     NewWindow,
     OpenLink,
-    CloseTab,
+    OpenSettings,
+    ZoomIn,
+    ZoomOut,
+    ResetZoom,
 }
 
 pub const ALL: &[Action] = &[
@@ -75,8 +89,15 @@ pub const ALL: &[Action] = &[
     Action::VolumeDown,
     Action::Mute,
     Action::Captions,
+    Action::SubTranslate,
     Action::SpeedDown,
     Action::SpeedUp,
+    Action::ResetSpeed,
+    Action::QualityUp,
+    Action::QualityDown,
+    Action::ToggleLoop,
+    Action::Screenshot,
+    Action::JumpToLive,
     Action::FramePrev,
     Action::FrameNext,
     Action::ChapterPrev,
@@ -94,15 +115,22 @@ pub const ALL: &[Action] = &[
     Action::AspectRatio,
     Action::RotateVideo,
     Action::Stats,
+    Action::ToggleSidebar,
     Action::FocusSearch,
     Action::Refresh,
     Action::NavBack,
     Action::NavForward,
     Action::NewTab,
     Action::NewIncognitoTab,
+    Action::CloseTab,
+    Action::NextTab,
+    Action::PrevTab,
     Action::NewWindow,
     Action::OpenLink,
-    Action::CloseTab,
+    Action::OpenSettings,
+    Action::ZoomIn,
+    Action::ZoomOut,
+    Action::ResetZoom,
 ];
 
 impl Action {
@@ -117,8 +145,15 @@ impl Action {
             Self::VolumeDown => "volume_down",
             Self::Mute => "mute",
             Self::Captions => "captions",
+            Self::SubTranslate => "sub_translate",
             Self::SpeedDown => "speed_down",
             Self::SpeedUp => "speed_up",
+            Self::ResetSpeed => "reset_speed",
+            Self::QualityUp => "quality_up",
+            Self::QualityDown => "quality_down",
+            Self::ToggleLoop => "toggle_loop",
+            Self::Screenshot => "screenshot",
+            Self::JumpToLive => "jump_to_live",
             Self::FramePrev => "frame_prev",
             Self::FrameNext => "frame_next",
             Self::ChapterPrev => "chapter_prev",
@@ -136,15 +171,22 @@ impl Action {
             Self::AspectRatio => "aspect_ratio",
             Self::RotateVideo => "rotate_video",
             Self::Stats => "stats",
+            Self::ToggleSidebar => "toggle_sidebar",
             Self::FocusSearch => "focus_search",
             Self::Refresh => "refresh",
             Self::NavBack => "nav_back",
             Self::NavForward => "nav_forward",
             Self::NewTab => "new_tab",
             Self::NewIncognitoTab => "new_incognito_tab",
+            Self::CloseTab => "close_tab",
+            Self::NextTab => "next_tab",
+            Self::PrevTab => "prev_tab",
             Self::NewWindow => "new_window",
             Self::OpenLink => "open_link",
-            Self::CloseTab => "close_tab",
+            Self::OpenSettings => "open_settings",
+            Self::ZoomIn => "zoom_in",
+            Self::ZoomOut => "zoom_out",
+            Self::ResetZoom => "reset_zoom",
         }
     }
 
@@ -159,8 +201,15 @@ impl Action {
             Self::VolumeDown => "Volume down",
             Self::Mute => "Mute / Unmute",
             Self::Captions => "Subtitles/CC",
+            Self::SubTranslate => "Real-time subtitle translation",
             Self::SpeedDown => "Decrease playback speed",
             Self::SpeedUp => "Increase playback speed",
+            Self::ResetSpeed => "Reset playback speed",
+            Self::QualityUp => "Raise video quality",
+            Self::QualityDown => "Lower video quality",
+            Self::ToggleLoop => "Loop",
+            Self::Screenshot => "Screenshot",
+            Self::JumpToLive => "Jump to live",
             Self::FramePrev => "Previous frame",
             Self::FrameNext => "Next frame",
             Self::ChapterPrev => "Previous chapter",
@@ -178,15 +227,22 @@ impl Action {
             Self::AspectRatio => "Aspect ratio",
             Self::RotateVideo => "Video rotation",
             Self::Stats => "Stats for nerds",
+            Self::ToggleSidebar => "Toggle sidebar",
             Self::FocusSearch => "Focus search",
             Self::Refresh => "Refresh",
             Self::NavBack => "Back",
             Self::NavForward => "Forward",
             Self::NewTab => "New tab",
             Self::NewIncognitoTab => "New incognito tab",
+            Self::CloseTab => "Close tab",
+            Self::NextTab => "Next tab",
+            Self::PrevTab => "Previous tab",
             Self::NewWindow => "New window",
             Self::OpenLink => "Open YouTube link",
-            Self::CloseTab => "Close tab",
+            Self::OpenSettings => "Open settings",
+            Self::ZoomIn => "Zoom in",
+            Self::ZoomOut => "Zoom out",
+            Self::ResetZoom => "Reset zoom",
         }
     }
 
@@ -201,8 +257,15 @@ impl Action {
             Self::VolumeDown => "down",
             Self::Mute => "m",
             Self::Captions => "c",
+            Self::SubTranslate => "shift+c",
             Self::SpeedDown => "<",
             Self::SpeedUp => ">",
+            Self::ResetSpeed => "backspace",
+            Self::QualityUp => "ctrl+shift+up",
+            Self::QualityDown => "ctrl+shift+down",
+            Self::ToggleLoop => "shift+l",
+            Self::Screenshot => "shift+s",
+            Self::JumpToLive => "shift+e",
             Self::FramePrev => ",",
             Self::FrameNext => ".",
             Self::ChapterPrev => "ctrl+left",
@@ -220,15 +283,22 @@ impl Action {
             Self::AspectRatio => "z",
             Self::RotateVideo => "r",
             Self::Stats => "shift+i",
+            Self::ToggleSidebar => "ctrl+b",
             Self::FocusSearch => "/",
             Self::Refresh => "ctrl+r",
             Self::NavBack => "alt+left",
             Self::NavForward => "alt+right",
             Self::NewTab => "ctrl+t",
             Self::NewIncognitoTab => "ctrl+shift+n",
+            Self::CloseTab => "ctrl+w",
+            Self::NextTab => "ctrl+tab",
+            Self::PrevTab => "ctrl+shift+tab",
             Self::NewWindow => "ctrl+n",
             Self::OpenLink => "ctrl+o",
-            Self::CloseTab => "ctrl+w",
+            Self::OpenSettings => "ctrl+,",
+            Self::ZoomIn => "ctrl+=",
+            Self::ZoomOut => "ctrl+-",
+            Self::ResetZoom => "ctrl+0",
         }
     }
 
@@ -243,8 +313,15 @@ impl Action {
             | Self::VolumeDown
             | Self::Mute
             | Self::Captions
+            | Self::SubTranslate
             | Self::SpeedDown
             | Self::SpeedUp
+            | Self::ResetSpeed
+            | Self::QualityUp
+            | Self::QualityDown
+            | Self::ToggleLoop
+            | Self::Screenshot
+            | Self::JumpToLive
             | Self::FramePrev
             | Self::FrameNext
             | Self::ChapterPrev
@@ -262,15 +339,22 @@ impl Action {
             | Self::AspectRatio
             | Self::RotateVideo
             | Self::Stats => Category::View,
-            Self::FocusSearch
+            Self::ToggleSidebar
+            | Self::FocusSearch
             | Self::Refresh
             | Self::NavBack
             | Self::NavForward
             | Self::NewTab
             | Self::NewIncognitoTab
+            | Self::CloseTab
+            | Self::NextTab
+            | Self::PrevTab
             | Self::NewWindow
             | Self::OpenLink
-            | Self::CloseTab => Category::Navigation,
+            | Self::OpenSettings
+            | Self::ZoomIn
+            | Self::ZoomOut
+            | Self::ResetZoom => Category::Navigation,
         }
     }
 }
@@ -437,6 +521,7 @@ impl KeyBind {
             "up" => "↑".into(),
             "down" => "↓".into(),
             "enter" | "return" => "Enter".into(),
+            "escape" => "Esc".into(),
             "backspace" => "Backspace".into(),
             "delete" => "Delete".into(),
             "tab" => "Tab".into(),
@@ -484,13 +569,17 @@ pub fn matches_bind(overrides: &HashMap<String, String>, action: Action, pressed
     if expected == *pressed {
         return true;
     }
-    // Keep `-` and `+` working as secondary aliases when SpeedDown/SpeedUp are at default.
+    // Keep secondary aliases working while the action is at its default binding.
     if !is_custom(overrides, action) {
-        if action == Action::SpeedDown && !pressed.ctrl && !pressed.alt && !pressed.shift && pressed.key == "-" {
-            return true;
-        }
-        if action == Action::SpeedUp && !pressed.ctrl && !pressed.alt && !pressed.shift && pressed.key == "+" {
-            return true;
+        match action {
+            Action::SpeedDown if !pressed.ctrl && !pressed.alt && !pressed.shift && pressed.key == "-" => return true,
+            Action::SpeedUp if !pressed.ctrl && !pressed.alt && !pressed.shift && pressed.key == "+" => return true,
+            Action::Refresh if !pressed.ctrl && !pressed.alt && !pressed.shift && pressed.key == "f5" => return true,
+            Action::NextTab if pressed.ctrl && !pressed.alt && !pressed.shift && pressed.key == "pagedown" => return true,
+            Action::PrevTab if pressed.ctrl && !pressed.alt && !pressed.shift && pressed.key == "pageup" => return true,
+            Action::ZoomIn if pressed.ctrl && !pressed.alt && matches!(pressed.key.as_str(), "+" | "=") => return true,
+            Action::ZoomOut if pressed.ctrl && !pressed.alt && pressed.key == "-" => return true,
+            _ => {}
         }
     }
     false
@@ -615,6 +704,32 @@ mod tests {
         set_binding(&mut map, Action::SpeedUp, "]");
         assert!(!matches_bind(&map, Action::SpeedUp, &plus));
         assert!(matches_bind(&map, Action::SpeedUp, &KeyBind::parse("]").unwrap()));
+    }
+
+    #[test]
+    fn all_default_bindings_are_unique_and_valid() {
+        let mut ids = std::collections::HashSet::new();
+        let mut defaults = std::collections::HashSet::new();
+        for &action in ALL {
+            assert!(ids.insert(action.id()), "duplicate action id: {}", action.id());
+            let def = action.default_binding();
+            if !def.is_empty() {
+                let parsed = KeyBind::parse(def).unwrap_or_else(|| panic!("invalid default binding {def} for {}", action.id()));
+                assert_eq!(parsed.to_canonical(), def, "non-canonical default binding for {}", action.id());
+                assert!(defaults.insert(def), "duplicate default binding {def} on {}", action.id());
+            }
+        }
+    }
+
+    #[test]
+    fn default_navigation_and_zoom_aliases_work() {
+        let map = HashMap::new();
+        assert!(matches_bind(&map, Action::Refresh, &KeyBind::parse("f5").unwrap()));
+        assert!(matches_bind(&map, Action::NextTab, &KeyBind::parse("ctrl+pagedown").unwrap()));
+        assert!(matches_bind(&map, Action::PrevTab, &KeyBind::parse("ctrl+pageup").unwrap()));
+        assert!(matches_bind(&map, Action::ZoomIn, &KeyBind::parse("ctrl++").unwrap()));
+        assert!(matches_bind(&map, Action::ZoomIn, &KeyBind::parse("ctrl+shift+=").unwrap()));
+        assert!(matches_bind(&map, Action::ZoomOut, &KeyBind::parse("ctrl+shift+-").unwrap()));
     }
 }
 

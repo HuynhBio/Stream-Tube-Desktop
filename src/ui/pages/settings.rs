@@ -290,7 +290,7 @@ impl SettingsPage {
                 } else if display.is_empty() {
                     t("Unassigned").to_string()
                 } else {
-                    display
+                    display.clone()
                 };
                 let key_btn = div()
                     .id(SharedString::from(format!("sc-bind-{id}")))
@@ -302,7 +302,7 @@ impl SettingsPage {
                     .px_3()
                     .rounded_md()
                     .border_1()
-                    .border_color(if is_rec { p.accent } else { p.border })
+                    .border_color(if is_rec { p.accent } else if custom { p.accent.opacity(0.6) } else { p.border })
                     .bg(if is_rec { p.accent } else { p.bg })
                     .hover(move |st| st.bg(if is_rec { p.accent } else { p.hover }))
                     .cursor_pointer()
@@ -310,6 +310,7 @@ impl SettingsPage {
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(if is_rec { white() } else if binding.is_empty() { p.text3 } else { p.text })
                     .child(label_text)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if this.recording == Some(action) {
                             this.recording = None;
@@ -373,7 +374,7 @@ impl SettingsPage {
                         )
                     });
 
-                c = c.child(row(action.label(), "", controls, cx));
+                c = c.child(shortcut_row(action.label(), &display, controls, cx));
             }
             let matched = !searching || HITS.with(|h| h.get()) > before;
             if matched {
@@ -386,6 +387,43 @@ impl SettingsPage {
                         .child(c),
                 );
             }
+        }
+
+        const BUILTIN: &[(&str, &str)] = &[
+            ("Play / pause (hold for 2x speed)", "Space"),
+            ("Seek to 0%–90%", "0–9"),
+            ("Start / end of video", "Home / End"),
+            ("Switch to tab 1–9", "Ctrl+1–9"),
+            ("Previous / next Short", "↑ / ↓"),
+            ("Close menu / exit full screen / back", "Esc"),
+        ];
+        let before = HITS.with(|h| h.get());
+        let mut builtin_card = card(cx);
+        for &(label, keys) in BUILTIN {
+            let badge = div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .min_w(px(96.))
+                .h_8()
+                .px_3()
+                .rounded_md()
+                .bg(p.chip)
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.text2)
+                .child(keys);
+            builtin_card = builtin_card.child(shortcut_row(label, keys, badge, cx));
+        }
+        if !searching || HITS.with(|h| h.get()) > before {
+            out = out.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text2).px_1().child(t("Built-in shortcuts").to_uppercase()))
+                    .child(builtin_card),
+            );
         }
         out
     }
@@ -499,6 +537,36 @@ fn rgb_to(c: u32) -> Hsla {
 
 fn row(title: &str, desc: &str, control: impl IntoElement, cx: &App) -> Div {
     row_text(t(title), t(desc), control, cx)
+}
+
+/// Like `row`, but also matches the shortcut's active key label during settings search.
+fn shortcut_row(title: &str, key_hint: &str, control: impl IntoElement, cx: &App) -> Div {
+    let translated = t(title);
+    if !matches_settings_search(&[translated, key_hint]) {
+        return div();
+    }
+    let p = pal(cx);
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .flex_wrap()
+        .gap_x_6()
+        .gap_y_2()
+        .min_w_0()
+        .py_3()
+        .border_b_1()
+        .border_color(p.border)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w(px(240.))
+                .gap_0p5()
+                .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.text).child(translated.to_string())),
+        )
+        .child(div().flex_none().child(control))
 }
 
 fn settings_search_text(text: &str) -> String {
@@ -2575,6 +2643,9 @@ impl Render for SettingsPage {
             self.tools_gen = tools_gen;
             self.check_tools(cx);
         }
+        if self.recording.is_some() && !self.focus.is_focused(window) {
+            self.recording = None;
+        }
         if self.open_dd.is_some() && (self.scroll.offset().y - self.dd_opened_scroll_y).abs() > px(2.) {
             self.open_dd = None;
             self.dd_other_langs = false;
@@ -2667,6 +2738,11 @@ impl Render for SettingsPage {
                 .relative()
                 .size_full()
                 .track_focus(&self.focus)
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                    if this.recording.take().is_some() {
+                        cx.notify();
+                    }
+                }))
                 .on_key_down(cx.listener(Self::on_shortcut_key))
                 .child(
                     page_scroll("settings-scroll", &self.scroll).child(

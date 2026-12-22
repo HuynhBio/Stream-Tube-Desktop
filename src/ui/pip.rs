@@ -399,8 +399,16 @@ impl PipView {
             Action::VolumeUp,
             Action::VolumeDown,
             Action::Mute,
+            Action::Captions,
+            Action::SubTranslate,
             Action::SpeedDown,
             Action::SpeedUp,
+            Action::ResetSpeed,
+            Action::QualityUp,
+            Action::QualityDown,
+            Action::ToggleLoop,
+            Action::Screenshot,
+            Action::JumpToLive,
             Action::RotateVideo,
         ];
         let matched = shortcuts::match_in(&settings.shortcuts, PIP_ACTIONS, ev);
@@ -428,8 +436,26 @@ impl PipView {
                     pl.show_keyboard_feedback(KeyboardFeedback::Volume(pl.volume), cx);
                 }
                 Some(Action::Mute) => pl.toggle_mute_with_feedback(cx),
+                Some(Action::Captions) => pl.toggle_captions(cx),
+                Some(Action::SubTranslate) => {
+                    let on = !crate::store::settings_snapshot().sub_translate;
+                    pl.set_sub_translate(on, cx);
+                }
                 Some(Action::SpeedDown) => pl.step_speed_with_feedback(false, cx),
                 Some(Action::SpeedUp) => pl.step_speed_with_feedback(true, cx),
+                Some(Action::ResetSpeed) => pl.reset_speed_with_feedback(cx),
+                Some(Action::QualityUp) => {
+                    pl.step_quality(true, cx);
+                }
+                Some(Action::QualityDown) => {
+                    pl.step_quality(false, cx);
+                }
+                Some(Action::ToggleLoop) => {
+                    let on = !pl.loop_video;
+                    pl.set_loop(on);
+                }
+                Some(Action::Screenshot) => pl.screenshot(cx),
+                Some(Action::JumpToLive) if pl.is_live() => pl.seek_to_live(cx),
                 Some(Action::RotateVideo) => {
                     pl.cycle_rotation();
                 }

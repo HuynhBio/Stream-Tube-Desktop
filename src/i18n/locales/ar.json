@@ -1226,5 +1226,22 @@
   "Transition style for menus, panels, player controls and pages": "نمط الانتقال للقوائم واللوحات وعناصر تحكم المشغّل والصفحات",
   "Standard": "قياسي",
   "Fluid": "سلس",
-  "Minimal": "مبسّط"
+  "Minimal": "مبسّط",
+  "More": "المزيد",
+  "Built-in shortcuts": "الاختصارات المدمجة",
+  "Close menu / exit full screen / back": "إغلاق القائمة / الخروج من ملء الشاشة / رجوع",
+  "Forward": "للأمام",
+  "Jump to live": "الانتقال إلى البث المباشر",
+  "Next tab": "علامة التبويب التالية",
+  "Open settings": "فتح الإعدادات",
+  "Play / pause (hold for 2x speed)": "تشغيل / إيقاف مؤقت (اضغط مطولاً لسرعة 2x)",
+  "Previous / next Short": "فيديو Short السابق / التالي",
+  "Previous tab": "علامة التبويب السابقة",
+  "Reset zoom": "إعادة ضبط التكبير",
+  "Seek to 0%–90%": "الانتقال إلى 0%–90%",
+  "Start / end of video": "بداية / نهاية الفيديو",
+  "Switch to tab 1–9": "التبديل إلى علامة التبويب 1–9",
+  "Toggle sidebar": "إظهار/إخفاء الشريط الجانبي",
+  "Zoom in": "تكبير",
+  "Zoom out": "تصغير"
 }

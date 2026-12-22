@@ -2450,6 +2450,8 @@ pub struct AppView {
     suggestions: Vec<String>,
     history_suggestions: Vec<String>,
     show_suggestions: bool,
+    /// Expanded search bar overlay when the window is narrow (compact search mode).
+    search_overlay_open: bool,
     suggestion_serial: u64,
     sel_suggestion: Option<usize>,
     ignore_search_change: bool,
@@ -3142,6 +3144,7 @@ impl AppView {
             suggestions: Vec::new(),
             history_suggestions: Vec::new(),
             show_suggestions: false,
+            search_overlay_open: false,
             suggestion_serial: 0,
             sel_suggestion: None,
             ignore_search_change: false,
@@ -3577,6 +3580,7 @@ impl AppView {
         self.close_drawer_immediately();
         self.dl_panel = false;
         self.show_suggestions = false;
+        self.search_overlay_open = false;
         self.sel_suggestion = None;
         self.history_suggestions.clear();
         self.suggestions.clear();
@@ -3732,6 +3736,7 @@ impl AppView {
         crate::player::preview::stop(cx);
         crate::ui::image_cache::on_navigate(cx);
         self.close_drawer_immediately();
+        self.search_overlay_open = false;
         self.bg_tab_run = 0;
         if route == self.route {
             // re-navigating to the same place refreshes it (like clicking Home again)
@@ -3852,6 +3857,7 @@ impl AppView {
         crate::player::preview::stop(cx);
         crate::ui::image_cache::on_navigate(cx);
         self.close_drawer_immediately();
+        self.search_overlay_open = false;
         self.bg_tab_run = 0;
         // When crossing between a normal tab and an incognito tab on a shared player,
         // stop playback BEFORE flipping incognito state so normal playback flushes its
@@ -5014,6 +5020,7 @@ impl AppView {
             return;
         }
         self.show_suggestions = false;
+        self.search_overlay_open = false;
         self.sel_suggestion = None;
         self.search.update(cx, |s, cx| s.set_value(q.clone(), window, cx));
         window.focus(&self.focus, cx);
@@ -5442,11 +5449,25 @@ impl AppView {
         let settings = store::settings_snapshot();
         let sc = &settings.shortcuts;
 
-        if k == "f5" || (!search_focused && !dialog_focused && (!typing_other || has_mod) && shortcuts::matches_event(sc, Action::Refresh, ev)) {
+        if (!typing || has_mod || k == "f5") && shortcuts::matches_event(sc, Action::Refresh, ev) {
             self.refresh(window, cx);
             return;
         }
-        // tabs & UI scale
+        // tabs, sidebar, settings & UI scale
+        if (!typing || has_mod) && shortcuts::matches_event(sc, Action::ToggleSidebar, ev) {
+            if self.menu_is_drawer(window) {
+                self.set_drawer_open(!self.drawer_open, cx);
+            } else {
+                self.toggle_sidebar(window, cx);
+            }
+            return;
+        }
+        if (!typing || has_mod) && shortcuts::matches_event(sc, Action::OpenSettings, ev) {
+            if !matches!(self.route, Route::Settings) {
+                self.go(Route::Settings, window, cx);
+            }
+            return;
+        }
         if (!typing || has_mod) && shortcuts::matches_event(sc, Action::OpenLink, ev) {
             self.show_open_link_dialog(window, cx);
             return;
@@ -5467,41 +5488,39 @@ impl AppView {
             self.close_tab(self.active_tab, window, cx);
             return;
         }
-        if m.control && !m.alt {
-            // Ctrl + + / - / 0: interface scale, no Shift needed; works on any layout
-            if !m.platform {
-                let typed = ev.keystroke.key_char.as_deref().unwrap_or("");
-                if k == "+" || k == "=" || typed == "+" || typed == "=" {
-                    self.adjust_ui_scale(1, window, cx);
-                    return;
-                }
-                if k == "-" || typed == "-" {
-                    self.adjust_ui_scale(-1, window, cx);
-                    return;
-                }
-                if k == "0" && !m.shift {
-                    self.reset_ui_scale(window, cx);
-                    return;
-                }
-            }
-            match k {
-                "tab" => {
-                    self.cycle_tab(if m.shift { -1 } else { 1 }, window, cx);
-                    return;
-                }
-                "pageup" | "pagedown" if self.tabs.len() > 1 => {
-                    self.cycle_tab(if k == "pageup" { -1 } else { 1 }, window, cx);
-                    return;
-                }
-                d if self.tabs.len() > 1 && matches!(d, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9") => {
-                    let n: usize = d.parse().unwrap_or(1);
-                    // Ctrl+9 is the last tab, as in browsers
-                    let i = if n == 9 { self.tabs.len() - 1 } else { (n - 1).min(self.tabs.len() - 1) };
-                    self.switch_tab(i, window, cx);
-                    return;
-                }
-                _ => {}
-            }
+        if self.tabs.len() > 1 && (!typing || has_mod) && shortcuts::matches_event(sc, Action::PrevTab, ev) {
+            self.cycle_tab(-1, window, cx);
+            return;
+        }
+        if self.tabs.len() > 1 && (!typing || has_mod) && shortcuts::matches_event(sc, Action::NextTab, ev) {
+            self.cycle_tab(1, window, cx);
+            return;
+        }
+        let typed = ev.keystroke.key_char.as_deref().unwrap_or("");
+        if (!typing || has_mod)
+            && (shortcuts::matches_event(sc, Action::ZoomIn, ev)
+                || (!shortcuts::is_custom(sc, Action::ZoomIn) && m.control && !m.alt && !m.platform && matches!(typed, "+" | "=")))
+        {
+            self.adjust_ui_scale(1, window, cx);
+            return;
+        }
+        if (!typing || has_mod)
+            && (shortcuts::matches_event(sc, Action::ZoomOut, ev)
+                || (!shortcuts::is_custom(sc, Action::ZoomOut) && m.control && !m.alt && !m.platform && typed == "-"))
+        {
+            self.adjust_ui_scale(-1, window, cx);
+            return;
+        }
+        if (!typing || has_mod) && shortcuts::matches_event(sc, Action::ResetZoom, ev) {
+            self.reset_ui_scale(window, cx);
+            return;
+        }
+        if m.control && !m.alt && self.tabs.len() > 1 && matches!(k, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9") {
+            let n: usize = k.parse().unwrap_or(1);
+            // Ctrl+9 is the last tab, as in browsers
+            let i = if n == 9 { self.tabs.len() - 1 } else { (n - 1).min(self.tabs.len() - 1) };
+            self.switch_tab(i, window, cx);
+            return;
         }
         if k == "escape" && self.dl_panel {
             self.dl_panel = false;
@@ -5534,8 +5553,9 @@ impl AppView {
                 self.set_drawer_open(false, cx);
                 return;
             }
-            if search_focused {
+            if search_focused || self.search_overlay_open {
                 self.show_suggestions = false;
+                self.search_overlay_open = false;
                 window.focus(&self.focus, cx);
                 cx.notify();
                 return;
@@ -5580,6 +5600,10 @@ impl AppView {
             if shortcuts::matches_event(sc, Action::FocusSearch, ev)
                 || (!shortcuts::is_custom(sc, Action::FocusSearch) && m.control && !m.alt && !m.shift && (k == "l" || k == "k"))
             {
+                if window.viewport_size().width < window.rem_size() * 56. {
+                    self.search_overlay_open = true;
+                    cx.notify();
+                }
                 let fh = self.search.read(cx).focus_handle(cx);
                 window.focus(&fh, cx);
                 return;
@@ -5623,8 +5647,15 @@ impl AppView {
             Action::VolumeDown,
             Action::Mute,
             Action::Captions,
+            Action::SubTranslate,
             Action::SpeedDown,
             Action::SpeedUp,
+            Action::ResetSpeed,
+            Action::QualityUp,
+            Action::QualityDown,
+            Action::ToggleLoop,
+            Action::Screenshot,
+            Action::JumpToLive,
             Action::FramePrev,
             Action::FrameNext,
             Action::ChapterPrev,
@@ -5717,10 +5748,33 @@ impl AppView {
                     }
                     Action::Mute => pl.toggle_mute_with_feedback(cx),
                     Action::Captions => pl.toggle_captions(cx),
+                    Action::SubTranslate => {
+                        let on = !store::settings_snapshot().sub_translate;
+                        pl.set_sub_translate(on, cx);
+                        crate::ui::toast(cx, format!("{}: {}", t("Real-time subtitle translation"), t(if on { "On" } else { "Off" })));
+                    }
                     Action::FramePrev if pl.paused => pl.frame_step(false),
                     Action::FrameNext if pl.paused => pl.frame_step(true),
                     Action::SpeedDown => pl.step_speed_with_feedback(false, cx),
                     Action::SpeedUp => pl.step_speed_with_feedback(true, cx),
+                    Action::ResetSpeed => pl.reset_speed_with_feedback(cx),
+                    Action::QualityUp => {
+                        if let Some(q) = pl.step_quality(true, cx) {
+                            crate::ui::toast(cx, format!("{}: {q}p", t("Quality")));
+                        }
+                    }
+                    Action::QualityDown => {
+                        if let Some(q) = pl.step_quality(false, cx) {
+                            crate::ui::toast(cx, format!("{}: {q}p", t("Quality")));
+                        }
+                    }
+                    Action::ToggleLoop => {
+                        let on = !pl.loop_video;
+                        pl.set_loop(on);
+                        crate::ui::toast(cx, t(if on { "Loop: on" } else { "Loop: off" }));
+                    }
+                    Action::Screenshot => pl.screenshot(cx),
+                    Action::JumpToLive if pl.is_live() => pl.seek_to_live(cx),
                     Action::ChapterPrev => {
                         pl.seek_chapter(-1);
                     }
@@ -5769,8 +5823,12 @@ impl AppView {
                     true
                 }
                 ("end", _) => {
-                    let d = pl.duration;
-                    pl.seek_to(d - 1.0);
+                    if pl.is_live() {
+                        pl.seek_to_live(cx);
+                    } else {
+                        let d = pl.duration;
+                        pl.seek_to(d - 1.0);
+                    }
                     true
                 }
                 (d, false) if d.len() == 1 && d.chars().all(|c| c.is_ascii_digit()) => {
@@ -5802,11 +5860,155 @@ impl AppView {
         // buttons always fit (they used to be pushed off the right edge)
         let width = window.viewport_size().width;
         let rem = window.rem_size();
-        // Reserve enough room for the extra left buttons + wordmark + right buttons + window controls
-        // so the rightmost close (×) button is never pushed off-screen on new or narrower windows.
-        let roomy = width >= rem * 75.;
-        let wide = width >= rem * 64.;
+        // Progressive responsive breakpoints:
+        // 1) Below 56rem (~896px), the search box collapses to a magnifying-glass button
+        //    (YouTube-style overlay when opened), freeing ~180px for quick-access icons.
+        // 2) Wordmark text hides first (below 74rem), before hiding any quick-access icon.
+        // 3) Any quick-access icons that don't fit tuck cleanly into a single overflow menu (`⋮`)
+        //    so no action is ever lost and the rightmost close (×) button is never clipped.
+        let compact_search = width < rem * 56.;
+        if !compact_search && self.search_overlay_open {
+            self.search_overlay_open = false;
+        }
+        let show_wordmark = width >= rem * 74.;
+        let wide = width >= rem * 66.;
+        let show_all_quick = if compact_search { width >= rem * 52. } else { width >= rem * 64. };
+        let show_primary_quick = if compact_search { width >= rem * 47. } else { true };
         let wid = self.window_id;
+
+        let search_box = div()
+            .relative()
+            .flex()
+            .items_center()
+            .flex_shrink(1.)
+            .min_w(px(120.))
+            .when(compact_search && self.search_overlay_open, |d| d.flex_1().max_w(px(640.)))
+            .when(!(compact_search && self.search_overlay_open), |d| d.w(px(640.)))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .h_10()
+                    .items_center()
+                    .pl_4()
+                    .rounded_l_full()
+                    .border_1()
+                    .border_color(p.border)
+                    .bg(if p.dark { rgb(0x121212).into() } else { p.bg })
+                    // a long query scrolls inside the box instead of widening it (#574)
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(Input::new(&self.search).appearance(false).cleanable(true)),
+            )
+            .child(
+                div()
+                    .id("search-btn")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(64.))
+                    .h_10()
+                    .rounded_r_full()
+                    .border_1()
+                    .border_l_0()
+                    .border_color(p.border)
+                    .bg(p.chip)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(p.hover))
+                    .child(icon("search").text_color(p.text))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let q = this.search.read(cx).value().to_string();
+                        this.submit_search(q, window, cx);
+                    })),
+            )
+            .when(!suggestions.is_empty(), |d| {
+                d.child(
+                    deferred(
+                        div()
+                            .id("suggestions")
+                            .when(cfg!(target_os = "linux"), |d| d.occlude())
+                            .absolute()
+                            .top(px(44.))
+                            .left_0()
+                            .right(px(64.))
+                            .py_2()
+                            .rounded_xl()
+                            .bg(p.surface2)
+                            .border_1()
+                            .border_color(p.border)
+                            .shadow_lg()
+                            .children(suggestions.into_iter().enumerate().map(|(i, s)| {
+                                let is_hist = hist.contains(&s);
+                                let s2 = s.clone();
+                                let s3 = s.clone();
+                                div()
+                                    .id(SharedString::from(format!("sug-{i}")))
+                                    .flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .px_4()
+                                    .py_1p5()
+                                    .cursor_pointer()
+                                    .when(sel == Some(i), |d| d.bg(p.hover))
+                                    .hover(move |st| st.bg(p.hover))
+                                    .child(icon(if is_hist { "history" } else { "search" }).size_4().text_color(p.text2))
+                                    // one line, cut with "…", so long queries stay inside the list (#574)
+                                    .child(div().flex_1().min_w_0().truncate().text_color(p.text).font_weight(FontWeight::MEDIUM).child(s))
+                                    .when(is_hist, |d| {
+                                        d.child(
+                                            div()
+                                                .id(SharedString::from(format!("sugx-{i}")))
+                                                .flex_none()
+                                                .text_xs()
+                                                .text_color(p.link)
+                                                .child(t("Remove"))
+                                                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    store::search_history_remove(&s3);
+                                                    let q = this.search.read(cx).value().to_string();
+                                                    this.update_suggestions(q, cx);
+                                                })),
+                                        )
+                                    })
+                                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                                        this.submit_search(s2.clone(), window, cx);
+                                    }))
+                            })),
+                    )
+                    .with_priority(2),
+                )
+            });
+
+        if compact_search && self.search_overlay_open {
+            let bar = div()
+                .id("topbar")
+                .flex()
+                .flex_none()
+                .w_full()
+                .min_w_0()
+                .items_center()
+                .gap_2()
+                .h(px(56.))
+                .pl_3()
+                .bg(if merge_target_for_window(wid).is_some() { p.accent.opacity(0.08) } else { p.bg })
+                .child(
+                    icon_button("search-close", "arrow-left", cx)
+                        .tooltip(|window, cx| Tooltip::new(t("Back")).build(window, cx))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.search_overlay_open = false;
+                            this.show_suggestions = false;
+                            window.focus(&this.focus, cx);
+                            cx.notify();
+                        })),
+                )
+                .child(search_box)
+                .child(drag_gap("drag-r").w_3().flex_none())
+                .child(window_controls(maximized, cx));
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            let bar = super::topbar_drag::wrap(bar, self.search.clone(), window, cx);
+            return bar;
+        }
+
         let bar = div()
             .id("topbar")
             .flex()
@@ -5820,47 +6022,93 @@ impl AppView {
             .child(
                 div()
                     .flex()
+                    .flex_none()
                     .items_center()
-                    .gap_2()
-                    .child(icon_button("menu", "menu", cx).on_click(cx.listener(|this, _, window, cx| {
-                        if this.menu_is_drawer(window) {
-                            this.set_drawer_open(!this.drawer_open, cx);
-                        } else {
-                            this.toggle_sidebar(window, cx);
-                        }
-                    })))
+                    .gap_1()
+                    .child(
+                        icon_button("menu", "menu", cx)
+                            .tooltip(topbar_tip("Toggle sidebar", crate::shortcuts::Action::ToggleSidebar))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if this.menu_is_drawer(window) {
+                                    this.set_drawer_open(!this.drawer_open, cx);
+                                } else {
+                                    this.toggle_sidebar(window, cx);
+                                }
+                            })),
+                    )
                     .child(
                         icon_button("back", "arrow-left", cx)
+                            .tooltip(topbar_tip("Back", crate::shortcuts::Action::NavBack))
                             .when(!can_back, |d| d.opacity(0.35))
                             .on_click(cx.listener(|this, _, window, cx| this.back(window, cx))),
                     )
                     .child(
                         icon_button("forward", "arrow-right", cx)
+                            .tooltip(topbar_tip("Forward", crate::shortcuts::Action::NavForward))
                             .when(!can_forward, |d| d.opacity(0.35))
                             .on_click(cx.listener(|this, _, window, cx| this.forward(window, cx))),
                     )
-                    .when(roomy, |d| {
-                        d.child(icon_button("refresh", "rotate-cw", cx).on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))))
-                            .child(
-                                icon_button("new-tab", "plus", cx)
-                                    .tooltip(|window, cx| Tooltip::new(t("New tab")).build(window, cx))
-                                    .on_click(cx.listener(|this, _, window, cx| this.new_normal_tab(Route::Home, true, window, cx))),
-                            )
-                            .child(
-                                icon_button("new-incognito-tab", "incognito", cx)
-                                    .tooltip(|window, cx| Tooltip::new(t("New incognito tab")).build(window, cx))
-                                    .on_click(cx.listener(|this, _, window, cx| this.new_incognito_tab(Route::Home, true, window, cx))),
-                            )
-                            .child(
-                                icon_button("new-window", "app-window", cx)
-                                    .tooltip(|window, cx| Tooltip::new(t("New window")).build(window, cx))
-                                    .on_click(|_, window, cx| open_new_window_from(Route::Home, false, window, cx)),
-                            )
-                            .child(
-                                icon_button("open-link", "link", cx)
-                                    .tooltip(|window, cx| Tooltip::new(t("Open YouTube link")).build(window, cx))
-                                    .on_click(|_, window, cx| open_link_dialog(window, cx)),
-                            )
+                    .when(show_primary_quick, |d| {
+                        d.child(
+                            icon_button("refresh", "rotate-cw", cx)
+                                .tooltip(topbar_tip("Refresh", crate::shortcuts::Action::Refresh))
+                                .on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))),
+                        )
+                        .child(
+                            icon_button("new-tab", "plus", cx)
+                                .tooltip(topbar_tip("New tab", crate::shortcuts::Action::NewTab))
+                                .on_click(cx.listener(|this, _, window, cx| this.new_normal_tab(Route::Home, true, window, cx))),
+                        )
+                    })
+                    .when(show_all_quick, |d| {
+                        d.child(
+                            icon_button("new-incognito-tab", "incognito", cx)
+                                .tooltip(topbar_tip("New incognito tab", crate::shortcuts::Action::NewIncognitoTab))
+                                .on_click(cx.listener(|this, _, window, cx| this.new_incognito_tab(Route::Home, true, window, cx))),
+                        )
+                        .child(
+                            icon_button("new-window", "app-window", cx)
+                                .tooltip(topbar_tip("New window", crate::shortcuts::Action::NewWindow))
+                                .on_click(|_, window, cx| open_new_window_from(Route::Home, false, window, cx)),
+                        )
+                        .child(
+                            icon_button("open-link", "link", cx)
+                                .tooltip(topbar_tip("Open YouTube link", crate::shortcuts::Action::OpenLink))
+                                .on_click(|_, window, cx| open_link_dialog(window, cx)),
+                        )
+                    })
+                    .when(!show_all_quick, |d| {
+                        let include_primary = !show_primary_quick;
+                        d.child(
+                            icon_button("topbar-more", "ellipsis-vertical", cx)
+                                .tooltip(|window, cx| Tooltip::new(t("More")).build(window, cx))
+                                .on_click(cx.listener(move |_, ev: &ClickEvent, window, cx| {
+                                    let mut items = Vec::new();
+                                    if include_primary {
+                                        items.push(MenuItem::new("rotate-cw", t("Refresh"), |window, cx| {
+                                            if let Some(app) = app_for_window(window, cx) {
+                                                app.update(cx, |a, cx| a.refresh(window, cx));
+                                            }
+                                        }));
+                                        items.push(MenuItem::new("plus", t("New tab"), |window, cx| {
+                                            if let Some(app) = app_for_window(window, cx) {
+                                                app.update(cx, |a, cx| a.new_normal_tab(Route::Home, true, window, cx));
+                                            }
+                                        }));
+                                    }
+                                    items.push(MenuItem::new("incognito", t("New incognito tab"), |window, cx| {
+                                        open_in_incognito_tab(Route::Home, true, window, cx);
+                                    }));
+                                    items.push(MenuItem::new("app-window", t("New window"), |window, cx| {
+                                        open_new_window_from(Route::Home, false, window, cx);
+                                    }));
+                                    items.push(MenuItem::new("link", t("Open YouTube link"), |window, cx| {
+                                        open_link_dialog(window, cx);
+                                    }));
+                                    let pos = point(ev.position().x, ev.position().y.max(px(52.)));
+                                    open_menu(pos, items, window, cx);
+                                })),
+                        )
                     })
                     .child(
                         div()
@@ -5868,127 +6116,38 @@ impl AppView {
                             .flex()
                             .items_center()
                             .gap_1()
-                            .ml_2()
+                            .ml_1p5()
                             .cursor_pointer()
                             .on_click(Self::open_route_click(Route::Home, cx))
                             .on_aux_click(Self::middle_click_new_tab(Route::Home, cx))
                             .child(crate::ui::logo(px(28.)))
-                            .when(wide, |d| d.child(crate::ui::wordmark(cx))),
+                            .when(show_wordmark, |d| d.child(crate::ui::wordmark(cx))),
                     ),
             )
             // Native caption hit testing must leave the controls clickable.
             .child(drag_gap("drag-l").flex_1().min_w(px(8.)))
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .items_center()
-                    // YouTube-width search box that gives way on narrow windows
-                    .flex_shrink(1.)
-                    .min_w(px(120.))
-                    .w(px(640.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .h_10()
-                            .items_center()
-                            .pl_4()
-                            .rounded_l_full()
-                            .border_1()
-                            .border_color(p.border)
-                            .bg(if p.dark { rgb(0x121212).into() } else { p.bg })
-                            // a long query scrolls inside the box instead of widening it (#574)
-                            .min_w_0()
-                            .overflow_hidden()
-                            .child(Input::new(&self.search).appearance(false).cleanable(true)),
-                    )
-                    .child(
-                        div()
-                            .id("search-btn")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(px(64.))
-                            .h_10()
-                            .rounded_r_full()
-                            .border_1()
-                            .border_l_0()
-                            .border_color(p.border)
-                            .bg(p.chip)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(p.hover))
-                            .child(icon("search").text_color(p.text))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let q = this.search.read(cx).value().to_string();
-                                this.submit_search(q, window, cx);
-                            })),
-                    )
-                    .when(!suggestions.is_empty(), |d| {
-                        d.child(
-                            deferred(
-                                div()
-                                    .id("suggestions")
-                                    .when(cfg!(target_os = "linux"), |d| d.occlude())
-                                    .absolute()
-                                    .top(px(44.))
-                                    .left_0()
-                                    .right(px(64.))
-                                    .py_2()
-                                    .rounded_xl()
-                                    .bg(p.surface2)
-                                    .border_1()
-                                    .border_color(p.border)
-                                    .shadow_lg()
-                                    .children(suggestions.into_iter().enumerate().map(|(i, s)| {
-                                        let is_hist = hist.contains(&s);
-                                        let s2 = s.clone();
-                                        let s3 = s.clone();
-                                        div()
-                                            .id(SharedString::from(format!("sug-{i}")))
-                                            .flex()
-                                            .items_center()
-                                            .gap_3()
-                                            .px_4()
-                                            .py_1p5()
-                                            .cursor_pointer()
-                                            .when(sel == Some(i), |d| d.bg(p.hover))
-                                            .hover(move |st| st.bg(p.hover))
-                                            .child(icon(if is_hist { "history" } else { "search" }).size_4().text_color(p.text2))
-                                            // one line, cut with "…", so long queries stay inside the list (#574)
-                                            .child(div().flex_1().min_w_0().truncate().text_color(p.text).font_weight(FontWeight::MEDIUM).child(s))
-                                            .when(is_hist, |d| {
-                                                d.child(
-                                                    div()
-                                                        .id(SharedString::from(format!("sugx-{i}")))
-                                                        .flex_none()
-                                                        .text_xs()
-                                                        .text_color(p.link)
-                                                        .child(t("Remove"))
-                                                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                                                            cx.stop_propagation();
-                                                            store::search_history_remove(&s3);
-                                                            let q = this.search.read(cx).value().to_string();
-                                                            this.update_suggestions(q, cx);
-                                                        })),
-                                                )
-                                            })
-                                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
-                                                this.submit_search(s2.clone(), window, cx);
-                                            }))
-                                    })),
-                            )
-                            .with_priority(2),
-                        )
-                    }),
-            )
-            .child(drag_gap("drag-r").flex_1().min_w(px(8.)))
+            .when(!compact_search, |d| {
+                d.child(search_box)
+                    .child(drag_gap("drag-r").flex_1().min_w(px(8.)))
+            })
             .child(
                 div()
                     .flex()
                     .flex_none()
                     .items_center()
                     .gap_1()
+                    .when(compact_search, |d| {
+                        d.child(
+                            icon_button("search-open", "search", cx)
+                                .tooltip(topbar_tip("Search", crate::shortcuts::Action::FocusSearch))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.search_overlay_open = true;
+                                    let fh = this.search.read(cx).focus_handle(cx);
+                                    window.focus(&fh, cx);
+                                    cx.notify();
+                                })),
+                        )
+                    })
                     .when(crate::offline::is_network_offline(), |d| {
                         let warn_color: Hsla = rgb(0xef4444).into();
                         let off_enabled = store::settings_snapshot().offline_enabled;
@@ -6132,7 +6291,11 @@ impl AppView {
                                 open_menu(pos, items, window, cx);
                             }))
                     })
-                    .child(icon_button("settings", "settings", cx).on_click(cx.listener(|this, _, window, cx| this.go(Route::Settings, window, cx))))
+                    .child(
+                        icon_button("settings", "settings", cx)
+                            .tooltip(topbar_tip("Open settings", crate::shortcuts::Action::OpenSettings))
+                            .on_click(cx.listener(|this, _, window, cx| this.go(Route::Settings, window, cx))),
+                    )
                     .child(self.account_button(!wide, cx))
                     .child(drag_gap("drag-c").w_3())
                     .child(window_controls(maximized, cx)),
@@ -8172,6 +8335,20 @@ pub fn restore_window(window: &mut Window) {
                 // queueing a second SW_RESTORE that would un-maximize the window.
                 unsafe { ShowWindow(w.hwnd.get(), SW_RESTORE) };
             }
+    }
+}
+
+/// Tooltip for a top-bar button showing its localized label and active shortcut key.
+fn topbar_tip(label: &'static str, action: crate::shortcuts::Action) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |window, cx| {
+        let s = store::settings_snapshot();
+        let key = crate::shortcuts::display_for(&s.shortcuts, action);
+        let text = if key.is_empty() {
+            t(label).to_string()
+        } else {
+            format!("{} ({key})", t(label))
+        };
+        Tooltip::new(text).build(window, cx)
     }
 }
 
