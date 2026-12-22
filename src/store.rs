@@ -316,7 +316,7 @@ impl Default for Settings {
             theme: "dark".into(),
             app_language: AppLanguage::default(),
             accent: 0xff0033,
-            start_page: "home".into(),
+            start_page: "last".into(),
             minimize_to_tray: false,
             grid_columns: 0,
             up_next_thumbnail_width: DEFAULT_UP_NEXT_THUMBNAIL_WIDTH,
@@ -399,7 +399,7 @@ impl Default for Settings {
             feed_include_live: true,
             subscription_filter: SubscriptionFilter::All,
             feed_group_by_day: true,
-            show_player_title: false,
+            show_player_title: true,
             eq_preset: "flat".into(),
             normalize_volume: false,
             always_show_tab_bar: false,
@@ -409,7 +409,7 @@ impl Default for Settings {
                 .unwrap_or_default(),
             offline_enabled: true,
             offline_dir: data_dir().join("offline").to_string_lossy().into_owned(),
-            offline_quality: "high".into(),
+            offline_quality: "medium".into(),
             offline_warn_percent: 80,
             offline_lock_percent: 95,
             favorite_channels: Vec::new(),
@@ -1983,6 +1983,17 @@ mod settings_tests {
         let fluid = Settings { animations: "fluid".into(), ..old };
         let restored = settings_from_value(serde_json::to_value(fluid).unwrap());
         assert_eq!(restored.animations, "fluid");
+    }
+
+    #[test]
+    fn default_user_preferences_match_expected_values() {
+        let s = settings_from_value(serde_json::json!({}));
+        assert_eq!(s.start_page, "last");
+        assert!(!s.always_show_tab_bar);
+        assert!(s.miniplayer_while_scrolling);
+        assert!(s.show_player_title);
+        assert!(s.offline_enabled);
+        assert_eq!(s.offline_quality, "medium");
     }
 
     #[test]

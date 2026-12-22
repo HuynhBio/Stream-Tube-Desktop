@@ -73,7 +73,12 @@ impl SettingsPage {
             ("ffmpeg", s.ffmpeg_path.clone(), "ffmpeg (from PATH)", |s, v| s.ffmpeg_path = v),
             ("proxy", s.proxy.clone(), "e.g. socks5://127.0.0.1:9050 or http://host:port", |s, v| s.proxy = v),
             ("external", s.external_player.clone(), "Automatic", |s, v| s.external_player = v),
-            ("download_dir", s.download_dir.clone(), "Download folder", |s, v| s.download_dir = v),
+            ("download_dir", s.download_dir.clone(), "Download folder", |s, v| {
+                s.download_dir = v;
+                if !s.download_dir.is_empty() {
+                    s.download_dir_chosen = true;
+                }
+            }),
             ("download_name", s.download_name.clone(), "{title} [{id}]", |s, v| s.download_name = v),
             ("captions_lang", s.captions_lang.clone(), "en", |s, v| s.captions_lang = v),
             ("sb_min", format!("{}", s.sb_min_duration), "0", |s, v| s.sb_min_duration = v.parse().unwrap_or(0.0)),
@@ -2167,10 +2172,82 @@ impl SettingsPage {
         let portable = store::is_portable();
         let qualities: Vec<(String, &'static str)> = crate::offline::QUALITIES.iter().map(|&(k, l)| (k.to_string(), l)).collect();
 
+        let dl_input = self.input("download_dir");
+        let dl_dir_open = if s.download_dir.trim().is_empty() {
+            dirs::download_dir()
+                .map(|d| d.join("Stream Tube").to_string_lossy().into_owned())
+                .unwrap_or_else(|| ".".into())
+        } else {
+            s.download_dir.clone()
+        };
+
         let dl_group = group(
             "Downloads",
             |c, cx| {
-                c.child(row("Download folder", "", text_field(&self.input("download_dir"), 360., cx), cx))
+                let p = pal(cx);
+                let dl_input_pick = dl_input.clone();
+                c.child(stacked_row(
+                    "Download folder",
+                    "",
+                    div()
+                        .flex()
+                        .items_center()
+                        .flex_wrap()
+                        .gap_2()
+                        .w_full()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(220.))
+                                .px_3()
+                                .py_1()
+                                .rounded_lg()
+                                .border_1()
+                                .border_color(p.border)
+                                .bg(p.bg)
+                                .child(Input::new(&dl_input).appearance(false)),
+                        )
+                        .child(
+                            pill("dl-dir-choose", Some("folder-cog"), "Change folder", cx)
+                                .flex_none()
+                                .on_click(move |_, window, cx| {
+                                    let win_handle = window.window_handle();
+                                    let input = dl_input_pick.clone();
+                                    let rx = cx.prompt_for_paths(PathPromptOptions {
+                                        files: false,
+                                        directories: true,
+                                        multiple: false,
+                                        prompt: Some(t("Download folder").into()),
+                                    });
+                                    cx.spawn(async move |cx| {
+                                        if let Ok(Ok(Some(paths))) = rx.await
+                                            && let Some(d) = paths.into_iter().next()
+                                        {
+                                            let chosen = d.to_string_lossy().into_owned();
+                                            store::update_settings(|s| {
+                                                s.download_dir = chosen.clone();
+                                                s.download_dir_chosen = true;
+                                            });
+                                            let _ = win_handle.update(cx, |_, window, cx| {
+                                                input.update(cx, |i, cx| i.set_value(chosen, window, cx));
+                                                toast(cx, t("Saved"));
+                                                cx.refresh_windows();
+                                            });
+                                        }
+                                    })
+                                    .detach();
+                                }),
+                        )
+                        .child(
+                            pill("dl-dir-open", Some("folder-open"), "Open folder", cx)
+                                .flex_none()
+                                .on_click(move |_, _, _| {
+                                    let _ = std::fs::create_dir_all(&dl_dir_open);
+                                    let _ = open::that(&dl_dir_open);
+                                }),
+                        ),
+                    cx,
+                ))
                     .child(row("File name", "Use {title}, {channel} and {id}. Leave empty for the default", text_field(&self.input("download_name"), 360., cx), cx))
                     .child(row(
                         "Default format",
