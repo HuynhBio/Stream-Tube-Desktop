@@ -147,6 +147,46 @@ fn recently_uploaded() -> anyhow::Result<Vec<Item>> {
         .collect())
 }
 
+/// Deduplication key for Home feed items across initial loads and continuation pages.
+fn item_dedup_key(item: &Item) -> Option<(u8, String)> {
+    match item {
+        Item::Video(v) if !v.id.is_empty() => Some((0, v.id.clone())),
+        Item::Channel(c) if !c.id.is_empty() => Some((1, c.id.clone())),
+        Item::Playlist(p) if !p.id.is_empty() => Some((2, p.id.clone())),
+        _ => None,
+    }
+}
+
+fn dedup_items(items: Vec<Item>) -> Vec<Item> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        if let Some(key) = item_dedup_key(&item) {
+            if seen.insert(key) {
+                out.push(item);
+            }
+        } else {
+            out.push(item);
+        }
+    }
+    out
+}
+
+fn extend_unique_items(target: &mut Vec<Item>, incoming: Vec<Item>) -> usize {
+    let mut seen: std::collections::HashSet<(u8, String)> = target.iter().filter_map(item_dedup_key).collect();
+    let before = target.len();
+    for item in incoming {
+        if let Some(key) = item_dedup_key(&item) {
+            if seen.insert(key) {
+                target.push(item);
+            }
+        } else {
+            target.push(item);
+        }
+    }
+    target.len() - before
+}
+
 /// Only the first home load of a session starts from the cache.
 static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -299,7 +339,7 @@ impl HomePage {
         let mut from_cache = false;
         if chip == 0 && !crate::incognito::active() && !STARTED.swap(true, std::sync::atomic::Ordering::SeqCst)
             && let Some(items) = cached_home() {
-                self.items = Load::Ready(Arc::new(items));
+                self.items = Load::Ready(Arc::new(dedup_items(items)));
                 from_cache = true;
             }
         let shown_at = std::time::Instant::now();
@@ -415,6 +455,7 @@ impl HomePage {
                 crate::perf::mark("home feed fetched");
                 match res {
                     Ok((items, cont)) => {
+                        let items = dedup_items(items);
                         if chip == 0 && !items.is_empty() {
                             save_home(&items);
                         }
@@ -444,6 +485,7 @@ impl HomePage {
             return;
         };
         let serial = self.serial;
+        let prev_tok = tok.clone();
         cx.spawn(async move |this, cx| {
             let res = blocking(move || {
                 if let Some(t) = tok.strip_prefix(WEB) {
@@ -473,10 +515,16 @@ impl HomePage {
                 }
                 this.loading_more = false;
                 if let Ok(p) = res {
-                    if let Some(items) = this.items.ready_mut() {
-                        Arc::make_mut(items).extend(p.items);
-                    }
-                    this.continuation = p.continuation;
+                    let added = if let Some(items) = this.items.ready_mut() {
+                        extend_unique_items(Arc::make_mut(items), p.items)
+                    } else {
+                        0
+                    };
+                    this.continuation = if added == 0 && p.continuation.as_deref() == Some(prev_tok.as_str()) {
+                        None
+                    } else {
+                        p.continuation
+                    };
                 } else {
                     this.continuation = None;
                 }
@@ -694,5 +742,38 @@ impl Render for HomePage {
             .flex_col()
             .child(chip_row("home-chips", &self.chip_scroll, chips, cx.entity_id(), cx).py_3().bg(p.bg))
             .child(scroll_viewport("home-scroll", &self.scroll, body, window, cx))
+    }
+}
+
+#[cfg(test)]
+mod dedup_tests {
+    use super::{dedup_items, extend_unique_items};
+    use crate::api::types::{ChannelItem, Item, VideoItem};
+
+    fn vid(id: &str) -> Item {
+        Item::Video(VideoItem { id: id.to_string(), ..Default::default() })
+    }
+
+    #[test]
+    fn dedup_and_extend_remove_duplicate_videos_across_pages() {
+        let mut items = dedup_items(vec![
+            vid("a"),
+            vid("b"),
+            vid("a"),
+            Item::Channel(ChannelItem { id: "UC1".into(), ..Default::default() }),
+            Item::Channel(ChannelItem { id: "UC1".into(), ..Default::default() }),
+        ]);
+        assert_eq!(items.len(), 3);
+        let added = extend_unique_items(&mut items, vec![vid("b"), vid("c"), vid("c"), vid("d")]);
+        assert_eq!(added, 2);
+        let ids: Vec<&str> = items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Video(v) => Some(v.id.as_str()),
+                Item::Channel(c) => Some(c.id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids, vec!["a", "b", "UC1", "c", "d"]);
     }
 }

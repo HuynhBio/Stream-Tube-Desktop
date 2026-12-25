@@ -152,6 +152,7 @@ struct Fns {
     rc_update: unsafe extern "C" fn(*mut mpv_render_context) -> u64,
     rc_get_info: unsafe extern "C" fn(*mut mpv_render_context, mpv_render_param) -> c_int,
     rc_render: unsafe extern "C" fn(*mut mpv_render_context, *mut mpv_render_param) -> c_int,
+    rc_report_swap: Option<unsafe extern "C" fn(*mut mpv_render_context)>,
     rc_free: unsafe extern "C" fn(*mut mpv_render_context),
     client_api_version: unsafe extern "C" fn() -> c_ulong,
 }
@@ -273,6 +274,10 @@ fn open_library(candidates: impl IntoIterator<Item = PathBuf>) -> Result<(Librar
                         rc_update: sym!("mpv_render_context_update"),
                         rc_get_info: sym!("mpv_render_context_get_info"),
                         rc_render: sym!("mpv_render_context_render"),
+                        rc_report_swap: l
+                            .get::<unsafe extern "C" fn(*mut mpv_render_context)>(b"mpv_render_context_report_swap\0")
+                            .ok()
+                            .map(|s| *s),
                         rc_free: sym!("mpv_render_context_free"),
                         client_api_version: sym!("mpv_client_api_version"),
                     };
@@ -449,9 +454,12 @@ const OBSERVED: &[(&str, c_int)] = &[
     ("mute", MPV_FORMAT_FLAG),
     ("dwidth", MPV_FORMAT_DOUBLE),
     ("dheight", MPV_FORMAT_DOUBLE),
+    ("video-params/rotate", MPV_FORMAT_DOUBLE),
     ("container-fps", MPV_FORMAT_DOUBLE),
     ("core-idle", MPV_FORMAT_FLAG),
     ("sub-text", MPV_FORMAT_STRING),
+    ("audio-device-list", MPV_FORMAT_STRING),
+    ("current-ao", MPV_FORMAT_STRING),
 ];
 
 #[cfg(windows)]
@@ -491,6 +499,9 @@ struct RenderShared {
     presented_frames: AtomicU64,
     stop: AtomicBool,
     force: AtomicBool,
+    /// Caps software render rate to ~60Hz during high-speed (>1.05x) playback
+    /// so 60fps videos at 2x-4x don't choke CPU/GPU rendering 120-240 frames/s.
+    pace_high_speed: AtomicBool,
 }
 
 pub struct Mpv {
@@ -541,6 +552,7 @@ impl Mpv {
                 presented_frames: AtomicU64::new(0),
                 stop: AtomicBool::new(false),
                 force: AtomicBool::new(false),
+                pace_high_speed: AtomicBool::new(false),
             });
             // render context
             let api = CString::new("sw")?;
@@ -630,7 +642,11 @@ impl Mpv {
                 let (_, f) = lib().unwrap();
                 let mut buf: Vec<Block> = Vec::new();
                 let mut last_size = (0u32, 0u32);
+                let mut last_render = std::time::Instant::now()
+                    .checked_sub(std::time::Duration::from_secs(1))
+                    .unwrap_or_else(std::time::Instant::now);
                 let fmt = CString::new("bgr0").unwrap();
+                const HIGH_SPEED_INTERVAL: std::time::Duration = std::time::Duration::from_micros(15_500);
                 loop {
                     {
                         let mut w = r.wake.lock();
@@ -641,6 +657,17 @@ impl Mpv {
                     }
                     if r.stop.load(Ordering::Relaxed) {
                         break;
+                    }
+                    if !r.force.load(Ordering::Relaxed) && r.pace_high_speed.load(Ordering::Relaxed) {
+                        let elapsed = last_render.elapsed();
+                        if elapsed < HIGH_SPEED_INTERVAL {
+                            let mut w = r.wake.lock();
+                            let _ = r.cv.wait_for(&mut w, HIGH_SPEED_INTERVAL - elapsed);
+                            *w = false;
+                            if r.stop.load(Ordering::Relaxed) {
+                                break;
+                            }
+                        }
                     }
                     let flags = (f.rc_update)(rc_ptr.0);
                     let forced = r.force.swap(false, Ordering::Relaxed);
@@ -681,6 +708,10 @@ impl Mpv {
                     if rc < 0 {
                         continue;
                     }
+                    if let Some(report_swap) = f.rc_report_swap {
+                        report_swap(rc_ptr.0);
+                    }
+                    last_render = std::time::Instant::now();
                     // one pass: copy each pixel out with its padding byte set to opaque
                     // (the buffer is 64-byte aligned, so reading it as u32 is fine)
                     let src = std::slice::from_raw_parts(buf.as_ptr() as *const u32, bytes / 4);
@@ -736,6 +767,11 @@ impl Mpv {
         let mut w = self.render.wake.lock();
         *w = true;
         self.render.cv.notify_one();
+    }
+
+    /// Enables or disables ~60Hz frame pacing in the render thread (used during >1x playback).
+    pub fn set_high_speed_pacing(&self, enabled: bool) {
+        self.render.pace_high_speed.store(enabled, Ordering::Relaxed);
     }
 
     pub fn presented_frames(&self) -> u64 {

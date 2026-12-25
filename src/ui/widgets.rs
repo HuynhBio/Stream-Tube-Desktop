@@ -725,7 +725,17 @@ fn render_rich_text(
     };
     let view = gpui_kit::base::TextView::markdown(id, md)
         .selectable(true)
-        .on_link_click(|url, _, window, cx| open_link(url, window, cx));
+        .on_link_click(|url, event, window, cx| {
+            // Right-clicking a link opens the context menu and must not also open the link (#662).
+            let allow = match event {
+                ClickEvent::Mouse(click) => matches!(click.up.button, MouseButton::Left | MouseButton::Middle),
+                ClickEvent::Keyboard(_) => true,
+                ClickEvent::Touch(click) => !click.long_press,
+            };
+            if allow {
+                open_link(url, window, cx);
+            }
+        });
     let copy_text = text;
     div()
         .w_full()
@@ -845,6 +855,9 @@ pub fn comment_body(id: impl Into<SharedString>, c: &crate::api::types::Comment,
                                     OPEN_COMMENTS.with(|o| {
                                         let mut o = o.borrow_mut();
                                         if !o.remove(&toggle_id) {
+                                            if o.len() >= 512 {
+                                                o.clear();
+                                            }
                                             o.insert(toggle_id.clone());
                                         }
                                     });

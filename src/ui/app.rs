@@ -360,6 +360,7 @@ fn open_window_with_tab(
             appears_transparent: true,
             ..Default::default()
         }),
+        window_decorations: Some(WindowDecorations::Client),
         window_min_size: Some(size(px(720.), px(480.))),
         inactive_frame_interval: None,
         low_power_frame_interval: None,
@@ -1124,13 +1125,19 @@ pub fn has_autoplay_next(cx: &App) -> bool {
 }
 
 fn next_video_route(p: &Entity<Player>, cx: &mut App) -> Option<Route> {
-    let (pos, len) = {
+    let (pos, len, loop_queue) = {
         let pl = p.read(cx);
-        (pl.queue_pos, pl.queue.len())
+        (pl.queue_pos, pl.queue.len(), pl.loop_queue)
     };
-    if let Some(i) = pos.filter(|i| i + 1 < len) {
-        p.update(cx, |p, cx| p.play_queue_index(i + 1, cx));
-        return None;
+    if let Some(i) = pos {
+        if i + 1 < len {
+            p.update(cx, |p, cx| p.play_queue_index(i + 1, cx));
+            return None;
+        }
+        if loop_queue && len > 0 {
+            p.update(cx, |p, cx| p.play_queue_index(0, cx));
+            return None;
+        }
     }
     p.read(cx)
         .autoplay_next
@@ -3870,15 +3877,15 @@ impl AppView {
             self.stop_shared_video(cx);
         }
         // park the shown tab
-        let had_own_player = self.tabs[self.active_tab].player.is_some();
+        let outgoing_player = self.tabs[self.active_tab].player.clone();
         let cur = &mut self.tabs[self.active_tab];
         cur.route = self.route.clone();
         cur.page = Some(self.page.clone());
         cur.history = std::mem::take(&mut self.history);
         cur.forward = std::mem::take(&mut self.forward);
         if self.independent_tab_playback {
-            if had_own_player {
-                player(cx).update(cx, |p, cx| {
+            if let Some(tab_pl) = outgoing_player.as_ref() {
+                tab_pl.update(cx, |p, cx| {
                     p.end_boost();
                     p.set_foreground(false, cx);
                 });
@@ -3888,7 +3895,8 @@ impl AppView {
         }
         if let Route::Watch { id, .. } = &cur.route {
             let id = id.clone();
-            let pl = player(cx).read(cx);
+            let pl_ref = outgoing_player.as_ref().unwrap_or(&self.window_player);
+            let pl = pl_ref.read(cx);
             cur.playback = pl.video.as_ref().filter(|v| v.id == id).map(|v| (v.id.clone(), pl.queue.clone(), pl.queue_pos, pl.time));
         }
         // a tab that left its watch page keeps the video it owned, so closing
@@ -4668,7 +4676,7 @@ impl AppView {
             .flex_none()
             .items_center()
             .gap_1()
-            .h(px(TAB_BAR_HEIGHT))
+            .h(rems(TAB_BAR_HEIGHT / 16.0))
             .px_3()
             .bg(if merge_insert.is_some() { p.accent.opacity(0.10) } else { p.bg })
             .border_b_1()
@@ -4692,7 +4700,7 @@ impl AppView {
             div()
                 .flex_none()
                 .w(px(3.))
-                .h(px(26.))
+                .h(rems(1.625))
                 .rounded_full()
                 .bg(p.accent)
         };
@@ -4717,10 +4725,10 @@ impl AppView {
                     .flex_none()
                     .items_center()
                     .gap_2()
-                    .h(px(30.))
+                    .h(rems(1.875))
                     .pl_3()
                     .pr_1()
-                    .w(if pinned { px(160.) } else { px(200.) })
+                    .w(if pinned { rems(10.) } else { rems(12.5) })
                     .rounded_lg()
                     .cursor_pointer()
                     .when(is_being_dragged, |d| d.opacity(0.35))
@@ -5881,9 +5889,9 @@ impl AppView {
             .flex()
             .items_center()
             .flex_shrink(1.)
-            .min_w(px(120.))
-            .when(compact_search && self.search_overlay_open, |d| d.flex_1().max_w(px(640.)))
-            .when(!(compact_search && self.search_overlay_open), |d| d.w(px(640.)))
+            .min_w(rems(7.5))
+            .when(compact_search && self.search_overlay_open, |d| d.flex_1().max_w(rems(40.)))
+            .when(!(compact_search && self.search_overlay_open), |d| d.w(rems(40.)))
             .child(
                 div()
                     .flex()
@@ -5906,7 +5914,7 @@ impl AppView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .w(px(64.))
+                    .w(rems(4.))
                     .h_10()
                     .rounded_r_full()
                     .border_1()
@@ -5928,9 +5936,9 @@ impl AppView {
                             .id("suggestions")
                             .when(cfg!(target_os = "linux"), |d| d.occlude())
                             .absolute()
-                            .top(px(44.))
+                            .top(rems(2.75))
                             .left_0()
-                            .right(px(64.))
+                            .right(rems(4.))
                             .py_2()
                             .rounded_xl()
                             .bg(p.surface2)
@@ -5979,6 +5987,9 @@ impl AppView {
                 )
             });
 
+        let show_win_controls = !cfg!(target_os = "linux")
+            || matches!(window.window_decorations(), Decorations::Client { .. });
+
         if compact_search && self.search_overlay_open {
             let bar = div()
                 .id("topbar")
@@ -5988,7 +5999,7 @@ impl AppView {
                 .min_w_0()
                 .items_center()
                 .gap_2()
-                .h(px(56.))
+                .h(rems(3.5))
                 .pl_3()
                 .bg(if merge_target_for_window(wid).is_some() { p.accent.opacity(0.08) } else { p.bg })
                 .child(
@@ -6003,7 +6014,7 @@ impl AppView {
                 )
                 .child(search_box)
                 .child(drag_gap("drag-r").w_3().flex_none())
-                .child(window_controls(maximized, cx));
+                .when(show_win_controls, |d| d.child(window_controls(maximized, cx)));
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             let bar = super::topbar_drag::wrap(bar, self.search.clone(), window, cx);
             return bar;
@@ -6016,7 +6027,7 @@ impl AppView {
             .w_full()
             .min_w_0()
             .items_center()
-            .h(px(56.))
+            .h(rems(3.5))
             .pl_4()
             .bg(if merge_target_for_window(wid).is_some() { p.accent.opacity(0.08) } else { p.bg })
             .child(
@@ -6120,7 +6131,7 @@ impl AppView {
                             .cursor_pointer()
                             .on_click(Self::open_route_click(Route::Home, cx))
                             .on_aux_click(Self::middle_click_new_tab(Route::Home, cx))
-                            .child(crate::ui::logo(px(28.)))
+                            .child(crate::ui::logo(rem * 1.75))
                             .when(show_wordmark, |d| d.child(crate::ui::wordmark(cx))),
                     ),
             )
@@ -6298,7 +6309,7 @@ impl AppView {
                     )
                     .child(self.account_button(!wide, cx))
                     .child(drag_gap("drag-c").w_3())
-                    .child(window_controls(maximized, cx)),
+                    .when(show_win_controls, |d| d.child(window_controls(maximized, cx))),
             );
         // On narrow windows the drag gaps shrink to a few pixels, so the controls
         // and search field move the window too.
@@ -6514,11 +6525,14 @@ impl AppView {
     }
 
     /// The full menu, or the compact rail of the main destinations.
-    fn render_sidebar(&mut self, full: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_sidebar(&mut self, full: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
         let route = self.route.clone();
         let s = store::settings_snapshot();
         let incognito = crate::incognito::active();
+        let rem_scale = (f32::from(window.rem_size()) / 16.0).max(0.5);
+        let collapsed_w = COLLAPSED_SIDEBAR_WIDTH * rem_scale;
+        let expanded_w = EXPANDED_SIDEBAR_WIDTH * rem_scale;
         if !full {
             let (any_live, any_new) = if incognito {
                 (false, false)
@@ -6529,7 +6543,7 @@ impl AppView {
                     data.statuses.values().any(|st| st.has_new()),
                 )
             };
-            // compact rail
+            // compact rail (with tooltips so truncated labels in any locale stay readable, #NEW-03)
             let rail = |id: &'static str, ic: &'static str, label: &'static str, r: Route, active: bool, dot: Option<Hsla>, cx: &mut Context<Self>| {
                 Self::bind_sidebar_nav(
                     div()
@@ -6545,6 +6559,7 @@ impl AppView {
                         .cursor_pointer()
                         .when(active, |d| d.bg(p.chip))
                         .hover(move |s| s.bg(p.hover))
+                        .tooltip(move |window, cx| Tooltip::new(t(label)).build(window, cx))
                         .child(
                             div()
                                 .relative()
@@ -6561,7 +6576,7 @@ impl AppView {
                                     )
                                 }),
                         )
-                        .child(div().w_full().truncate().text_center().text_size(px(10.)).text_color(p.text).child(t(label))),
+                        .child(div().w_full().truncate().text_center().text_size(rems(0.625)).text_color(p.text).child(t(label))),
                     r,
                     None,
                     cx,
@@ -6579,7 +6594,7 @@ impl AppView {
                 .flex_col()
                 .flex_none()
                 .gap_1()
-                .w(px(COLLAPSED_SIDEBAR_WIDTH))
+                .w(px(collapsed_w))
                 .px_1()
                 .pt_1()
                 .child(rail("r-home", "house", "Home", Route::Home, route == Route::Home, None, cx))
@@ -6601,14 +6616,14 @@ impl AppView {
                 .items_center()
                 .gap_5()
                 .px_3()
-                .h(px(38.))
+                .h(rems(2.375))
                 .rounded_lg()
                 .cursor_pointer()
                 .text_sm()
                 .text_color(p.text)
                 .when(active, |d| d.bg(p.chip).font_weight(FontWeight::MEDIUM))
                 .hover(move |s| s.bg(p.hover))
-                .child(div().flex().flex_none().items_center().justify_center().size(px(24.)).child(lead))
+                .child(div().flex().flex_none().items_center().justify_center().size(rems(1.5)).child(lead))
                 .child(div().flex_1().min_w_0().truncate().child(label))
         };
         let ic = |name: &str, active: bool| -> AnyElement {
@@ -6637,7 +6652,7 @@ impl AppView {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(EXPANDED_SIDEBAR_WIDTH))
+            .w(px(expanded_w))
             .h_full()
             .px_2()
             .pt_1()
@@ -6648,7 +6663,7 @@ impl AppView {
             .child(entry("s-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx))
             .child(sep())
             .child(Self::bind_sidebar_nav(
-                heading("You").id("s-you").cursor_pointer().rounded_lg().h(px(38.)).hover(move |s| s.bg(p.hover)).child(icon("chevron-right").size_4().text_color(p.text)),
+                heading("You").id("s-you").cursor_pointer().rounded_lg().h(rems(2.375)).hover(move |s| s.bg(p.hover)).child(icon("chevron-right").size_4().text_color(p.text)),
                 Route::Library,
                 None,
                 cx,
@@ -6974,9 +6989,12 @@ impl AppView {
             })
             .detach();
 
+        let rem_scale = (f32::from(window.rem_size()) / 16.0).max(0.5);
+        let collapsed_w = COLLAPSED_SIDEBAR_WIDTH * rem_scale;
+        let expanded_w = EXPANDED_SIDEBAR_WIDTH * rem_scale;
         let sidebar_ms = crate::ui::motion::sidebar_ms();
-        let from = self.sidebar_width.get().clamp(COLLAPSED_SIDEBAR_WIDTH, EXPANDED_SIDEBAR_WIDTH);
-        let to = if open { EXPANDED_SIDEBAR_WIDTH } else { COLLAPSED_SIDEBAR_WIDTH };
+        let from = self.sidebar_width.get().clamp(collapsed_w, expanded_w);
+        let to = if open { expanded_w } else { collapsed_w };
         self.sidebar_anim_from = from;
         self.sidebar_anim_to = to;
         self.sidebar_anim_gen = self.sidebar_anim_gen.wrapping_add(1);
@@ -6984,7 +7002,7 @@ impl AppView {
 
         // Pre-set the page's final content width once so video grids snap cleanly
         // to their final column count instead of reflowing 15 times mid-slide.
-        let target_content_w = (window.viewport_size().width - px(to) - px(48.)).max(px(0.));
+        let target_content_w = (window.viewport_size().width - px(to) - window.rem_size() * 3.0).max(px(0.));
         if cx.global::<UiState>().content_width != target_content_w {
             cx.global_mut::<UiState>().content_width = target_content_w;
             gpui_kit::App::notify(cx, self.page.entity_id());
@@ -6992,7 +7010,7 @@ impl AppView {
 
         if self.sidebar_animating {
             let anim_gen = self.sidebar_anim_gen;
-            let span = (EXPANDED_SIDEBAR_WIDTH - COLLAPSED_SIDEBAR_WIDTH).max(1.0);
+            let span = (expanded_w - collapsed_w).max(1.0);
             let frac = ((to - from).abs() / span).clamp(0.25, 1.0);
             let dur_ms = (sidebar_ms as f32 * frac) as u64 + 16;
             cx.spawn(async move |this, cx| {
@@ -7014,23 +7032,26 @@ impl AppView {
 
     /// Renders the persistent sidebar, smoothly animating width and cross-fading
     /// between the compact rail and full guide during a toggle.
-    fn render_animated_sidebar(&mut self, full: bool, cx: &mut Context<Self>) -> AnyElement {
-        let target_w = if full { EXPANDED_SIDEBAR_WIDTH } else { COLLAPSED_SIDEBAR_WIDTH };
+    fn render_animated_sidebar(&mut self, full: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let rem_scale = (f32::from(window.rem_size()) / 16.0).max(0.5);
+        let collapsed_w = COLLAPSED_SIDEBAR_WIDTH * rem_scale;
+        let expanded_w = EXPANDED_SIDEBAR_WIDTH * rem_scale;
+        let target_w = if full { expanded_w } else { collapsed_w };
         let sidebar_ms = crate::ui::motion::sidebar_ms();
         if !self.sidebar_animating || sidebar_ms == 0 {
             self.sidebar_animating = false;
             self.sidebar_width.set(target_w);
-            return self.render_sidebar(full, cx);
+            return self.render_sidebar(full, window, cx);
         }
         let from = self.sidebar_anim_from;
         let to = self.sidebar_anim_to;
         let anim_gen = self.sidebar_anim_gen;
-        let span = (EXPANDED_SIDEBAR_WIDTH - COLLAPSED_SIDEBAR_WIDTH).max(1.0);
+        let span = (expanded_w - collapsed_w).max(1.0);
         let frac = ((to - from).abs() / span).clamp(0.25, 1.0);
         let dur = std::time::Duration::from_millis((sidebar_ms as f32 * frac) as u64);
         let width_cell = self.sidebar_width.clone();
-        let rail = self.render_sidebar(false, cx);
-        let expanded = self.render_sidebar(true, cx);
+        let rail = self.render_sidebar(false, window, cx);
+        let expanded = self.render_sidebar(true, window, cx);
         div()
             .id("sidebar-shell")
             .relative()
@@ -7043,14 +7064,14 @@ impl AppView {
                     .top_0()
                     .left_0()
                     .bottom_0()
-                    .w(px(COLLAPSED_SIDEBAR_WIDTH))
+                    .w(px(collapsed_w))
                     .child(rail)
                     .with_animation(
                         SharedString::from(format!("sb-rail-{anim_gen}")),
                         Animation::new(dur).with_easing(ease_out_quint()),
                         move |d, t| {
                             let w = from + (to - from) * t;
-                            let norm = ((w - COLLAPSED_SIDEBAR_WIDTH) / span).clamp(0.0, 1.0);
+                            let norm = ((w - collapsed_w) / span).clamp(0.0, 1.0);
                             d.opacity(1.0 - norm)
                         },
                     ),
@@ -7061,14 +7082,14 @@ impl AppView {
                     .top_0()
                     .left_0()
                     .bottom_0()
-                    .w(px(EXPANDED_SIDEBAR_WIDTH))
+                    .w(px(expanded_w))
                     .child(expanded)
                     .with_animation(
                         SharedString::from(format!("sb-full-{anim_gen}")),
                         Animation::new(dur).with_easing(ease_out_quint()),
                         move |d, t| {
                             let w = from + (to - from) * t;
-                            let norm = ((w - COLLAPSED_SIDEBAR_WIDTH) / span).clamp(0.0, 1.0);
+                            let norm = ((w - collapsed_w) / span).clamp(0.0, 1.0);
                             d.opacity(norm)
                         },
                     ),
@@ -7092,7 +7113,9 @@ impl AppView {
             return None;
         }
         let p = pal(cx);
-        let side = self.render_sidebar(true, cx);
+        let rem_scale = (f32::from(window.rem_size()) / 16.0).max(0.5);
+        let expanded_w = EXPANDED_SIDEBAR_WIDTH * rem_scale;
+        let side = self.render_sidebar(true, window, cx);
         let open = self.drawer_open;
         let drawer_ms = crate::ui::motion::drawer_ms();
         let from = self.drawer_anim_from;
@@ -7110,7 +7133,7 @@ impl AppView {
                     .left_0()
                     .right_0()
                     .bottom_0()
-                    .top(px(56.))
+                    .top(rems(3.5))
                     .child(
                         div()
                             .id("drawer-scrim")
@@ -7147,7 +7170,7 @@ impl AppView {
                 .left_0()
                 .right_0()
                 .bottom_0()
-                .top(px(56.))
+                .top(rems(3.5))
                 .child(
                     div()
                         .id("drawer-scrim")
@@ -7186,7 +7209,7 @@ impl AppView {
                                 let v = from + (target - from) * t;
                                 progress.set(v);
                                 if slide {
-                                    d.left(px(-EXPANDED_SIDEBAR_WIDTH * (1.0 - v)))
+                                    d.left(px(-expanded_w * (1.0 - v)))
                                 } else {
                                     d.left_0().opacity(v)
                                 }
@@ -8197,7 +8220,7 @@ impl Render for AppView {
                 // on watch pages and very narrow windows the menu is only the drawer (like YouTube)
                 None
             } else {
-                Some(self.render_animated_sidebar(ui.sidebar_open && vp.width >= px(RAIL_BELOW), cx))
+                Some(self.render_animated_sidebar(ui.sidebar_open && vp.width >= px(RAIL_BELOW), window, cx))
             };
             let incognito_banner = crate::incognito::active().then(|| {
                 let is_global = crate::incognito::global_active();
@@ -8357,7 +8380,7 @@ fn drag_gap(id: &'static str) -> Stateful<Div> {
     let gap = div()
         .id(id)
         .relative()
-        .h(px(56.))
+        .h(rems(3.5))
         .window_control_area(WindowControlArea::Drag)
         .child(control_rect(WindowControlArea::Drag));
     #[cfg(target_os = "linux")]
@@ -8381,8 +8404,8 @@ fn window_controls(maximized: bool, cx: &App) -> impl IntoElement {
             .flex_none()
             .items_center()
             .justify_center()
-            .w(px(46.))
-            .h(px(56.))
+            .w(rems(2.875))
+            .h(rems(3.5))
             .relative()
             .text_color(p.text)
             .window_control_area(area)

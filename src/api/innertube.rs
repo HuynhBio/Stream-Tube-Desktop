@@ -219,6 +219,107 @@ fn is_views_label(text: &str) -> bool {
         || low.contains("مشاهدة")
         || low.contains("يشاهد")
         || low.contains("انتظار")
+        || low.contains("조회수")
+        || low.contains("시청 중")
+        || low.contains("대기 중")
+        || low.contains("visualizz")
+        || low.contains("weergave")
+        || low.contains("kijkers")
+        || low.contains("ditonton")
+        || low.contains("menonton")
+        || low.contains("menunggu")
+        || low.contains("การดู")
+        || low.contains("กำลังดู")
+        || low.contains("व्यू")
+        || low.contains("देख रहे")
+        || low.contains("visningar")
+        || low.contains("visninger")
+        || low.contains("katselukertaa")
+        || low.contains("zhlédnutí")
+        || low.contains("megtekintés")
+        || low.contains("vizionări")
+        || low.contains("προβολές")
+        || low.contains("צפיות")
+        || low.contains("tontonan")
+}
+
+/// True when `text` is a bare compact number such as "1B", "1.2M", "543".
+fn is_compact_number(text: &str) -> bool {
+    let t = text.trim();
+    !t.is_empty()
+        && t.chars().any(|c| c.is_ascii_digit())
+        && t.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | ' ' | '\u{a0}' | 'K' | 'M' | 'B' | 'k' | 'm' | 'b'))
+}
+
+/// True when `text` looks like a localized subscriber count in a channel page header.
+fn is_subscribers_label(text: &str) -> bool {
+    let low = text.to_lowercase();
+    low.contains("subscriber")
+        || low.contains("đăng ký")
+        || low.contains("подписчик")
+        || low.contains("підписник")
+        || low.contains("жазылушы")
+        || low.contains("abunəçi")
+        || low.contains("abone")
+        || low.contains("abonnent")
+        || low.contains("abonné")
+        || low.contains("suscriptor")
+        || low.contains("inscrito")
+        || low.contains("subskrybent")
+        || low.contains("登録者")
+        || low.contains("订阅者")
+        || low.contains("訂閱者")
+        || low.contains("구독자")
+        || low.contains("مشترك")
+        || low.contains("iscritt")
+        || low.contains("abonnee")
+        || low.contains("ผู้ติดตาม")
+}
+
+/// True when `text` looks like a localized video count in a channel page header.
+fn is_video_count_label(text: &str) -> bool {
+    let low = text.to_lowercase();
+    low.contains("video")
+        || low.contains("vidéo")
+        || low.contains("vídeo")
+        || low.contains("видео")
+        || low.contains("відео")
+        || low.contains("бейне")
+        || low.contains("film")
+        || low.contains("動画")
+        || low.contains("视频")
+        || low.contains("影片")
+        || low.contains("동영상")
+        || low.contains("فيديو")
+        || low.contains("วิดีโอ")
+}
+
+/// Extracts all avatar URLs from a YouTube `avatarStackViewModel` (collaborative videos).
+fn extract_avatar_stack(node: &Value) -> Vec<String> {
+    let Some(stack) = find(node, "avatarStackViewModel") else {
+        return Vec::new();
+    };
+    let Some(avatars) = stack.get("avatars").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for av in avatars {
+        let url = av
+            .pointer("/avatarViewModel/image")
+            .and_then(small_thumb)
+            .or_else(|| {
+                av.pointer("/avatarViewModel/image/sources/0/url")
+                    .and_then(Value::as_str)
+                    .map(|u| if u.starts_with("//") { format!("https:{u}") } else { u.to_string() })
+            });
+        if let Some(u) = url
+            && !u.is_empty()
+            && !out.contains(&u)
+        {
+            out.push(u);
+        }
+    }
+    out
 }
 
 /// TV client tiles (home / subscriptions feeds of a signed-in account).
@@ -330,7 +431,7 @@ pub(crate) fn parse_tile(t: &Value) -> Option<VideoItem> {
 }
 
 fn parse_video_renderer(r: &Value) -> Option<VideoItem> {
-    if is_ad(r) {
+    if is_ad(r) || r.get("isPlayable").and_then(Value::as_bool) == Some(false) {
         return None;
     }
     let id = r.get("videoId")?.as_str()?.to_string();
@@ -402,10 +503,15 @@ fn parse_video_renderer(r: &Value) -> Option<VideoItem> {
         .pointer("/detailedMetadataSnippets/0/snippetText")
         .map(text)
         .or_else(|| opt_text(r.get("descriptionSnippet")));
+    let channel_avatars = r
+        .get("channelThumbnailSupportedRenderers")
+        .map(extract_avatar_stack)
+        .unwrap_or_default();
     let avatar = r
         .pointer("/channelThumbnailSupportedRenderers/channelThumbnailWithLinkRenderer/thumbnail")
         .or_else(|| r.get("channelThumbnail"))
-        .and_then(small_thumb);
+        .and_then(small_thumb)
+        .or_else(|| channel_avatars.first().cloned());
     let is_short = r
         .pointer("/navigationEndpoint/reelWatchEndpoint")
         .is_some();
@@ -418,6 +524,7 @@ fn parse_video_renderer(r: &Value) -> Option<VideoItem> {
         channel_name,
         channel_id,
         channel_avatar: avatar,
+        channel_avatars,
         duration_text: if is_live { None } else { duration_text },
         duration_secs,
         views_text,
@@ -720,10 +827,12 @@ fn parse_lockup(l: &Value) -> Option<Item> {
     let mut views = None;
     let mut published = None;
     let mut others = Vec::new();
+    let mut row_count = 0usize;
     if let Some(rows) = meta
         .pointer("/metadata/contentMetadataViewModel/metadataRows")
         .and_then(Value::as_array)
     {
+        row_count = rows.len();
         for row in rows {
             for part in row.get("metadataParts").and_then(Value::as_array).into_iter().flatten() {
                 let Some(tx) = part.pointer("/text/content").and_then(Value::as_str) else { continue };
@@ -760,9 +869,14 @@ fn parse_lockup(l: &Value) -> Option<Item> {
             .and_then(Value::as_str)
             .map(str::to_string);
     }
+    let channel_avatars = meta
+        .get("image")
+        .map(extract_avatar_stack)
+        .unwrap_or_default();
     let avatar = meta
         .pointer("/image/decoratedAvatarViewModel/avatar/avatarViewModel/image")
-        .and_then(small_thumb);
+        .and_then(small_thumb)
+        .or_else(|| channel_avatars.first().cloned());
     if channel_id.is_none() {
         // TV lockups keep the channel link in the long-press menu
         let mut eps = Vec::new();
@@ -773,8 +887,29 @@ fn parse_lockup(l: &Value) -> Option<Item> {
             .find(|b| b.starts_with("UC"))
             .map(str::to_string);
     }
+    let published = published.or_else(|| others.iter().find(|o| parse_relative_time(o).is_some()).cloned());
+    if views.is_none() {
+        // Prefer pure compact counts ("1.2M", "1B") before falling back to a digit-containing part.
+        views = others
+            .iter()
+            .filter(|o| Some(*o) != published.as_ref() && Some(*o) != channel_name.as_ref())
+            .find(|o| is_compact_number(o))
+            .cloned();
+    }
     if channel_name.is_none() {
-        channel_name = others.first().cloned();
+        // On a channel's own Videos tab, metadataRows has only 1 row ([views, published]) and no
+        // channel name; avoid mistaking a numeric view-count string in an unlisted locale for the channel.
+        let single_row_meta = row_count <= 1 && (published.is_some() || views.is_some());
+        channel_name = others
+            .iter()
+            .find(|o| {
+                Some(*o) != published.as_ref()
+                    && Some(*o) != views.as_ref()
+                    && !is_views_label(o)
+                    && !is_compact_number(o)
+                    && !(single_row_meta && views.is_none() && o.chars().any(|c| c.is_numeric()))
+            })
+            .cloned();
     }
     match ctype {
         "LOCKUP_CONTENT_TYPE_VIDEO" | "LOCKUP_CONTENT_TYPE_MUSIC" | "LOCKUP_CONTENT_TYPE_SHORT" => {
@@ -807,19 +942,18 @@ fn parse_lockup(l: &Value) -> Option<Item> {
                     || published.as_deref().is_some_and(is_premiere_label)
                     || others.iter().any(|o| is_premiere_label(o))
                     || (is_upcoming && duration_secs.is_some_and(|secs| secs > 0)));
-            let published = published.or_else(|| others.iter().find(|o| parse_relative_time(o).is_some()).cloned());
             let views = views.or_else(|| {
                 // compact form "1B" with PLAY_ARROW icon, or another language: no "views" word;
                 // pick the numeric-ish part that isn't the date or the channel
                 others
                     .iter()
                     .filter(|o| Some(*o) != published.as_ref() && Some(*o) != channel_name.as_ref())
-                    .find(|o| o.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false))
+                    .find(|o| o.chars().any(|c| c.is_numeric()))
                     .cloned()
             });
             let views = views.map(|v| {
-                if v.chars().all(|c| c.is_ascii_digit() || c == '.' || c == ',' || "KMB".contains(c)) {
-                    format!("{v} views")
+                if is_compact_number(&v) {
+                    format!("{v} {}", crate::i18n::t("views"))
                 } else {
                     v
                 }
@@ -842,6 +976,7 @@ fn parse_lockup(l: &Value) -> Option<Item> {
                 channel_name: channel_name.unwrap_or_default(),
                 channel_id,
                 channel_avatar: avatar,
+                channel_avatars,
                 title,
                 id,
                 is_live,
@@ -890,6 +1025,7 @@ fn parse_channel_renderer(r: &Value) -> Option<ChannelItem> {
         id,
         name: opt_text(r.get("title")).unwrap_or_default(),
         avatar: r.get("thumbnail").and_then(best_thumb),
+        avatars: Vec::new(),
         handle,
         subscribers_text: subs,
         video_count_text: if a.as_deref().map(|x| x.starts_with('@')).unwrap_or(false) { None } else { b },
@@ -1236,19 +1372,29 @@ pub fn channel(channel_id: &str, tab_params: Option<&str>) -> Result<ChannelPage
         }
         banner = ph.pointer("/banner/imageBannerViewModel/image").and_then(best_thumb);
         if let Some(rows) = ph.pointer("/metadata/contentMetadataViewModel/metadataRows").and_then(Value::as_array) {
+            let mut numeric_parts: Vec<String> = Vec::new();
             for row in rows {
                 for part in row.get("metadataParts").and_then(Value::as_array).into_iter().flatten() {
-                    if let Some(t) = part.pointer("/text/content").and_then(Value::as_str) {
-                        let low = t.to_lowercase();
+                    if let Some(t) = part.pointer("/text/content").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
                         if t.starts_with('@') {
                             info.handle = Some(t.to_string());
-                        } else if low.contains("subscriber") {
+                        } else if is_subscribers_label(t) {
                             info.subscribers_text = Some(t.to_string());
-                        } else if low.contains("video") {
+                        } else if is_video_count_label(t) {
                             info.video_count_text = Some(t.to_string());
+                        } else if t.chars().any(|c| c.is_numeric()) {
+                            numeric_parts.push(t.to_string());
                         }
                     }
                 }
+            }
+            // Positional fallback for any unlisted YouTube language: [subscribers, videos]
+            let mut rest = numeric_parts.into_iter();
+            if info.subscribers_text.is_none() {
+                info.subscribers_text = rest.next();
+            }
+            if info.video_count_text.is_none() {
+                info.video_count_text = rest.next();
             }
         }
     } else if let Some(c4) = r.pointer("/header/c4TabbedHeaderRenderer") {
@@ -1657,6 +1803,45 @@ impl PlaylistPager {
 
 // ───────────────────────── watch / next ─────────────────────────
 
+fn percent_decode_url_param(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = ((bytes[i + 1] as char).to_digit(16), (bytes[i + 2] as char).to_digit(16))
+        {
+            out.push(((hi << 4) | lo) as u8);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| s.to_string())
+}
+
+fn unwrap_youtube_redirect(raw: &str) -> String {
+    let s = raw.trim();
+    let query = s
+        .strip_prefix("https://www.youtube.com/redirect?")
+        .or_else(|| s.strip_prefix("http://www.youtube.com/redirect?"))
+        .or_else(|| s.strip_prefix("https://youtube.com/redirect?"))
+        .or_else(|| s.strip_prefix("http://youtube.com/redirect?"))
+        .or_else(|| s.strip_prefix("/redirect?"));
+    if let Some(q) = query {
+        for kv in q.split('&') {
+            if let Some(val) = kv.strip_prefix("q=") {
+                let decoded = percent_decode_url_param(val);
+                if !decoded.is_empty() {
+                    return decoded;
+                }
+            }
+        }
+    }
+    s.to_string()
+}
+
 fn description_link_url(command: &Value) -> Option<String> {
     if let Some(watch) = command.get("watchEndpoint") {
         let id = watch.get("videoId")?.as_str().filter(|id| is_video_id(id))?;
@@ -1670,6 +1855,10 @@ fn description_link_url(command: &Value) -> Option<String> {
             url.push_str(&start.to_string());
         }
         return Some(url);
+    }
+    if let Some(raw) = command.pointer("/urlEndpoint/url").and_then(Value::as_str) {
+        let target = unwrap_youtube_redirect(raw);
+        return crate::ui::is_web_url(&target).then_some(target);
     }
     let browse = command.pointer("/browseEndpoint/browseId")?.as_str()?;
     if let Some(list) = browse.strip_prefix("VL").filter(|id| is_browse_id(id)) {
@@ -1802,11 +1991,13 @@ pub fn watch_next(video_id: &str, playlist_id: Option<&str>) -> Result<WatchInfo
                             .filter(|s| !s.is_empty());
                     }
                 }
+                w.channel.avatars = extract_avatar_stack(o);
                 if w.channel.avatar.is_none() {
-                    w.channel.avatar = o
-                        .pointer("/avatarStack/avatarStackViewModel/avatars/0/avatarViewModel/image/sources/0/url")
-                        .and_then(Value::as_str)
-                        .map(|u| if u.starts_with("//") { format!("https:{u}") } else { u.to_string() });
+                    w.channel.avatar = w.channel.avatars.first().cloned().or_else(|| {
+                        o.pointer("/avatarStack/avatarStackViewModel/avatars/0/avatarViewModel/image/sources/0/url")
+                            .and_then(Value::as_str)
+                            .map(|u| if u.starts_with("//") { format!("https:{u}") } else { u.to_string() })
+                    });
                 }
             }
         }
@@ -3127,5 +3318,48 @@ mod live_detection_tests {
         });
         let vl = video(parse_lockup(&vi_lockup));
         assert!(vl.is_upcoming && vl.is_premiere && !vl.is_live);
+    }
+
+    #[test]
+    fn non_english_lockup_metadata_avatar_stack_external_links_and_unplayable_filter() {
+        // BR-01: Turkish & Korean channel-page lockups do not put view counts into channel_name
+        let tr_lockup = json!({
+            "contentId": "trvid123456",
+            "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+            "metadata": { "lockupMetadataViewModel": {
+                "title": { "content": "Video" },
+                "image": { "avatarStackViewModel": { "avatars": [
+                    { "avatarViewModel": { "image": { "sources": [{ "url": "https://yt3.ggpht.com/a1" }] } } },
+                    { "avatarViewModel": { "image": { "sources": [{ "url": "https://yt3.ggpht.com/a2" }] } } }
+                ]}},
+                "metadata": { "contentMetadataViewModel": { "metadataRows": [
+                    { "metadataParts": [
+                        { "text": { "content": "12 B görüntüleme" } },
+                        { "text": { "content": "3 gün önce" } }
+                    ]}
+                ]}}
+            }}
+        });
+        let vt = video(parse_lockup(&tr_lockup));
+        assert_eq!(vt.channel_name, "");
+        assert_eq!(vt.views_text.as_deref(), Some("12 B görüntüleme"));
+        assert_eq!(vt.published_text.as_deref(), Some("3 gün önce"));
+        // BR-02: avatarStackViewModel populates channel_avatars & fallback channel_avatar
+        assert_eq!(vt.channel_avatars, vec!["https://yt3.ggpht.com/a1", "https://yt3.ggpht.com/a2"]);
+        assert_eq!(vt.channel_avatar.as_deref(), Some("https://yt3.ggpht.com/a1"));
+
+        // BR-04: external urlEndpoint + YouTube redirect unwrapping, while rejecting file:///
+        let redirect = json!({ "urlEndpoint": { "url": "https://www.youtube.com/redirect?event=video_description&q=https%3A%2F%2Fexample.com%2Fdocs%3Fa%3D1" } });
+        assert_eq!(description_link_url(&redirect).as_deref(), Some("https://example.com/docs?a=1"));
+        let unsafe_url = json!({ "urlEndpoint": { "url": "file:///C:/Windows/System32/calc.exe" } });
+        assert_eq!(description_link_url(&unsafe_url), None);
+
+        // PB-11: unplayable playlist entries are filtered out
+        let unplayable = json!({
+            "videoId": "priv1234567",
+            "title": { "simpleText": "[Private video]" },
+            "isPlayable": false
+        });
+        assert!(parse_video_renderer(&unplayable).is_none());
     }
 }

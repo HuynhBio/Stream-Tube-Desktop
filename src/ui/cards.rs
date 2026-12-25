@@ -44,8 +44,7 @@ fn pending() -> &'static Mutex<HashSet<String>> {
 }
 
 /// Returns (title, thumbnail) possibly replaced by DeArrow.
-pub fn branded(v: &VideoItem, cx: &mut App) -> (String, String) {
-    let s = store::settings_snapshot();
+fn branded_with(v: &VideoItem, s: &store::Settings, cx: &mut App) -> (String, String) {
     if !s.dearrow_titles && !s.dearrow_thumbnails {
         return (v.title.clone(), v.thumbnail.clone());
     }
@@ -86,8 +85,7 @@ pub fn branded(v: &VideoItem, cx: &mut App) -> (String, String) {
 
 // ───────────────────────── shared pieces ─────────────────────────
 
-pub fn meta_line(v: &VideoItem) -> String {
-    let s = store::settings_snapshot();
+fn meta_line_with(v: &VideoItem, s: &store::Settings) -> String {
     let short_meta = if v.is_short
         && ((s.show_shorts_date && v.published_text.is_none() && v.published_ts.is_none())
             || (s.show_shorts_views && v.views_text.is_none()))
@@ -143,9 +141,9 @@ fn members_only_label(v: &VideoItem, p: Pal) -> Option<Div> {
 }
 
 /// Compact pill in the top-left corner of a thumbnail when a video is AI, uses AI, or is suspected AI.
-fn ai_thumb_badge(v: &VideoItem, cx: &App) -> Option<AnyElement> {
+fn ai_thumb_badge(v: &VideoItem, s: &store::Settings, cx: &App) -> Option<AnyElement> {
     let _ = cx;
-    if !store::settings_snapshot().mark_ai_videos {
+    if !s.mark_ai_videos {
         return None;
     }
     let det = crate::ai_detect::detect_video(v)?;
@@ -178,8 +176,8 @@ fn ai_thumb_badge(v: &VideoItem, cx: &App) -> Option<AnyElement> {
 }
 
 /// Inline badge under search results showing full AI classification and matched signal.
-fn ai_inline_label(v: &VideoItem, p: Pal) -> Option<Div> {
-    if !store::settings_snapshot().mark_ai_videos {
+fn ai_inline_label(v: &VideoItem, s: &store::Settings, p: Pal) -> Option<Div> {
+    if !s.mark_ai_videos {
         return None;
     }
     let det = crate::ai_detect::detect_video(v)?;
@@ -212,8 +210,8 @@ fn quality_probe_state() -> &'static Mutex<QualityProbeState> {
 
 /// Schedules a lightweight background probe (max 3 concurrent) to discover the
 /// highest playable online resolution for visible thumbnails.
-fn ensure_quality_probed(v: &VideoItem, cx: &mut App) {
-    if !store::settings_snapshot().show_thumbnail_quality || v.id.is_empty() || v.is_upcoming || crate::offline::is_network_offline() {
+fn ensure_quality_probed(v: &VideoItem, s: &store::Settings, cx: &mut App) {
+    if !s.show_thumbnail_quality || v.id.is_empty() || v.is_upcoming || crate::offline::is_network_offline() {
         return;
     }
     if crate::api::streams::cached_max_quality(&v.id).is_some() {
@@ -273,13 +271,13 @@ fn ensure_quality_probed(v: &VideoItem, cx: &mut App) {
     .detach();
 }
 
-fn bottom_left_badges(v: &VideoItem, has_progress: bool) -> Option<AnyElement> {
-    let online_q = if store::settings_snapshot().show_thumbnail_quality && !crate::offline::is_network_offline() && !v.is_upcoming {
+fn bottom_left_badges(v: &VideoItem, s: &store::Settings, has_progress: bool) -> Option<AnyElement> {
+    let online_q = if s.show_thumbnail_quality && !crate::offline::is_network_offline() && !v.is_upcoming {
         crate::api::streams::cached_max_quality(&v.id)
     } else {
         None
     };
-    let offline_info = (!v.is_live).then(|| crate::offline::info_for(&v.id)).flatten();
+    let offline_info = (s.offline_enabled && !v.is_live).then(|| crate::offline::info_for(&v.id)).flatten();
     if online_q.is_none() && offline_info.is_none() {
         return None;
     }
@@ -340,7 +338,7 @@ fn bottom_left_badges(v: &VideoItem, has_progress: bool) -> Option<AnyElement> {
     Some(stack.into_any_element())
 }
 
-fn badge(v: &VideoItem, cx: &App) -> Option<AnyElement> {
+fn badge(v: &VideoItem, st: &store::Settings, cx: &App) -> Option<AnyElement> {
     let _ = cx;
     let now = crate::api::json::now();
     let is_upcoming = crate::feed::is_active_upcoming(v, now);
@@ -350,7 +348,6 @@ fn badge(v: &VideoItem, cx: &App) -> Option<AnyElement> {
         None
     };
     let (text, bg, badge_icon): (String, Hsla, Option<&'static str>) = if v.is_live {
-        let st = store::settings_snapshot();
         let show_cnt = !st.hide_view_counts && st.show_live_viewers;
         let viewers = show_cnt
             .then(|| v.views_text.as_deref().and_then(crate::feed::compact_viewers))
@@ -432,8 +429,8 @@ fn ai_probe_state() -> &'static Mutex<AiProbeState> {
 /// Schedules a background `/next` check (capped at 4 concurrent requests)
 /// so videos carrying YouTube's official AI disclosure or AI cues in their description
 /// show their thumbnail badge automatically in search and feeds without opening the video.
-fn ensure_ai_probed(v: &VideoItem, cx: &mut App) {
-    if !store::settings_snapshot().mark_ai_videos || !crate::ai_detect::needs_probe(v) {
+fn ensure_ai_probed(v: &VideoItem, s: &store::Settings, cx: &mut App) {
+    if !s.mark_ai_videos || !crate::ai_detect::needs_probe(v) {
         return;
     }
     const MAX_CONCURRENT: usize = 4;
@@ -578,13 +575,13 @@ pub fn probe_upcoming_video_id(video_id: &str, cx: &mut App) {
     .detach();
 }
 
-pub fn thumbnail(v: &VideoItem, url: String, w: Pixels, h: Pixels, radius: Pixels, cx: &mut App) -> Div {
-    ensure_ai_probed(v, cx);
-    ensure_quality_probed(v, cx);
+fn thumbnail_with(v: &VideoItem, url: String, w: Pixels, h: Pixels, radius: Pixels, s: &store::Settings, cx: &mut App) -> Div {
+    ensure_ai_probed(v, s, cx);
+    ensure_quality_probed(v, s, cx);
     ensure_upcoming_time_probed(v, cx);
     let p = pal(cx);
     let progress = watched_progress(&v.id, cx);
-    let radius = radius * thumbnail_corner_scale();
+    let radius = radius * (s.thumb_radius / 12.0);
     div()
         .relative()
         .w(w)
@@ -598,7 +595,8 @@ pub fn thumbnail(v: &VideoItem, url: String, w: Pixels, h: Pixels, radius: Pixel
         // the card and shows top-aligned with the bottom cut off
         // overflow_hidden clips to a rectangle, so the image rounds its own corners
         .child({
-            if crate::offline::is_network_offline()
+            if s.offline_enabled
+                && crate::offline::is_network_offline()
                 && let Some(local) = crate::offline::local_thumb_for(&v.id)
             {
                 img(std::path::PathBuf::from(local))
@@ -619,9 +617,9 @@ pub fn thumbnail(v: &VideoItem, url: String, w: Pixels, h: Pixels, radius: Pixel
             }
         })
         .child(crate::player::preview::slot_marker(&v.id, cx))
-        .children(ai_thumb_badge(v, cx))
-        .children(bottom_left_badges(v, progress.is_some_and(|p| p > 0.01)))
-        .children(badge(v, cx))
+        .children(ai_thumb_badge(v, s, cx))
+        .children(bottom_left_badges(v, s, progress.is_some_and(|p| p > 0.01)))
+        .children(badge(v, s, cx))
         .when_some(progress.filter(|p| *p > 0.01), |d, pr| {
             d.child(
                 // a rectangle would stick out past the rounded bottom corners, so the bar
@@ -1158,13 +1156,14 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
     if v.is_short {
         return shorts_card(v, width.min(px(240.)), cx);
     }
+    let s = store::settings_snapshot();
     let p = pal(cx);
-    let (title, thumb) = branded(v, cx);
+    let (title, thumb) = branded_with(v, &s, cx);
     let h = width * (9. / 16.);
     let route = watch_route(v);
     let channel_route = v.channel_id.clone().map(Route::Channel);
-    let meta = meta_line(v);
-    let show_avatar = show_channel && !store::settings_snapshot().hide_channel_avatars;
+    let meta = meta_line_with(v, &s);
+    let show_avatar = show_channel && !s.hide_channel_avatars;
     div()
         .id(SharedString::from(format!("vc-{}", v.id)))
         .on_hover(prefetch_hover(&v.id))
@@ -1184,8 +1183,8 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
             navigate(route.clone(), window, cx)
         })
         .child(hover_backdrop(cx))
-        .child(thumbnail(v, thumb, width, h, px(12.), cx))
-        .when(store::settings_snapshot().hide_button_on_cards, |d| d.child(hide_button(SharedString::from(format!("vh-{}", v.id)), v, cx)))
+        .child(thumbnail_with(v, thumb, width, h, px(12.), &s, cx))
+        .when(s.hide_button_on_cards, |d| d.child(hide_button(SharedString::from(format!("vh-{}", v.id)), v, cx)))
         .child(
             div()
                 .flex()
@@ -1202,7 +1201,7 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
                                     navigate(r, window, cx);
                                 }
                             })
-                            .child(avatar(v.channel_avatar.as_deref(), px(36.), &v.channel_name, cx)),
+                            .child(avatar_stack(v.channel_avatar.as_deref(), &v.channel_avatars, px(36.), &v.channel_name, cx)),
                     )
                 })
                 .child(
@@ -1262,8 +1261,7 @@ fn short_meta_probe_state() -> &'static Mutex<ShortMetaProbeState> {
 }
 
 /// Lightweight background probe (max 4 concurrent) to fetch upload date & views for visible Shorts cards.
-fn ensure_short_meta_probed(v: &VideoItem, cx: &mut App) {
-    let st_cfg = store::settings_snapshot();
+fn ensure_short_meta_probed(v: &VideoItem, st_cfg: &store::Settings, cx: &mut App) {
     let need_date = st_cfg.show_shorts_date && v.published_text.is_none() && v.published_ts.is_none();
     let need_views = !st_cfg.hide_view_counts && st_cfg.show_shorts_views && v.views_text.is_none();
     if !v.is_short
@@ -1332,16 +1330,32 @@ fn ensure_short_meta_probed(v: &VideoItem, cx: &mut App) {
 }
 
 pub fn shorts_card(v: &VideoItem, width: Pixels, cx: &mut App) -> AnyElement {
-    ensure_short_meta_probed(v, cx);
+    shorts_card_with_prepare(v, width, None, cx)
+}
+
+/// Like [`shorts_card`], but runs an optional `prepare_shorts` hook right before opening
+/// `Route::Shorts(...)` (used by ChannelPage's Shorts tab to seed the channel's Shorts list).
+pub fn shorts_card_with_prepare(
+    v: &VideoItem,
+    width: Pixels,
+    prepare_shorts: Option<Arc<dyn Fn() + Send + Sync>>,
+    cx: &mut App,
+) -> AnyElement {
+    let s = store::settings_snapshot();
+    ensure_short_meta_probed(v, &s, cx);
     let p = pal(cx);
-    let (title, thumb) = branded(v, cx);
-    let meta = meta_line(v);
-    let route = if store::settings_snapshot().shorts_in_player {
+    let (title, thumb) = branded_with(v, &s, cx);
+    let meta = meta_line_with(v, &s);
+    let shorts_in_player = s.shorts_in_player;
+    let route = if shorts_in_player {
         watch_route(v)
     } else {
         Route::Shorts(Some(v.id.clone()))
     };
     let h = width * (16. / 9.);
+    let aux_route = route.clone();
+    let aux_prep = prepare_shorts.clone();
+    let click_prep = prepare_shorts;
     div()
         .id(SharedString::from(format!("sc-{}", v.id)))
         .relative()
@@ -1351,17 +1365,35 @@ pub fn shorts_card(v: &VideoItem, width: Pixels, cx: &mut App) -> AnyElement {
         .gap_2()
         .cursor_pointer()
         .group("card")
-        .on_aux_click(middle_click_tab(route.clone()))
+        .on_aux_click(move |event, window, cx| {
+            if let ClickEvent::Mouse(click) = event
+                && click.down.button == MouseButton::Middle
+                && click.up.button == MouseButton::Middle
+            {
+                cx.stop_propagation();
+                if !shorts_in_player
+                    && let Some(prep) = &aux_prep
+                {
+                    prep();
+                }
+                open_in_new_tab(aux_route.clone(), false, window, cx);
+            }
+        })
         .on_mouse_down(MouseButton::Right, right_click_menu(v, MenuExtra::default()))
         .on_click(move |_, window, cx| {
             if has_text_selection(window, cx) {
                 return;
             }
+            if !shorts_in_player
+                && let Some(prep) = &click_prep
+            {
+                prep();
+            }
             navigate(route.clone(), window, cx)
         })
         .child(hover_backdrop(cx))
-        .child(thumbnail(v, thumb, width, h, px(12.), cx))
-        .when(store::settings_snapshot().hide_button_on_cards, |d| d.child(hide_button(SharedString::from(format!("sh-{}", v.id)), v, cx)))
+        .child(thumbnail_with(v, thumb, width, h, px(12.), &s, cx))
+        .when(s.hide_button_on_cards, |d| d.child(hide_button(SharedString::from(format!("sh-{}", v.id)), v, cx)))
         .child(
             div()
                 .flex()
@@ -1383,11 +1415,12 @@ pub fn shorts_card(v: &VideoItem, width: Pixels, cx: &mut App) -> AnyElement {
 // ───────────────────────── list row (search results) ─────────────────────────
 
 pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
+    let s = store::settings_snapshot();
     let p = pal(cx);
-    let (title, thumb) = branded(v, cx);
+    let (title, thumb) = branded_with(v, &s, cx);
     let route = watch_route(v);
     let channel_route = v.channel_id.clone().map(Route::Channel);
-    let meta = meta_line(v);
+    let meta = meta_line_with(v, &s);
     div()
         .id(SharedString::from(format!("vr-{}", v.id)))
         .on_hover(prefetch_hover(&v.id))
@@ -1406,7 +1439,7 @@ pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
             navigate(route.clone(), window, cx)
         })
         .child(hover_backdrop(cx))
-        .child(thumbnail(v, thumb, thumb_w, thumb_w * (9. / 16.), px(12.), cx))
+        .child(thumbnail_with(v, thumb, thumb_w, thumb_w * (9. / 16.), px(12.), &s, cx))
         .child(
             div()
                 .flex()
@@ -1423,7 +1456,7 @@ pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
                 )
                 .child(div().text_xs().text_color(p.text2).child(meta))
                 .children(members_only_label(v, p))
-                .children(ai_inline_label(v, p))
+                .children(ai_inline_label(v, &s, p))
                 .when(!v.channel_name.is_empty(), |d| {
                     let cr = channel_route.clone();
                     d.child(
@@ -1447,7 +1480,7 @@ pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
                                     navigate(r, window, cx);
                                 }
                             })
-                            .child(avatar(v.channel_avatar.as_deref(), px(24.), &v.channel_name, cx))
+                            .child(avatar_stack(v.channel_avatar.as_deref(), &v.channel_avatars, px(24.), &v.channel_name, cx))
                             .child(div().min_w_0().truncate().child(gpui_kit::base::SelectableText::new(SharedString::from(format!("vrcn-{}", v.id)), v.channel_name.clone()))),
                     )
                 })
@@ -1472,8 +1505,9 @@ pub fn compact_row_with(v: &VideoItem, active: bool, on_click: Option<WindowActi
 /// A compact row with its thumbnail at `thumb_size`; `extra` items go into the video's menu.
 pub fn compact_row(v: &VideoItem, thumb_size: Size<Pixels>, active: bool, on_click: Option<WindowAction>, extra: impl Into<MenuExtra>, cx: &mut App) -> AnyElement {
     let extra = extra.into();
+    let s = store::settings_snapshot();
     let p = pal(cx);
-    let (title, thumb) = branded(v, cx);
+    let (title, thumb) = branded_with(v, &s, cx);
     let thumb = if thumb == v.thumbnail {
         v.compact_thumbnail.clone().unwrap_or(thumb)
     } else {
@@ -1503,7 +1537,7 @@ pub fn compact_row(v: &VideoItem, thumb_size: Size<Pixels>, active: bool, on_cli
                 None => navigate(route.clone(), window, cx),
             }
         })
-        .child(thumbnail(v, thumb, thumb_size.width, thumb_size.height, px(8.), cx))
+        .child(thumbnail_with(v, thumb, thumb_size.width, thumb_size.height, px(8.), &s, cx))
         .child(
             div()
                 .flex()
@@ -1535,7 +1569,7 @@ pub fn compact_row(v: &VideoItem, thumb_size: Size<Pixels>, active: bool, on_cli
                             .child(gpui_kit::base::SelectableText::new(SharedString::from(format!("crn-{}", v.id)), v.channel_name.clone())),
                     )
                 })
-                .child(div().text_xs().text_color(p.text2).truncate().child(meta_line(v)))
+                .child(div().text_xs().text_color(p.text2).truncate().child(meta_line_with(v, &s)))
                 .children(members_only_label(v, p)),
         )
         .child(more_button_with(SharedString::from(format!("crm-{}", v.id)), v, extra, cx))

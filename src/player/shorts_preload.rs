@@ -281,10 +281,24 @@ impl Download {
         if let Some(media) = self.0.upgrade()?.lock().get(url).cloned() {
             return std::str::from_utf8(&media.bytes).ok().map(str::to_owned);
         }
+        if let Some(cached) = proxy::cached_vod_playlist(url) {
+            let media = Media {
+                bytes: Arc::from(cached.as_bytes()),
+                total: cached.len() as u64,
+                mime: "application/vnd.apple.mpegurl".into(),
+                opening_seconds: None,
+                served: Default::default(),
+            };
+            self.store(url, media)?;
+            return Some(cached.to_string());
+        }
         let media = self.fetch(url, PLAYLIST_LIMIT, false)?;
         let text = std::str::from_utf8(&media.bytes).ok()?.to_owned();
         if !text.starts_with("#EXTM3U") {
             return None;
+        }
+        if text.lines().any(|l| l.trim() == "#EXT-X-ENDLIST") {
+            proxy::remember_vod_playlist(url, Arc::from(text.as_str()));
         }
         self.store(url, media)?;
         Some(text)

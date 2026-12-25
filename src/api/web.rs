@@ -481,6 +481,7 @@ struct Cdp {
     to_browser: std::io::PipeWriter,
     replies: mpsc::Receiver<Value>,
     next_id: i64,
+    proxy_auth: Option<(String, String)>,
 }
 
 impl Cdp {
@@ -560,7 +561,74 @@ impl Cdp {
                 buf.clear();
             }
         })?;
-        Ok((Self { to_browser, replies, next_id: 0 }, ChildEnds(browser_in, browser_out)))
+        Ok((Self { to_browser, replies, next_id: 0, proxy_auth: None }, ChildEnds(browser_in, browser_out)))
+    }
+
+    fn send_raw(&mut self, message: Value) -> Result<()> {
+        use std::io::Write;
+        let mut msg = message.to_string().into_bytes();
+        msg.push(0);
+        self.to_browser.write_all(&msg)?;
+        Ok(())
+    }
+
+    /// Handles asynchronous CDP events (such as `Fetch.authRequired` for authenticated
+    /// proxies during headless sign-in profile inspection, #676).
+    fn handle_event(&mut self, v: &Value) {
+        let Some(method) = v.get("method").and_then(Value::as_str) else { return };
+        let session_id = v.get("sessionId").and_then(Value::as_str);
+        match method {
+            "Fetch.authRequired" => {
+                if let (Some(req_id), Some((user, pass))) = (
+                    v.pointer("/params/requestId").and_then(Value::as_str),
+                    self.proxy_auth.clone(),
+                ) {
+                    self.next_id += 1;
+                    let mut msg = json!({
+                        "id": self.next_id,
+                        "method": "Fetch.continueWithAuth",
+                        "params": {
+                            "requestId": req_id,
+                            "authChallengeResponse": {
+                                "response": "ProvideCredentials",
+                                "username": user,
+                                "password": pass,
+                            }
+                        }
+                    });
+                    if let Some(sid) = session_id {
+                        msg["sessionId"] = json!(sid);
+                    }
+                    let _ = self.send_raw(msg);
+                }
+            }
+            "Fetch.requestPaused" => {
+                if let Some(req_id) = v.pointer("/params/requestId").and_then(Value::as_str) {
+                    self.next_id += 1;
+                    let mut msg = json!({
+                        "id": self.next_id,
+                        "method": "Fetch.continueRequest",
+                        "params": { "requestId": req_id }
+                    });
+                    if let Some(sid) = session_id {
+                        msg["sessionId"] = json!(sid);
+                    }
+                    let _ = self.send_raw(msg);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn pump_events(&mut self) {
+        while let Ok(v) = self.replies.try_recv() {
+            self.handle_event(&v);
+        }
+    }
+
+    fn enable_proxy_auth(&mut self, user: String, pass: String) {
+        self.proxy_auth = Some((user, pass));
+        let _ = self.request("Fetch.enable", json!({ "handleAuthRequests": true }), None);
     }
 
     fn call(&mut self, method: &str) -> Result<Value> {
@@ -568,16 +636,13 @@ impl Cdp {
     }
 
     fn request(&mut self, method: &str, params: Value, session_id: Option<&str>) -> Result<Value> {
-        use std::io::Write;
         self.next_id += 1;
         let id = self.next_id;
         let mut message = json!({ "id": id, "method": method, "params": params });
         if let Some(session_id) = session_id {
             message["sessionId"] = json!(session_id);
         }
-        let mut msg = message.to_string().into_bytes();
-        msg.push(0);
-        self.to_browser.write_all(&msg)?;
+        self.send_raw(message)?;
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let left = deadline.checked_duration_since(Instant::now()).ok_or_else(|| anyhow!("devtools: no reply"))?;
@@ -586,6 +651,7 @@ impl Cdp {
                 anyhow::ensure!(v.get("error").is_none(), "DevTools rejected {method}");
                 return Ok(v);
             }
+            self.handle_event(&v);
         }
     }
 
@@ -677,6 +743,38 @@ pub fn browser_sign_in(cancel: Arc<AtomicBool>, ready: Arc<AtomicBool>, confirme
     connect(cookies, page_id)
 }
 
+/// Splits a configured proxy URL into `(chromium_proxy_arg, Option<(username, password)>)`.
+/// Chromium's `--proxy-server=` rejects embedded `user:pass@` credentials and leaks them in
+/// process arguments (#676), so credentials are stripped for the CLI flag (prompting the user
+/// in the visible sign-in window and supplied via CDP `Fetch.authRequired` in headless mode).
+fn parse_browser_proxy(raw: &str) -> Option<(String, Option<(String, String)>)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parsed = url::Url::parse(trimmed)
+        .or_else(|_| url::Url::parse(&format!("http://{trimmed}")))
+        .ok();
+    let Some(mut u) = parsed else {
+        return Some((trimmed.to_string(), None));
+    };
+    let auth = if !u.username().is_empty() || u.password().is_some() {
+        let user = http::urldecode(u.username());
+        let pass = http::urldecode(u.password().unwrap_or(""));
+        let _ = u.set_username("");
+        let _ = u.set_password(None);
+        Some((user, pass))
+    } else {
+        None
+    };
+    let host = u.host_str()?;
+    let server = match u.port() {
+        Some(port) => format!("{}://{host}:{port}", u.scheme()),
+        None => format!("{}://{host}", u.scheme()),
+    };
+    Some((server, auth))
+}
+
 fn sign_in_command(exe: &std::path::Path, profile: &std::path::Path) -> std::process::Command {
     let mut cmd = std::process::Command::new(exe);
     cmd.arg(format!("--user-data-dir={}", profile.display()))
@@ -684,8 +782,10 @@ fn sign_in_command(exe: &std::path::Path, profile: &std::path::Path) -> std::pro
     // the window and the headless copy must encrypt cookies with the same key
     #[cfg(target_os = "linux")]
     cmd.arg("--password-store=basic");
-    if let Some(p) = crate::store::proxy_setting() {
-        cmd.arg(format!("--proxy-server={p}"));
+    if let Some(p) = crate::store::proxy_setting()
+        && let Some((server, _)) = parse_browser_proxy(&p)
+    {
+        cmd.arg(format!("--proxy-server={server}"));
     }
     cmd
 }
@@ -900,6 +1000,11 @@ fn read_signed_in_profile(exe: &std::path::Path, profile: &std::path::Path, canc
     let (mut cdp, browser_ends) = Cdp::attach(&mut cmd)?;
     let mut child = cmd.spawn().context("couldn't start the browser")?;
     drop(browser_ends);
+    let proxy_creds = crate::store::proxy_setting()
+        .as_deref()
+        .and_then(parse_browser_proxy)
+        .and_then(|(_, auth)| auth);
+    let mut proxy_auth_enabled = false;
     let started = Instant::now();
     let mut found: Option<BTreeMap<String, String>> = None;
     let result = loop {
@@ -910,6 +1015,13 @@ fn read_signed_in_profile(exe: &std::path::Path, profile: &std::path::Path, canc
         if let Ok(Some(_)) = child.try_wait() {
             break Err(anyhow!("The browser closed before the sign-in could be read."));
         }
+        if !proxy_auth_enabled
+            && let Some((user, pass)) = proxy_creds.clone()
+        {
+            cdp.enable_proxy_auth(user, pass);
+            proxy_auth_enabled = true;
+        }
+        cdp.pump_events();
         if found.is_none()
             && let Ok(list) = cdp.cookies() {
                 let cookies = youtube_cookies(&list);
@@ -1034,7 +1146,7 @@ mod page_id_tests {
 
         let (input, output) = std::io::pipe().unwrap();
         let (send, replies) = mpsc::channel();
-        let mut cdp = Cdp { to_browser: output, replies, next_id: 0 };
+        let mut cdp = Cdp { to_browser: output, replies, next_id: 0, proxy_auth: None };
         let browser = std::thread::spawn(move || {
             let mut reader = BufReader::new(input);
             for step in 0..4 {

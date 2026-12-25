@@ -278,9 +278,10 @@ pub fn parse_relative_time(s: &str) -> Option<i64> {
 fn relative_secs(s: &str) -> Option<i64> {
     let lower = s.to_lowercase();
     // view and subscriber counts also start with a number ("3 M de vues")
-    const COUNTS: [&str; 15] = [
-        "view", "vue", "aufruf", "visualiz", "vista", "weergave", "watching", "spectat", "zuschau", "subscri", "abonn", "visning", "просмотр",
-        "перегляд", "vizion",
+    const COUNTS: [&str; 27] = [
+        "view", "vue", "aufruf", "visualiz", "visualizz", "vista", "weergave", "watching", "spectat", "zuschau", "subscri", "abonn", "visning",
+        "просмотр", "перегляд", "vizion", "görüntüleme", "lượt xem", "조회수", "視聴", "次观看", "次觀看", "wyświetle", "مشاهدة", "ditonton",
+        "การดู", "व्यू",
     ];
     if COUNTS.iter().any(|c| lower.contains(c)) {
         return None;

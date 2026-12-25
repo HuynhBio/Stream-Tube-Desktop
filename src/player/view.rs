@@ -736,19 +736,6 @@ impl Render for PlayerView {
         let mpv = pl.mpv();
         let vsize = pl.video_size;
         let show = self.controls_visible(paused) || mini && self.hovering;
-        // like youtube.com, captions move up over the controls while they show
-        // and back down when they hide
-        let caption_margin = {
-            let (r, s) = (self.root_bounds.get(), self.seek_bounds.get());
-            let rh = f32::from(r.size.height);
-            let lift = f32::from(r.origin.y + r.size.height - s.origin.y) + 10.0;
-            if show && !mini && rh > 0.0 && f32::from(s.size.height) > 0.0 && lift > 0.0 && lift < rh / 2.0 {
-                ((lift * 720.0 / rh).ceil() as u32).max(CAPTION_MARGIN)
-            } else {
-                CAPTION_MARGIN
-            }
-        };
-        pl.set_caption_margin(caption_margin);
         let ui = *cx.global::<UiState>();
         let scale = window.scale_factor();
         let view = cx.entity().downgrade();
@@ -763,6 +750,56 @@ impl Render for PlayerView {
             && !self.pip;
         let aspect = if full_height { aspect.without_zoom() } else { aspect };
         let auto_trim = pl.auto_crop.trim;
+        // Compute the visible picture rectangle inside `root_bounds` so both native mpv
+        // captions and GPUI translated captions stay inside the video picture and clear
+        // of the control bar even in compact windows or cropped/pillarboxed aspect modes.
+        let root_b = self.root_bounds.get();
+        let (pic_left, pic_top, pic_w, pic_h) = {
+            let rw = f32::from(root_b.size.width);
+            let rh = f32::from(root_b.size.height);
+            if rw > 1.0 && rh > 1.0 {
+                let fsize = if let Some(f) = frame.as_ref() {
+                    let d = f.size(0);
+                    (i32::from(d.width) as f32, i32::from(d.height) as f32)
+                } else if vsize.0 > 0.0 && vsize.1 > 0.0 {
+                    (vsize.0 as f32, vsize.1 as f32)
+                } else {
+                    (rw, rh)
+                };
+                let (region, fit) = aspect::resolve(aspect, fsize, (vsize.0 as f32, vsize.1 as f32), auto_trim);
+                let layout = aspect::layout((rw, rh), fsize, region, fit);
+                let (px_, py_, pw_, ph_) = region.in_frame(layout);
+                let x0 = px_.clamp(0.0, rw);
+                let y0 = py_.clamp(0.0, rh);
+                let x1 = (px_ + pw_).clamp(x0, rw);
+                let y1 = (py_ + ph_).clamp(y0, rh);
+                if x1 - x0 > 1.0 && y1 - y0 > 1.0 {
+                    (x0, y0, x1 - x0, y1 - y0)
+                } else {
+                    (0.0, 0.0, rw, rh)
+                }
+            } else {
+                (0.0, 0.0, rw.max(0.0), rh.max(0.0))
+            }
+        };
+        // like youtube.com, captions move up over the controls while they show
+        // and back down when they hide
+        let caption_margin = {
+            let (r, s) = (root_b, self.seek_bounds.get());
+            let rh = f32::from(r.size.height);
+            let ref_h = if pic_h > 1.0 { pic_h } else { rh };
+            let lift = f32::from(r.origin.y + r.size.height - s.origin.y) + 10.0;
+            let pic_bottom_gap = (rh - (pic_top + pic_h)).max(0.0);
+            let lift_in_pic = (lift - pic_bottom_gap).max(0.0);
+            if show && !mini && ref_h > 0.0 && f32::from(s.size.height) > 0.0 && lift_in_pic > 0.0 {
+                // Clamp instead of dropping back to CAPTION_MARGIN so short windows never hide captions behind controls.
+                let clamped = lift_in_pic.min(ref_h * 0.45);
+                ((clamped * 720.0 / ref_h).ceil() as u32).max(CAPTION_MARGIN)
+            } else {
+                CAPTION_MARGIN
+            }
+        };
+        pl.set_caption_margin(caption_margin);
         let short_cover = video.as_ref().filter(|_| ui.shorts && !mini && !self.pip && !audio_only && (pl.loading || frame.is_none()) && error.is_none());
         let picture = frame.clone().filter(|_| !audio_only && short_cover.is_none());
         let captions = pl.caption.is_some() && !audio_only;
@@ -854,7 +891,20 @@ impl Render for PlayerView {
                                 )
                             };
                             let clip = snap(clip.intersect(&picture_area));
-                            let _ = window.paint_image(clip, image, corners, f, 0, false);
+                            // Only apply rounded corners on edges where the video picture actually meets the
+                            // player's outer frame; pillarboxed/rotated videos must not have their corners clipped.
+                            let eps = px(2.0);
+                            let touches_left = clip.origin.x <= bounds.origin.x + eps;
+                            let touches_top = clip.origin.y <= bounds.origin.y + eps;
+                            let touches_right = clip.origin.x + clip.size.width >= bounds.origin.x + bounds.size.width - eps;
+                            let touches_bottom = clip.origin.y + clip.size.height >= bounds.origin.y + bounds.size.height - eps;
+                            let image_corners = Corners {
+                                top_left: if touches_left && touches_top { corners.top_left } else { px(0.) },
+                                top_right: if touches_right && touches_top { corners.top_right } else { px(0.) },
+                                bottom_left: if touches_left && touches_bottom { corners.bottom_left } else { px(0.) },
+                                bottom_right: if touches_right && touches_bottom { corners.bottom_right } else { px(0.) },
+                            };
+                            let _ = window.paint_image(clip, image, image_corners, f, 0, false);
                         }
                         window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                             if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
@@ -1601,8 +1651,11 @@ impl Render for PlayerView {
                 && pl.caption.is_some()
                 && !pl.sub_text.is_empty()
             {
-                let rh = f32::from(self.root_bounds.get().size.height);
-                let view_h = if rh > 1.0 {
+                let rw = f32::from(root_b.size.width);
+                let rh = f32::from(root_b.size.height);
+                let view_h = if pic_h > 1.0 {
+                    pic_h
+                } else if rh > 1.0 {
                     rh
                 } else if self.pip {
                     270.0
@@ -1622,7 +1675,9 @@ impl Render for PlayerView {
                 // where libass sizes fonts by ascender-descender ≈ 1.15x CSS/GPUI em size).
                 let main_px = (cap_size * (view_h / 720.0) / 1.15).clamp(10.0, 120.0);
                 let orig_px = (main_px * 0.85).clamp(9.0, 102.0);
-                let bottom_px = (caption_margin as f32 * view_h / 720.0).max(8.0);
+                let pic_bottom_gap = if rh > 1.0 && pic_h > 1.0 { (rh - (pic_top + pic_h)).max(0.0) } else { 0.0 };
+                let bottom_px = pic_bottom_gap + (caption_margin as f32 * view_h / 720.0).max(8.0);
+                let max_box_h = (view_h * 0.45).max(36.0);
                 let text_col = Hsla::from(rgb(settings.caption_color))
                     .opacity((settings.caption_opacity as f32 / 100.0).clamp(0.15, 1.0));
                 let bg_alpha = if settings.caption_background {
@@ -1634,13 +1689,17 @@ impl Render for PlayerView {
                 let orig = pl.sub_text.clone();
                 let translated = pl.sub_translated.clone();
                 let bilingual = settings.sub_bilingual;
-                let align = settings.caption_align.as_str();
+                let align = self.drag_align.unwrap_or(settings.caption_align.as_str());
+                let font_family = super::controller::caption_font(&settings.caption_font);
                 let mut box_el = div()
-                    .max_w(relative(0.84))
+                    .max_w(relative(0.88))
+                    .max_h(px(max_box_h))
+                    .overflow_hidden()
                     .px_3p5()
                     .py_1p5()
                     .rounded_lg()
                     .bg(bg_col)
+                    .font_family(font_family)
                     .flex()
                     .flex_col()
                     .items_center()
@@ -1676,13 +1735,14 @@ impl Render for PlayerView {
                             .child(orig),
                     );
                 }
+                let side_pad = (pic_w.max(rw) * 0.04).clamp(12.0, 32.0);
                 let row = div()
                     .id("sub-translate-overlay")
                     .absolute()
-                    .left_0()
-                    .right_0()
+                    .when(pic_w > 1.0 && rw > 1.0, |d| d.left(px(pic_left)).w(px(pic_w)))
+                    .when(!(pic_w > 1.0 && rw > 1.0), |d| d.left_0().right_0())
                     .bottom(px(bottom_px))
-                    .px_8()
+                    .px(px(side_pad))
                     .flex()
                     .map(|d| match align {
                         "left" => d.justify_start(),
@@ -3920,6 +3980,14 @@ impl PlayerView {
                 let cur = pl.audio_track.clone();
                 let tracks = pl.audio_tracks();
                 panel = panel.child(header("Audio track", Menu::Main, cx));
+                panel = panel.child(
+                    row("at-default".into(), None, translate("Default").to_string(), None, cur.is_none()).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.menu = None;
+                            this.player.update(cx, |p, cx| p.set_audio_track(None, cx));
+                        }),
+                    ),
+                );
                 for (i, t) in tracks.into_iter().enumerate() {
                     let active = cur.as_deref() == Some(t.as_str());
                     let t2 = t.clone();
@@ -4035,7 +4103,7 @@ impl PlayerView {
                     .gap_3()
                     .px_4()
                     .h_12()
-                    .child(div().flex_none().w(px(14.)).h(px(10.)).flex().items_center().justify_start().child(div().w(px(10.)).h(px(3.)).rounded_full().bg(white())))
+                    .child(div().flex_none().w(px(18.)).h(px(10.)).flex().items_center().justify_start().child(div().w(px(10.)).h(px(3.)).rounded_full().bg(white())))
                     .child(
                         div()
                             .id("cap-align-slider")
@@ -4067,7 +4135,7 @@ impl PlayerView {
                                 }),
                             ),
                     )
-                    .child(div().flex_none().w(px(14.)).h(px(10.)).flex().items_center().justify_end().child(div().w(px(10.)).h(px(3.)).rounded_full().bg(white())))
+                    .child(div().flex_none().w(px(18.)).h(px(10.)).flex().items_center().justify_end().child(div().w(px(10.)).h(px(3.)).rounded_full().bg(white())))
                     .child(div().flex_none().w_16().text_right().text_sm().text_color(hsla(0., 0., 1., 0.7)).child(translate(align_name).to_string()));
                 let size = self.drag_cap.unwrap_or_else(|| store::settings_snapshot().caption_size);
                 let frac = caption_size_frac(size);
@@ -4079,7 +4147,7 @@ impl PlayerView {
                         .gap_3()
                         .px_4()
                         .h_12()
-                        .child(div().flex_none().text_xs().text_color(white()).child("A"))
+                        .child(div().flex_none().w(px(18.)).flex().items_center().justify_center().text_xs().text_color(white()).child("A"))
                         .child(
                             div()
                                 .id("cap-size-slider")
@@ -4109,7 +4177,7 @@ impl PlayerView {
                                     }),
                                 ),
                         )
-                        .child(div().flex_none().text_xl().text_color(white()).child("A"))
+                        .child(div().flex_none().w(px(18.)).flex().items_center().justify_center().text_xl().text_color(white()).child("A"))
                         .child(div().flex_none().w_16().text_right().text_sm().text_color(hsla(0., 0., 1., 0.7)).child(format!("{}%", caption_size_percent(size)))),
                 )
                 .child(align_row);

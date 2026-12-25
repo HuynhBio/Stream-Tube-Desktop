@@ -42,18 +42,52 @@ pub fn prefetch(video_id: &str) {
     });
 }
 
-/// Prefetches after the pointer rests on a thumbnail for a moment.
+/// Prefetches after the pointer rests on a thumbnail for a moment, using a single
+/// persistent worker thread instead of spawning a new OS thread on every hover event.
 pub fn prefetch_on_hover(video_id: &str) {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-    let seq = SEQ.fetch_add(1, Ordering::SeqCst) + 1;
-    let id = video_id.to_string();
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(400));
-        if SEQ.load(Ordering::SeqCst) == seq {
-            prefetch(&id);
-        }
+    use parking_lot::{Condvar, Mutex};
+    use std::sync::OnceLock;
+    use std::time::{Duration, Instant};
+
+    struct HoverSlot {
+        seq: u64,
+        target: Option<(String, Instant)>,
+    }
+    static HOVER: OnceLock<(Mutex<HoverSlot>, Condvar)> = OnceLock::new();
+    let (mu, cv) = HOVER.get_or_init(|| {
+        let pair = (Mutex::new(HoverSlot { seq: 0, target: None }), Condvar::new());
+        // Spawn the single debouncer thread lazily once.
+        let _ = std::thread::Builder::new().name("hover-prefetch".into()).spawn(|| {
+            let (mu, cv) = HOVER.get().unwrap();
+            let mut slot = mu.lock();
+            loop {
+                let Some((id, deadline)) = slot.target.clone() else {
+                    cv.wait(&mut slot);
+                    continue;
+                };
+                let seq = slot.seq;
+                let now = Instant::now();
+                if now < deadline {
+                    cv.wait_until(&mut slot, deadline);
+                    continue;
+                }
+                if slot.seq == seq {
+                    slot.target = None;
+                    drop(slot);
+                    prefetch(&id);
+                    slot = mu.lock();
+                }
+            }
+        });
+        pair
     });
+    if cache_get(video_id).is_some() {
+        return;
+    }
+    let mut slot = mu.lock();
+    slot.seq = slot.seq.wrapping_add(1);
+    slot.target = Some((video_id.to_string(), Instant::now() + Duration::from_millis(400)));
+    cv.notify_one();
 }
 
 fn resolve(video_id: &str) -> Result<StreamInfo> {
@@ -123,19 +157,34 @@ fn resolve_once(video_id: &str) -> Result<StreamInfo> {
 
 fn resolve_anonymous(video_id: &str) -> Result<StreamInfo> {
     let mode = crate::store::settings_snapshot().stream_backend.clone();
+    let fallback_ytdlp = |first_err: anyhow::Error| -> Result<StreamInfo> {
+        if is_live_stream_offline(&first_err) {
+            if upcoming_slate(video_id).is_none_or(|s| s.start_time.is_none() || s.subtitle_text.is_none()) {
+                let _ = fetch_web_upcoming_slate(video_id);
+            }
+            return Err(first_err);
+        }
+        if ytdlp_path().is_none() {
+            return Err(first_err);
+        }
+        ytdlp_streams(video_id).map_err(|e2| anyhow!("{first_err}\n{e2}"))
+    };
     match mode.as_str() {
         "ytdlp" => ytdlp_streams(video_id),
         "tv" => tv(video_id)
             .or_else(|e| visionos(video_id).map_err(|e2| anyhow!("{e}\n{e2}")))
-            .or_else(|e| ios(video_id).map_err(|e2| anyhow!("{e}\n{e2}"))),
+            .or_else(|e| ios(video_id).map_err(|e2| anyhow!("{e}\n{e2}")))
+            .or_else(fallback_ytdlp),
         // a chosen client first, the other built-in one if it fails
         "visionos" | "innertube" => visionos(video_id)
             .or_else(|e| ios(video_id).map_err(|e2| anyhow!("{e}\n{e2}")))
-            .or_else(|e| android_vr(video_id).map_err(|e2| anyhow!("{e}\n{e2}"))),
+            .or_else(|e| android_vr(video_id).map_err(|e2| anyhow!("{e}\n{e2}")))
+            .or_else(fallback_ytdlp),
         "android_vr" => android_vr(video_id)
             .and_then(|i| if i.video.is_empty() && i.hls_url.is_none() { Err(anyhow!("Android VR returned no playable formats")) } else { Ok(i) })
             .or_else(|e| visionos(video_id).map_err(|e2| anyhow!("{e}\n{e2}")))
-            .or_else(|e| ios(video_id).map_err(|e2| anyhow!("{e}\n{e2}"))),
+            .or_else(|e| ios(video_id).map_err(|e2| anyhow!("{e}\n{e2}")))
+            .or_else(fallback_ytdlp),
         _ => {
             // The visionOS client hands out an HLS manifest that needs neither a
             // PO token nor JS challenge solving: fast, and works signed out.
@@ -693,11 +742,12 @@ fn hls_client(video_id: &str, c: HlsClient) -> Result<StreamInfo> {
     let r = if c.visitor {
         call(&visitor_data().unwrap_or_default())?
     } else {
-        // the kept visitor first, then fresh ones (each new request is a new visitor)
+        // Try the kept visitor first, then at most one fresh visitor so SABR-only
+        // or restricted videos do not burn 5 sequential HTTP POSTs before fallback.
         let mut last = None;
-        for attempt in 0..5 {
+        for attempt in 0..2 {
             let kept = IOS_VISITOR.lock().clone();
-            let vd = if attempt % 2 == 0 { kept.clone() } else { String::new() };
+            let vd = if attempt == 0 && !kept.is_empty() { kept.clone() } else { String::new() };
             let r = call(&vd)?;
             if has_hls(&r) {
                 if vd.is_empty()
@@ -707,10 +757,13 @@ fn hls_client(video_id: &str, c: HlsClient) -> Result<StreamInfo> {
                 last = Some(r);
                 break;
             }
-            if !kept.is_empty() && vd == kept && attempt >= 2 {
+            if !kept.is_empty() && vd == kept {
                 IOS_VISITOR.lock().clear();
             }
             last = Some(r);
+            if vd.is_empty() {
+                break;
+            }
         }
         last.ok_or_else(|| anyhow!("{label}: no response"))?
     };
@@ -737,14 +790,19 @@ fn hls_client(video_id: &str, c: HlsClient) -> Result<StreamInfo> {
 }
 
 /// Populates `info.video` (and `info.audio` / `info.original_language`) from `info.hls_url`
-/// whenever playback uses HLS (e.g. live streams from TV, Android, Android VR, or yt-dlp)
-/// and no video variants were parsed yet, so the Quality menu lists every available resolution.
+/// whenever playback uses HLS (e.g. live streams or HLS-only VOD responses from TV, Android,
+/// Android VR, or yt-dlp) and no direct video variants were parsed yet, so the Quality menu
+/// lists every available resolution and `playback_stream()` routes through the HLS proxy.
 fn ensure_hls_variants(video_id: &str, info: &mut StreamInfo) {
-    let uses_hls = info.is_live || info.hls_only || (info.video.is_empty() && info.muxed.is_empty());
+    let had_no_direct_video = info.video.is_empty() && info.muxed.is_empty();
+    let uses_hls = info.is_live || info.hls_only || had_no_direct_video;
     if !uses_hls || !info.video.is_empty() {
         return;
     }
     let Some(hls) = info.hls_url.clone() else { return };
+    if !info.is_live && had_no_direct_video {
+        info.hls_only = true;
+    }
     if let Ok((video, audio, orig_lang)) = hls_variants(video_id, &hls, !info.is_live) {
         if !video.is_empty() {
             info.video = video;
@@ -853,15 +911,19 @@ fn parse_hls_master(text: &str) -> (Vec<StreamFormat>, Vec<StreamFormat>, Option
 /// The variants of an HLS master playlist, as formats for the quality menu,
 /// plus its audio renditions (one per language, `audio_language` = display name).
 fn hls_variants(video_id: &str, master_url: &str, vod: bool) -> Result<(Vec<StreamFormat>, Vec<StreamFormat>, Option<String>)> {
-    let text = http::get_text(master_url).or_else(|first| {
-        if vod {
-            Err(first)
-        } else {
-            // Live manifests occasionally fail on the first fetch; retry once so the quality menu still fills.
-            std::thread::sleep(std::time::Duration::from_millis(150));
-            http::get_text(master_url)
-        }
-    })?;
+    let text = if let Some(cached) = vod.then(|| crate::player::proxy::cached_vod_playlist(master_url)).flatten() {
+        cached.to_string()
+    } else {
+        http::get_text(master_url).or_else(|first| {
+            if vod {
+                Err(first)
+            } else {
+                // Live manifests occasionally fail on the first fetch; retry once so the quality menu still fills.
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                http::get_text(master_url)
+            }
+        })?
+    };
     if vod && text.contains("#EXT-X-STREAM-INF:") {
         crate::player::proxy::remember_vod_playlist(master_url, text.as_str().into());
     }
@@ -876,11 +938,28 @@ fn hls_variants(video_id: &str, master_url: &str, vod: bool) -> Result<(Vec<Stre
             .find(|l| l.contains("acont=original") || l.contains("acont%3Doriginal"))
             .or(media.first())
             .and_then(|l| l.split("URI=\"").nth(1)?.split('"').next());
-        if let Some(uri) = probe
-            && let Err(e) = http::get_text(uri) {
-                eprintln!("[streams] {video_id}: HLS audio playlist unusable: {e}");
-                return Err(anyhow!("HLS audio playlist unavailable"));
+        if let Some(uri) = probe {
+            let resolved = if uri.starts_with("http://") || uri.starts_with("https://") {
+                uri.to_string()
+            } else {
+                url::Url::parse(master_url)
+                    .ok()
+                    .and_then(|b| b.join(uri).ok())
+                    .map(String::from)
+                    .unwrap_or_else(|| uri.to_string())
+            };
+            match http::get_text(&resolved) {
+                Ok(body) => {
+                    // Cache the probed audio playlist so the local proxy serves it directly
+                    // instead of fetching the same audio playlist a 2nd/3rd time (#711, #712).
+                    crate::player::proxy::remember_vod_playlist(&resolved, body.into());
+                }
+                Err(e) => {
+                    eprintln!("[streams] {video_id}: HLS audio playlist unusable: {e}");
+                    return Err(anyhow!("HLS audio playlist unavailable"));
+                }
             }
+        }
     }
     Ok((out, audio, orig_lang))
 }
@@ -1022,17 +1101,26 @@ fn tv(video_id: &str) -> Result<StreamInfo> {
 /// history is reported to.
 pub(crate) fn tv_player_response(video_id: &str, token: Option<&str>, sts: Option<u64>) -> Result<Value> {
     let s = crate::store::settings_snapshot();
+    let vd = if token.is_none() {
+        visitor_data().unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let mut client = json!({
+        "clientName": "TVHTML5", "clientVersion": TV5_VERSION,
+        "deviceMake": "Samsung", "deviceModel": "UKS9800",
+        "osName": "Tizen", "osVersion": "2.4.0",
+        "userAgent": TV5_UA,
+        "hl": s.language, "gl": s.region
+    });
+    if !vd.is_empty() {
+        client["visitorData"] = json!(vd);
+    }
     let body = json!({
         "videoId": video_id,
         "contentCheckOk": true,
         "racyCheckOk": true,
-        "context": { "client": {
-            "clientName": "TVHTML5", "clientVersion": TV5_VERSION,
-            "deviceMake": "Samsung", "deviceModel": "UKS9800",
-            "osName": "Tizen", "osVersion": "2.4.0",
-            "userAgent": TV5_UA,
-            "hl": s.language, "gl": s.region
-        }},
+        "context": { "client": client },
         "playbackContext": { "contentPlaybackContext": { "signatureTimestamp": sts } }
     });
     let auth = token.map(|t| format!("Bearer {t}"));
@@ -1042,48 +1130,45 @@ pub(crate) fn tv_player_response(video_id: &str, token: Option<&str>, sts: Optio
         ("X-YouTube-Client-Version", TV5_VERSION),
         ("Origin", "https://www.youtube.com"),
     ];
+    if !vd.is_empty() {
+        headers.push(("X-Goog-Visitor-Id", &vd));
+    }
     if let Some(a) = &auth {
         headers.push(("Authorization", a));
     }
     http::post_json("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", &body, &headers)
 }
 
-/// Gives every format a usable `url`: solves the `n` parameter and, for formats
-/// that only come as a `signatureCipher`, the signature. Formats whose challenge
-/// could not be solved lose their URL and are skipped by `parse_format`.
-fn unlock_stream_urls(r: &mut Value, player: &crate::api::jsc::Player) -> Result<()> {
-    // (url, n challenge, (signature challenge, parameter name))
-    struct Entry {
-        url: Url,
-        n: Option<String>,
-        sig: Option<(String, String)>,
-    }
-    fn entry(f: &Value) -> Option<Entry> {
-        let (url, sig) = match f.get("url").and_then(Value::as_str) {
-            Some(u) => (u.to_string(), None),
-            None => {
-                let cipher = f.get("signatureCipher").and_then(Value::as_str)?;
-                let q: std::collections::HashMap<String, String> =
-                    url::form_urlencoded::parse(cipher.as_bytes()).map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
-                let url = q.get("url")?.clone();
-                let s = q.get("s")?.clone();
-                let sp = q.get("sp").cloned().unwrap_or_else(|| "signature".into());
-                (url, Some((s, sp)))
-            }
-        };
-        let url = Url::parse(&url).ok()?;
-        let n = url.query_pairs().find(|(k, _)| k == "n").map(|(_, v)| v.into_owned());
-        Some(Entry { url, n, sig })
-    }
-    let lists = ["adaptiveFormats", "formats"];
-    let mut entries: Vec<Vec<Option<Entry>>> = Vec::new();
-    for list in lists {
-        let fs = r.pointer(&format!("/streamingData/{list}")).and_then(Value::as_array).cloned().unwrap_or_default();
-        entries.push(fs.iter().map(entry).collect());
-    }
-    let n: Vec<String> = entries.iter().flatten().flatten().filter_map(|e| e.n.clone()).collect();
-    let sig: Vec<String> = entries.iter().flatten().flatten().filter_map(|e| e.sig.as_ref().map(|s| s.0.clone())).collect();
-    let solved = if n.is_empty() && sig.is_empty() { Default::default() } else { crate::api::jsc::solve(player, &n, &sig)? };
+struct UnlockEntry {
+    url: Url,
+    n: Option<String>,
+    sig: Option<(String, String)>,
+}
+
+fn parse_unlock_entry(f: &Value) -> Option<UnlockEntry> {
+    let (url, sig) = match f.get("url").and_then(Value::as_str) {
+        Some(u) => (u.to_string(), None),
+        None => {
+            let cipher = f.get("signatureCipher").and_then(Value::as_str)?;
+            let q: std::collections::HashMap<String, String> =
+                url::form_urlencoded::parse(cipher.as_bytes()).map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
+            let url = q.get("url")?.clone();
+            let s = q.get("s")?.clone();
+            let sp = q.get("sp").cloned().unwrap_or_else(|| "signature".into());
+            (url, Some((s, sp)))
+        }
+    };
+    let url = Url::parse(&url).ok()?;
+    let n = url.query_pairs().find(|(k, _)| k == "n").map(|(_, v)| v.into_owned());
+    Some(UnlockEntry { url, n, sig })
+}
+
+fn apply_solved_challenges(
+    r: &mut Value,
+    lists: &[&str],
+    entries: Vec<Vec<Option<UnlockEntry>>>,
+    solved: &crate::api::jsc::Solved,
+) {
     for (list, entries) in lists.iter().zip(entries) {
         let Some(fs) = r.pointer_mut(&format!("/streamingData/{list}")).and_then(Value::as_array_mut) else { continue };
         for (f, e) in fs.iter_mut().zip(entries) {
@@ -1114,6 +1199,9 @@ fn unlock_stream_urls(r: &mut Value, player: &crate::api::jsc::Player) -> Result
                 None => true,
             };
             if let Some(obj) = f.as_object_mut() {
+                // Both `n` and `signatureCipher` must be solved: YouTube answers unsolved `n`
+                // URLs on TVHTML5 with HTTP 403, so keeping broken URLs would suppress fallback
+                // to visionOS / iOS / yt-dlp and stall playback.
                 if n_ok && sig_ok {
                     obj.insert("url".into(), json!(e.url.as_str()));
                 } else {
@@ -1132,6 +1220,22 @@ fn unlock_stream_urls(r: &mut Value, player: &crate::api::jsc::Player) -> Result
             }
         }
     }
+}
+
+/// Gives every format a usable `url`: solves the `n` parameter and, for formats
+/// that only come as a `signatureCipher`, the signature. Formats whose challenge
+/// could not be solved lose their URL and are skipped by `parse_format`.
+fn unlock_stream_urls(r: &mut Value, player: &crate::api::jsc::Player) -> Result<()> {
+    let lists = ["adaptiveFormats", "formats"];
+    let mut entries: Vec<Vec<Option<UnlockEntry>>> = Vec::new();
+    for list in lists {
+        let fs = r.pointer(&format!("/streamingData/{list}")).and_then(Value::as_array).cloned().unwrap_or_default();
+        entries.push(fs.iter().map(parse_unlock_entry).collect());
+    }
+    let n: Vec<String> = entries.iter().flatten().flatten().filter_map(|e| e.n.clone()).collect();
+    let sig: Vec<String> = entries.iter().flatten().flatten().filter_map(|e| e.sig.as_ref().map(|s| s.0.clone())).collect();
+    let solved = if n.is_empty() && sig.is_empty() { Default::default() } else { crate::api::jsc::solve(player, &n, &sig)? };
+    apply_solved_challenges(r, &lists, entries, &solved);
     Ok(())
 }
 
@@ -1162,8 +1266,25 @@ fn playability_error(r: &Value, label: Option<&str>) -> Option<anyhow::Error> {
     })
 }
 
+/// Extracts the exact byte size from a `googlevideo.com` URL's signed `clen` query parameter.
+pub(crate) fn url_clen(raw_url: &str) -> Option<u64> {
+    let (_, query) = raw_url.split_once('?')?;
+    let query = query.split('#').next().unwrap_or(query);
+    query
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("clen="))
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&n| n > 0)
+}
+
 fn parse_format(f: &Value) -> Option<StreamFormat> {
     let url = f.get("url")?.as_str()?.to_string();
+    let content_length = f
+        .get("contentLength")
+        .and_then(Value::as_str)
+        .and_then(|c| c.parse::<u64>().ok())
+        .filter(|&n| n > 0)
+        .or_else(|| url_clen(&url));
     let mime_full = f.get("mimeType").and_then(Value::as_str).unwrap_or("");
     let (mime, codecs) = match mime_full.split_once(';') {
         Some((m, c)) => (
@@ -1192,7 +1313,7 @@ fn parse_format(f: &Value) -> Option<StreamFormat> {
             .and_then(|id| id.split('.').next())
             .and_then(clean_lang),
         audio_default: f.pointer("/audioTrack/audioIsDefault").and_then(Value::as_bool).unwrap_or(true),
-        content_length: f.get("contentLength").and_then(Value::as_str).and_then(|c| c.parse().ok()),
+        content_length,
         is_muxed: false,
         mime,
         codecs,
@@ -1528,12 +1649,22 @@ pub fn reset_ytdlp_cache() {
 pub fn ytdlp_path() -> Option<String> {
     static CACHED: &parking_lot::Mutex<Option<(String, Option<String>)>> = &YTDLP_CACHED;
     let custom = crate::store::settings_snapshot().ytdlp_path.clone();
-    if let Some((key, found)) = CACHED.lock().clone()
-        && key == custom {
-            return found;
+    if let Some((key, Some(path))) = CACHED.lock().clone()
+        && key == custom
+    {
+        // Re-check explicit file paths so removing yt-dlp is detected; bare command names stay cached.
+        let still_valid = (!path.contains('/') && !path.contains('\\')) || std::path::Path::new(&path).is_file();
+        if still_valid {
+            return Some(path);
         }
+    }
     let found = find_ytdlp(&custom);
-    *CACHED.lock() = Some((custom, found.clone()));
+    // Never cache `None` so installing yt-dlp while the app is running works without restart (#633).
+    if found.is_some() {
+        *CACHED.lock() = Some((custom, found.clone()));
+    } else {
+        *CACHED.lock() = None;
+    }
     found
 }
 
@@ -1560,9 +1691,55 @@ fn find_ytdlp(custom: &str) -> Option<String> {
         }
     };
     let push_data_dir = |list: &mut Vec<String>| {
-        let p = crate::store::data_dir().join(exe);
-        if p.is_file() {
-            list.push(p.to_string_lossy().into_owned());
+        for p in [crate::store::data_dir().join(exe), crate::store::data_dir().join("yt-dlp").join(exe)] {
+            if p.is_file() {
+                list.push(p.to_string_lossy().into_owned());
+            }
+        }
+    };
+    let push_common_install_dirs = |list: &mut Vec<String>| {
+        #[cfg(windows)]
+        {
+            if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+                let l = std::path::PathBuf::from(local);
+                for p in [
+                    l.join("Microsoft").join("WinGet").join("Links").join(exe),
+                    l.join("Programs").join("yt-dlp").join(exe),
+                ] {
+                    if p.is_file() {
+                        list.push(p.to_string_lossy().into_owned());
+                    }
+                }
+            }
+            if let Some(home) = std::env::var_os("USERPROFILE") {
+                let p = std::path::PathBuf::from(home).join("scoop").join("shims").join(exe);
+                if p.is_file() {
+                    list.push(p.to_string_lossy().into_owned());
+                }
+            }
+            if let Some(pd) = std::env::var_os("ProgramData") {
+                let p = std::path::PathBuf::from(pd).join("chocolatey").join("bin").join(exe);
+                if p.is_file() {
+                    list.push(p.to_string_lossy().into_owned());
+                }
+            }
+        }
+        #[cfg(unix)]
+        {
+            if let Some(home) = std::env::var_os("HOME") {
+                let h = std::path::PathBuf::from(home);
+                for p in [h.join(".local/bin").join(exe), h.join("bin").join(exe)] {
+                    if p.is_file() {
+                        list.push(p.to_string_lossy().into_owned());
+                    }
+                }
+            }
+            for dir in ["/usr/local/bin", "/usr/bin", "/opt/homebrew/bin"] {
+                let p = std::path::Path::new(dir).join(exe);
+                if p.is_file() {
+                    list.push(p.to_string_lossy().into_owned());
+                }
+            }
         }
     };
     if crate::store::is_portable() {
@@ -1570,18 +1747,53 @@ fn find_ytdlp(custom: &str) -> Option<String> {
         push_exe_dir(&mut candidates);
         push_data_dir(&mut candidates);
         candidates.push("yt-dlp".into());
+        push_common_install_dirs(&mut candidates);
     } else {
-        // Standard mode: prefer system PATH first, then app data dir, then executable directory.
+        // Standard mode: prefer system PATH first, then common install dirs, app data dir, executable dir.
         candidates.push("yt-dlp".into());
+        push_common_install_dirs(&mut candidates);
         push_data_dir(&mut candidates);
         push_exe_dir(&mut candidates);
     }
     for c in candidates {
+        // Avoid spawning a cold PyInstaller `yt-dlp --version` process (1.5-3.5s on Windows)
+        // when the binary file can be verified directly on disk or on PATH.
+        if c.contains('/') || c.contains('\\') {
+            if std::path::Path::new(&c).is_file() {
+                return Some(c);
+            }
+            continue;
+        }
+        if let Some(resolved) = resolve_executable_on_path(&c) {
+            return Some(resolved);
+        }
         let mut cmd = Command::new(&c);
         cmd.arg("--version");
         hide_window(&mut cmd);
         if cmd.output().map(|o| o.status.success()).unwrap_or(false) {
             return Some(c);
+        }
+    }
+    None
+}
+
+fn resolve_executable_on_path(cmd_name: &str) -> Option<String> {
+    let path_var = std::env::var_os("PATH")?;
+    let extensions: &[&str] = if cfg!(windows) {
+        &[".exe", ".cmd", ".bat", ""]
+    } else {
+        &[""]
+    };
+    for dir in std::env::split_paths(&path_var) {
+        for ext in extensions {
+            let candidate = if ext.is_empty() {
+                dir.join(cmd_name)
+            } else {
+                dir.join(format!("{cmd_name}{ext}"))
+            };
+            if candidate.is_file() {
+                return Some(candidate.to_string_lossy().into_owned());
+            }
         }
     }
     None
@@ -1643,8 +1855,16 @@ fn ytdlp_streams_with(video_id: &str, cookies: Option<&std::path::Path>) -> Resu
     let bin = ytdlp_path().ok_or_else(|| anyhow!("yt-dlp not found (install it or set its path in Settings)"))?;
     let mut cmd = Command::new(bin);
     // The app chooses its own tracks. Request the inventory even when
-    // yt-dlp cannot choose a default download format.
-    cmd.args(["-J", "--ignore-no-formats-error", "--no-playlist"]);
+    // yt-dlp cannot choose a default download format. Keep warnings enabled
+    // so downgraded sign-in/age warnings are preserved on stderr for cookie fallback.
+    cmd.args([
+        "-J",
+        "--ignore-no-formats-error",
+        "--no-playlist",
+        "--no-color",
+        "--socket-timeout",
+        "10",
+    ]);
     if let Some(c) = cookies {
         cmd.arg("--cookies").arg(c);
     }
@@ -1735,6 +1955,11 @@ fn ytdlp_inventory(video_id: &str, out: &std::process::Output) -> Result<StreamI
             continue;
         }
         let height = f.get("height").and_then(Value::as_u64).unwrap_or(0) as u32;
+        let content_length = f
+            .get("filesize")
+            .and_then(Value::as_u64)
+            .filter(|&n| n > 0)
+            .or_else(|| url_clen(&url));
         let sf = StreamFormat {
             itag: s(f, "/format_id").and_then(|x| x.split('-').next().and_then(|n| n.parse().ok())).unwrap_or(0),
             url,
@@ -1748,7 +1973,7 @@ fn ytdlp_inventory(video_id: &str, out: &std::process::Output) -> Result<StreamI
             audio_language: s(f, "/language"),
             audio_lang_code: s(f, "/language").and_then(|c| clean_lang(&c)),
             audio_default: f.get("language_preference").and_then(Value::as_i64).unwrap_or(0) >= 0,
-            content_length: f.get("filesize").and_then(Value::as_u64),
+            content_length,
             is_audio: vcodec == "none",
             is_muxed: vcodec != "none" && acodec != "none",
         };
@@ -1763,8 +1988,12 @@ fn ytdlp_inventory(video_id: &str, out: &std::process::Output) -> Result<StreamI
     if info.hls_url.is_none() {
         info.hls_url = hls_master.or(hls_fallback_url);
     }
+    let had_no_direct_video = info.video.is_empty() && info.muxed.is_empty();
     ensure_hls_variants(video_id, &mut info);
     if info.video.is_empty() && !hls_fallback_video.is_empty() {
+        if !info.is_live && had_no_direct_video && info.hls_url.is_some() {
+            info.hls_only = true;
+        }
         info.video = hls_fallback_video;
     }
     if info.video.is_empty() && info.muxed.is_empty() && info.audio.is_empty() && info.hls_url.is_none() {
@@ -1928,11 +2157,27 @@ pub fn pick_formats<'a>(
             if !l.is_empty() {
                 cands = l;
             }
-        } else if !st.original_audio
-            && cands.iter().any(|a| a.audio_language.as_deref().map(|l| l.starts_with(&st.language)).unwrap_or(false))
-        {
-            // dubbed track in the interface language when the original isn't forced
-            cands.retain(|a| a.audio_language.as_deref().map(|l| l.starts_with(&st.language)).unwrap_or(false));
+        } else if !st.original_audio {
+            let lang_low = st.language.to_ascii_lowercase();
+            let lang_prefix = format!("{lang_low}-");
+            let matches_ui_lang = |a: &&StreamFormat| {
+                a.audio_lang_code.as_deref().is_some_and(|c| {
+                    let cl = c.to_ascii_lowercase();
+                    cl == lang_low || cl.starts_with(&lang_prefix)
+                }) || a.audio_language.as_deref().is_some_and(|l| {
+                    let ll = l.to_ascii_lowercase();
+                    ll == lang_low || ll.starts_with(&lang_prefix)
+                })
+            };
+            if cands.iter().any(matches_ui_lang) {
+                // dubbed track in the interface language when the original isn't forced
+                cands.retain(|a| matches_ui_lang(&a));
+            } else {
+                let d: Vec<&StreamFormat> = cands.iter().copied().filter(|a| a.audio_default).collect();
+                if !d.is_empty() {
+                    cands = d;
+                }
+            }
         } else {
             let d: Vec<&StreamFormat> = cands.iter().copied().filter(|a| a.audio_default).collect();
             if !d.is_empty() {
@@ -2503,5 +2748,167 @@ mod upcoming_slate_tests {
         let slate = super::parse_upcoming_slate(&overdue, Some("eMrhh_IxRd8")).unwrap();
         assert_eq!(slate.start_time, Some(1797739300));
         assert!(!super::player_confirms_not_upcoming(&overdue));
+    }
+
+    #[test]
+    fn unlock_challenges_keeps_fully_solved_formats_and_drops_unsolved_n_or_sig() {
+        let mut r = json!({
+            "streamingData": {
+                "adaptiveFormats": [
+                    {
+                        "itag": 137,
+                        "mimeType": "video/mp4; codecs=\"avc1.640028\"",
+                        "signatureCipher": "s=SIG_OK&sp=sig&url=https%3A%2F%2Fr1.googlevideo.com%2Fvideoplayback%3Fn%3DN_OK%26clen%3D998877"
+                    },
+                    {
+                        "itag": 248,
+                        "mimeType": "video/webm; codecs=\"vp9\"",
+                        "signatureCipher": "s=SIG_OK&sp=sig&url=https%3A%2F%2Fr1.googlevideo.com%2Fvideoplayback%3Fn%3DN_MISSING"
+                    },
+                    {
+                        "itag": 140,
+                        "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                        "url": "https://r1.googlevideo.com/videoplayback?n=N_OK&clen=112233"
+                    }
+                ],
+                "formats": []
+            }
+        });
+        let lists = ["adaptiveFormats", "formats"];
+        let entries: Vec<Vec<Option<super::UnlockEntry>>> = lists
+            .iter()
+            .map(|list| {
+                r.pointer(&format!("/streamingData/{list}"))
+                    .and_then(serde_json::Value::as_array)
+                    .cloned()
+                    .unwrap_or_default()
+                    .iter()
+                    .map(super::parse_unlock_entry)
+                    .collect()
+            })
+            .collect();
+        let mut solved = crate::api::jsc::Solved::default();
+        solved.sig.insert("SIG_OK".into(), "DECODED_SIG".into());
+        solved.n.insert("N_OK".into(), "DECODED_N".into());
+        super::apply_solved_challenges(&mut r, &lists, entries, &solved);
+
+        let info = super::parse_player(&r);
+        assert_eq!(info.video.len(), 1, "only itag 137 with both n and sig solved must be kept");
+        assert_eq!(info.video[0].itag, 137);
+        assert!(info.video[0].url.contains("sig=DECODED_SIG"));
+        assert!(info.video[0].url.contains("n=DECODED_N"));
+        assert_eq!(info.video[0].content_length, Some(998877), "parse_format should fall back to signed clen query param");
+        assert_eq!(info.audio.len(), 1, "audio format with solved n must be kept");
+        assert_eq!(info.audio[0].itag, 140);
+        assert!(info.audio[0].url.contains("n=DECODED_N"));
+        assert_eq!(info.audio[0].content_length, Some(112233));
+    }
+
+    #[test]
+    fn url_clen_and_ytdlp_inventory_handle_clen_and_hls_only_vods() {
+        #[cfg(windows)]
+        fn ok_status() -> std::process::ExitStatus {
+            use std::os::windows::process::ExitStatusExt;
+            std::process::ExitStatus::from_raw(0)
+        }
+        #[cfg(unix)]
+        fn ok_status() -> std::process::ExitStatus {
+            use std::os::unix::process::ExitStatusExt;
+            std::process::ExitStatus::from_raw(0)
+        }
+
+        assert_eq!(
+            super::url_clen("https://rr2---sn-abc.googlevideo.com/videoplayback?expire=1&clen=48291023&mime=video%2Fmp4#frag"),
+            Some(48291023)
+        );
+        assert_eq!(super::url_clen("https://rr2.googlevideo.com/videoplayback?clen=0"), None);
+        assert_eq!(super::url_clen("https://rr2.googlevideo.com/videoplayback?itag=140"), None);
+
+        // 1) Adaptive DASH JSON from yt-dlp with `filesize: null` must populate `content_length` from `&clen=`.
+        let dash_json = serde_json::to_vec(&json!({
+            "title": "Test DASH",
+            "channel": "Author",
+            "channel_id": "UC123",
+            "duration": 120.0,
+            "is_live": false,
+            "formats": [
+                {
+                    "format_id": "248",
+                    "url": "https://rr1.googlevideo.com/videoplayback?itag=248&clen=55443322",
+                    "protocol": "https",
+                    "ext": "webm",
+                    "vcodec": "vp9",
+                    "acodec": "none",
+                    "width": 1920,
+                    "height": 1080,
+                    "fps": 30.0,
+                    "tbr": 2500.0,
+                    "filesize": null
+                },
+                {
+                    "format_id": "251",
+                    "url": "https://rr1.googlevideo.com/videoplayback?itag=251&clen=2211000",
+                    "protocol": "https",
+                    "ext": "webm",
+                    "vcodec": "none",
+                    "acodec": "opus",
+                    "tbr": 160.0,
+                    "filesize": null
+                }
+            ]
+        }))
+        .unwrap();
+        let dash_out = std::process::Output {
+            status: ok_status(),
+            stdout: dash_json,
+            stderr: Vec::new(),
+        };
+        let dash_info = super::ytdlp_inventory("vid_dash", &dash_out).unwrap();
+        assert!(!dash_info.hls_only);
+        assert_eq!(dash_info.video[0].content_length, Some(55443322));
+        assert_eq!(dash_info.audio[0].content_length, Some(2211000));
+
+        // 2) HLS-only VOD JSON from yt-dlp (m3u8 formats only, no direct https video) must set `hls_only = true`
+        // so `playback_stream()` chooses `PlaybackStream::Hls` instead of sending `.m3u8` to Adaptive EDL `/s/{id}`.
+        let master_url = "https://manifest.googlevideo.com/api/manifest/hls_variant/test_vod_master.m3u8";
+        crate::player::proxy::remember_vod_playlist(
+            master_url,
+            "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3200000,RESOLUTION=1920x1080,FRAME-RATE=30.0,CODECS=\"avc1.640028,mp4a.40.2\"\nhttps://manifest.googlevideo.com/rendition_1080.m3u8\n"
+                .into(),
+        );
+        let hls_json = serde_json::to_vec(&json!({
+            "title": "Test HLS VOD",
+            "duration": 90.0,
+            "is_live": false,
+            "formats": [
+                {
+                    "format_id": "96",
+                    "url": "https://manifest.googlevideo.com/rendition_1080.m3u8",
+                    "manifest_url": master_url,
+                    "protocol": "m3u8_native",
+                    "ext": "mp4",
+                    "vcodec": "avc1.640028",
+                    "acodec": "mp4a.40.2",
+                    "width": 1920,
+                    "height": 1080,
+                    "fps": 30.0,
+                    "tbr": 3200.0
+                }
+            ]
+        }))
+        .unwrap();
+        let hls_out = std::process::Output {
+            status: ok_status(),
+            stdout: hls_json,
+            stderr: Vec::new(),
+        };
+        let hls_info = super::ytdlp_inventory("vid_hls", &hls_out).unwrap();
+        assert!(hls_info.hls_only, "m3u8-only VOD must be marked hls_only");
+        assert!(!hls_info.video.is_empty(), "quality menu variants must still be populated");
+        let chosen = super::playback_stream(&hls_info, 1080, "h264", None, false, false);
+        assert!(
+            matches!(chosen, Some(super::PlaybackStream::Hls(u)) if u == master_url),
+            "must route through PlaybackStream::Hls instead of Adaptive EDL"
+        );
     }
 }

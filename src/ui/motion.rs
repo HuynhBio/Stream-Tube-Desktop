@@ -225,8 +225,8 @@ thread_local! {
     static SWITCH_STATE: RefCell<HashMap<&'static str, (bool, u64)>> = RefCell::new(HashMap::new());
 }
 
-/// Renders a toggle switch knob that slides smoothly between `3px` and `21px`
-/// when toggled, respecting the active motion preset.
+/// Renders a toggle switch knob that slides smoothly between `0.1875rem` and `1.3125rem`
+/// (3px to 21px at 16px rem) when toggled, scaling cleanly with UI zoom and respecting the active motion preset.
 pub fn switch_knob(id: &'static str, on: bool) -> AnyElement {
     let anim_gen = SWITCH_STATE.with(|map| {
         let mut m = map.borrow_mut();
@@ -244,10 +244,10 @@ pub fn switch_knob(id: &'static str, on: bool) -> AnyElement {
             }
         }
     });
-    let target = if on { 21.0 } else { 3.0 };
-    let knob = div().absolute().top(px(3.)).size(px(16.)).rounded_full().bg(white());
+    let target = if on { 1.3125 } else { 0.1875 };
+    let knob = div().absolute().top(rems(0.1875)).size(rems(1.0)).rounded_full().bg(white());
     let Some(g) = anim_gen else {
-        return knob.left(px(target)).into_any_element();
+        return knob.left(rems(target)).into_any_element();
     };
     let dur = match mode() {
         MotionMode::Standard => Some(Duration::from_millis(130)),
@@ -256,13 +256,13 @@ pub fn switch_knob(id: &'static str, on: bool) -> AnyElement {
         MotionMode::Off => None,
     };
     let Some(dur) = dur else {
-        return knob.left(px(target)).into_any_element();
+        return knob.left(rems(target)).into_any_element();
     };
-    let from = if on { 3.0 } else { 21.0 };
+    let from = if on { 0.1875 } else { 1.3125 };
     knob.with_animation(
         SharedString::from(format!("sw-{id}-{g}")),
         Animation::new(dur).with_easing(ease_out_quint()),
-        move |d, t| d.left(px(from + (target - from) * t)),
+        move |d, t| d.left(rems(from + (target - from) * t)),
     )
     .into_any_element()
 }

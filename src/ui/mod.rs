@@ -333,23 +333,81 @@ pub fn chip(id: impl Into<ElementId>, label: impl Into<SharedString>, active: bo
         .child(label.into())
 }
 
-pub fn spinner(cx: &App) -> impl IntoElement {
-    let p = pal(cx);
-    div()
-        .flex()
-        .w_full()
-        .justify_center()
-        .py_8()
-        .child(
-            icon("loader-circle")
-                .size_8()
-                .text_color(p.text2)
-                .with_animation(
-                    "spin",
-                    Animation::new(std::time::Duration::from_millis(900)).repeat(),
-                    |svg, delta| svg.with_transformation(Transformation::rotate(percentage(delta))),
-                ),
-        )
+/// Self-contained 30fps spinner entity so rotating a loader never forces the
+/// entire parent page (WatchPage, HomePage, etc.) to re-render on every VSync.
+struct SpinnerView {
+    started: std::time::Instant,
+    last_render: std::time::Instant,
+    ticking: bool,
+}
+
+impl SpinnerView {
+    fn new() -> Self {
+        let now = std::time::Instant::now();
+        Self { started: now, last_render: now, ticking: false }
+    }
+
+    fn ensure_ticking(&mut self, cx: &mut Context<Self>) {
+        if self.ticking || crate::ui::motion::mode() == crate::ui::motion::MotionMode::Off {
+            return;
+        }
+        self.ticking = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(33)).await;
+                let keep_going = this
+                    .update(cx, |s, cx| {
+                        if crate::ui::motion::mode() == crate::ui::motion::MotionMode::Off
+                            || s.last_render.elapsed() > std::time::Duration::from_millis(300)
+                        {
+                            s.ticking = false;
+                            return false;
+                        }
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+}
+
+impl Render for SpinnerView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.last_render = std::time::Instant::now();
+        let p = pal(cx);
+        let static_only = crate::ui::motion::mode() == crate::ui::motion::MotionMode::Off || !window.is_window_active();
+        if !static_only {
+            self.ensure_ticking(cx);
+        }
+        let delta = if static_only {
+            0.0
+        } else {
+            (self.started.elapsed().as_secs_f32() / 0.9).fract()
+        };
+        icon("loader-circle")
+            .size_8()
+            .text_color(p.text2)
+            .with_transformation(Transformation::rotate(percentage(delta)))
+    }
+}
+
+#[derive(IntoElement)]
+pub struct Spinner;
+
+impl RenderOnce for Spinner {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let view = window.use_keyed_state("isolated-spinner-view", cx, |_, _| SpinnerView::new());
+        div().flex().w_full().justify_center().py_8().child(view)
+    }
+}
+
+pub fn spinner(_cx: &App) -> impl IntoElement {
+    Spinner
 }
 
 pub fn localize_placeholder(
@@ -475,6 +533,29 @@ pub fn avatar(url: Option<&str>, size: Pixels, name: &str, cx: &App) -> AnyEleme
             .child(name.chars().next().unwrap_or('?').to_uppercase().to_string())
             .into_any_element(),
     }
+}
+
+/// Renders overlapping circular avatars when a collaborative video has multiple
+/// channels (#673), or falls back to a single [`avatar`] otherwise.
+pub fn avatar_stack(primary: Option<&str>, extra: &[String], size: Pixels, name: &str, cx: &App) -> AnyElement {
+    if extra.len() < 2 || crate::store::settings_snapshot().hide_channel_avatars {
+        return avatar(primary.or_else(|| extra.first().map(String::as_str)), size, name, cx);
+    }
+    let p = pal(cx);
+    let shown: Vec<&str> = extra.iter().map(String::as_str).take(3).collect();
+    let overlap = size * 0.35;
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .children(shown.into_iter().enumerate().map(|(i, url)| {
+            div()
+                .flex_none()
+                .rounded_full()
+                .when(i > 0, |d| d.ml(-overlap).border_2().border_color(p.bg))
+                .child(avatar(Some(url), size, name, cx))
+        }))
+        .into_any_element()
 }
 
 pub fn copy_to_clipboard(text: String, cx: &mut App) {

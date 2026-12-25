@@ -7,6 +7,9 @@ pub struct VideoItem {
     pub channel_name: String,
     pub channel_id: Option<String>,
     pub channel_avatar: Option<String>,
+    /// Additional collaborator channel avatars (including primary) for collaborative videos (#673).
+    #[serde(default)]
+    pub channel_avatars: Vec<String>,
     pub thumbnail: String,
     pub compact_thumbnail: Option<String>,
     pub duration_text: Option<String>,
@@ -39,6 +42,9 @@ pub struct ChannelItem {
     pub id: String,
     pub name: String,
     pub avatar: Option<String>,
+    /// Additional collaborator avatars on collaborative videos (#673).
+    #[serde(default)]
+    pub avatars: Vec<String>,
     pub handle: Option<String>,
     pub subscribers_text: Option<String>,
     pub video_count_text: Option<String>,

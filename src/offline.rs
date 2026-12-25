@@ -64,23 +64,22 @@ fn sync_index(items: &[OfflineItem]) {
     }
 }
 
-/// Fast O(1) lookup returning `(file_path, quality_key, video_item)` if `video_id`
-/// has a saved offline copy on disk and offline viewing is enabled.
+/// Fast O(1) in-memory lookup returning `(file_path, quality_key, video_item)` if `video_id`
+/// has a saved offline copy and offline viewing is enabled (no disk I/O in render hot paths).
 pub fn info_for(id: &str) -> Option<(String, String, VideoItem)> {
     if !store::settings_snapshot().offline_enabled {
         return None;
     }
     let (path, quality, video, _) = OFFLINE_INDEX.lock().get(id).cloned()?;
-    Path::new(&path).is_file().then_some((path, quality, video))
+    Some((path, quality, video))
 }
 
-/// Returns the locally cached thumbnail file path for a saved offline video, if present on disk.
+/// Returns the locally cached thumbnail file path for a saved offline video (in-memory index).
 pub fn local_thumb_for(id: &str) -> Option<String> {
     if !store::settings_snapshot().offline_enabled {
         return None;
     }
-    let thumb = OFFLINE_INDEX.lock().get(id).and_then(|e| e.3.clone())?;
-    Path::new(&thumb).is_file().then_some(thumb)
+    OFFLINE_INDEX.lock().get(id).and_then(|e| e.3.clone())
 }
 
 #[derive(Default, Clone, Copy)]
@@ -291,20 +290,23 @@ fn save_library(cx: &App) {
     }
 }
 
-/// State of `video_id` in the Offline library:
-/// - `Some(true)`: saved and ready on disk
+/// State of `video_id` in the Offline library (pure in-memory, no disk stat in render):
+/// - `Some(true)`: saved and ready
 /// - `Some(false)`: queued or currently saving
 /// - `None`: not saved offline
 pub fn video_state(id: &str, cx: &App) -> Option<bool> {
     if !store::settings_snapshot().offline_enabled {
         return None;
     }
+    if OFFLINE_INDEX.lock().contains_key(id) {
+        return Some(true);
+    }
     let lib = cx.try_global::<OfflineLibrary>()?;
     let items = lib.items.lock();
     let mut state = None;
     for it in items.iter().rev().filter(|it| it.video.id == id) {
         match &it.status {
-            OfflineStatus::Ready(path) if Path::new(path).is_file() => return Some(true),
+            OfflineStatus::Ready(_) => return Some(true),
             OfflineStatus::Queued | OfflineStatus::Downloading => state = Some(false),
             _ => {}
         }

@@ -158,6 +158,9 @@ fn main() {
                     appears_transparent: true,
                     ..Default::default()
                 }),
+                // On Linux (especially KDE Plasma / KWin), ask for client-side decorations so
+                // the WM doesn't draw a second server-side titlebar above our custom topbar (#664).
+                window_decorations: Some(WindowDecorations::Client),
                 window_min_size: Some(size(px(720.), px(480.))),
                 // GPUI draws an inactive window at most ~30 times a second by default, so a
                 // 60 fps video watched next to another app ran at half rate; frames are only

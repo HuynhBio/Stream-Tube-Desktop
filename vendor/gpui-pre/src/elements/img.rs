@@ -250,6 +250,7 @@ struct ImgState {
     frame_index: usize,
     last_frame_time: Option<Instant>,
     started_loading: Option<(Instant, Task<()>)>,
+    next_frame_timer: Option<(Task<()>, Arc<std::sync::atomic::AtomicBool>)>,
 }
 
 /// The image layout state between frames
@@ -288,6 +289,7 @@ impl Element for Img {
                     frame_index: 0,
                     last_frame_time: None,
                     started_loading: None,
+                    next_frame_timer: None,
                 })
             });
 
@@ -320,22 +322,26 @@ impl Element for Img {
                                         if let Some(last_frame_time) = state.last_frame_time {
                                             let elapsed = current_time - last_frame_time;
                                             let frame_duration =
-                                                Duration::from(data.delay(state.frame_index));
+                                                Duration::from(data.delay(state.frame_index))
+                                                    .max(Duration::from_millis(16));
 
                                             if elapsed >= frame_duration {
                                                 state.frame_index =
                                                     (state.frame_index + 1) % frame_count;
                                                 state.last_frame_time =
-                                                    Some(current_time - (elapsed - frame_duration));
+                                                    Some(current_time - (elapsed - frame_duration).min(frame_duration));
+                                                state.next_frame_timer = None;
                                             }
                                         } else {
                                             state.last_frame_time = Some(current_time);
                                         }
                                     } else {
                                         state.last_frame_time = None;
+                                        state.next_frame_timer = None;
                                     }
                                 } else {
                                     state.last_frame_time = None;
+                                    state.next_frame_timer = None;
                                 }
                                 state.started_loading = None;
                                 frame_index = state.frame_index;
@@ -379,8 +385,34 @@ impl Element for Img {
                                 && data.frame_count() > 1
                                 && window.is_window_active()
                                 && !cx.reduce_motion()
+                                && let Some(state) = &mut state
                             {
-                                window.request_animation_frame();
+                                let already_scheduled = state
+                                    .next_frame_timer
+                                    .as_ref()
+                                    .is_some_and(|(_, pending)| pending.load(std::sync::atomic::Ordering::Acquire));
+                                if !already_scheduled {
+                                    let frame_duration = Duration::from(data.delay(frame_index))
+                                        .max(Duration::from_millis(16));
+                                    let elapsed = state
+                                        .last_frame_time
+                                        .map(|t| t.elapsed())
+                                        .unwrap_or_default();
+                                    let wait = frame_duration
+                                        .saturating_sub(elapsed)
+                                        .max(Duration::from_millis(16));
+                                    let pending = Arc::new(std::sync::atomic::AtomicBool::new(true));
+                                    let pending_done = pending.clone();
+                                    let current_view = window.current_view();
+                                    let task = window.spawn(cx, async move |cx| {
+                                        cx.background_executor().timer(wait).await;
+                                        pending_done.store(false, std::sync::atomic::Ordering::Release);
+                                        let _ = cx.update(move |_, cx| {
+                                            cx.notify(current_view);
+                                        });
+                                    });
+                                    state.next_frame_timer = Some((task, pending));
+                                }
                             }
                         }
                         Some(_err) => {

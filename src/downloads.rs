@@ -143,14 +143,15 @@ pub fn format_display(format: &str) -> String {
 }
 
 /// Where a video stands in the download list: `Some(true)` once a finished
-/// download's file is still on disk, `Some(false)` while one is queued or running.
+/// download is recorded, `Some(false)` while one is queued or running.
+/// Avoids synchronous disk I/O during UI render passes (`PF-03`).
 pub fn video_state(id: &str, cx: &App) -> Option<bool> {
     let d = cx.try_global::<Downloads>()?;
     let jobs = d.jobs.lock();
     let mut state = None;
     for j in jobs.iter().filter(|j| j.video.id == id && !TRANSCRIPTS.iter().any(|(f, _)| *f == j.format)) {
         match &j.status {
-            JobStatus::Done(path) if std::path::Path::new(path).is_file() => return Some(true),
+            JobStatus::Done(_) => return Some(true),
             JobStatus::Queued | JobStatus::Running => state = Some(false),
             _ => {}
         }
@@ -712,43 +713,76 @@ fn ytdlp_run(bin: &str, dir: &std::path::Path, url: &str, fmt: &str, s: &store::
             cmd.args(["--sponsorblock-mark", "all"]);
         }
         hide_window(&mut cmd);
+        let before_files: std::collections::HashSet<std::ffi::OsString> = std::fs::read_dir(dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name())
+            .collect();
         let mut child = cmd.spawn()?;
+        let pid = child.id();
         progress(0.0, translate("Getting video info…"));
         let stdout = child.stdout.take().unwrap();
-        // drain stderr on its own thread so a chatty yt-dlp can't block on a full pipe
         let stderr = child.stderr.take().unwrap();
-        let err_reader = std::thread::spawn(move || {
-            let mut b = Vec::new();
-            let _ = std::io::Read::read_to_end(&mut BufReader::new(stderr), &mut b);
-            String::from_utf8_lossy(&b).into_owned()
-        });
+        let done = AtomicBool::new(false);
         let mut final_path = String::new();
-        // video and audio arrive one after the other: weight them 90 / 10
-        let (mut phase, mut last_pct) = (0u32, 0.0f32);
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if cancel.load(Ordering::SeqCst) {
-                let _ = child.kill();
-                anyhow::bail!("cancelled");
-            }
-            if let Some(rest) = line.strip_prefix("[dl]") {
-                let mut parts = rest.trim().split('|');
-                let pct = parts.next().and_then(|p| p.trim().trim_end_matches('%').parse::<f32>().ok()).unwrap_or(0.0);
-                let speed = parts.next().unwrap_or("").trim();
-                let eta = parts.next().unwrap_or("").trim();
-                if pct + 20.0 < last_pct {
-                    phase += 1;
+        let mut err = String::new();
+        std::thread::scope(|scope| {
+            // Drain stderr on its own thread so a chatty yt-dlp can't block on a full pipe.
+            let err_handle = scope.spawn(move || {
+                let mut b = Vec::new();
+                let _ = std::io::Read::read_to_end(&mut BufReader::new(stderr), &mut b);
+                String::from_utf8_lossy(&b).into_owned()
+            });
+            // Watch the cancel flag independently of stdout so cancellation kills the entire
+            // process tree immediately (including PyInstaller's inner yt-dlp.exe & ffmpeg.exe
+            // on Windows) even while blocked in metadata fetch or muxing (#635).
+            let done_ref = &done;
+            scope.spawn(move || {
+                while !done_ref.load(Ordering::SeqCst) {
+                    if cancel.load(Ordering::SeqCst) {
+                        kill_process_tree(pid);
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(80));
                 }
-                last_pct = pct;
-                let overall = if phase == 0 { pct / 100.0 * 0.9 } else { 0.9 + pct / 100.0 * 0.1 };
-                let what = if phase == 0 { "" } else { translate("Audio, ") };
-                let detail = if pct >= 100.0 { translate("Finishing…").to_string() } else { tf!("{0}{1}%, {2}, {3} left", what, format_args!("{:.0}", pct), speed, eta) };
-                progress(overall.min(0.99), &detail);
-            } else if !line.starts_with('[') && !line.trim().is_empty() {
-                final_path = line.trim().to_string();
+            });
+            // video and audio arrive one after the other: weight them 90 / 10
+            let (mut phase, mut last_pct) = (0u32, 0.0f32);
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if cancel.load(Ordering::SeqCst) {
+                    continue;
+                }
+                if let Some(rest) = line.strip_prefix("[dl]") {
+                    let mut parts = rest.trim().split('|');
+                    let pct = parts.next().and_then(|p| p.trim().trim_end_matches('%').parse::<f32>().ok()).unwrap_or(0.0);
+                    let speed = parts.next().unwrap_or("").trim();
+                    let eta = parts.next().unwrap_or("").trim();
+                    if pct + 20.0 < last_pct {
+                        phase += 1;
+                    }
+                    last_pct = pct;
+                    let overall = if phase == 0 { pct / 100.0 * 0.9 } else { 0.9 + pct / 100.0 * 0.1 };
+                    let what = if phase == 0 { "" } else { translate("Audio, ") };
+                    let detail = if pct >= 100.0 {
+                        translate("Finishing…").to_string()
+                    } else {
+                        tf!("{0}{1}%, {2}, {3} left", what, format_args!("{:.0}", pct), speed, eta)
+                    };
+                    progress(overall.min(0.99), &detail);
+                } else if !line.starts_with('[') && !line.trim().is_empty() {
+                    final_path = line.trim().to_string();
+                }
             }
-        }
+            done.store(true, Ordering::SeqCst);
+            err = err_handle.join().unwrap_or_default();
+        });
         let status = child.wait()?;
-        let err = err_reader.join().unwrap_or_default();
+        if cancel.load(Ordering::SeqCst) {
+            cleanup_ytdlp_partials(dir, &before_files, &final_path);
+            anyhow::bail!("cancelled");
+        }
         if !status.success() {
             let last = err.lines().rev().find(|l| l.contains("ERROR")).or(err.lines().last()).unwrap_or("yt-dlp failed").to_string();
             if last.contains("confirm you") && last.contains("bot") {
@@ -757,6 +791,70 @@ fn ytdlp_run(bin: &str, dir: &std::path::Path, url: &str, fmt: &str, s: &store::
             anyhow::bail!("{}", last.trim_start_matches("ERROR: ").trim());
         }
         Ok(if final_path.is_empty() { dir.to_string_lossy().into_owned() } else { final_path })
+    }
+}
+
+/// Terminates a spawned tool and its child processes (e.g. PyInstaller's inner yt-dlp.exe
+/// and ffmpeg.exe on Windows, or child processes on Unix).
+fn kill_process_tree(pid: u32) {
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new("taskkill");
+        cmd.args(["/F", "/T", "/PID", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        hide_window(&mut cmd);
+        let _ = cmd.status();
+    }
+    #[cfg(unix)]
+    {
+        let pid_str = pid.to_string();
+        let _ = Command::new("pkill")
+            .args(["-KILL", "-P", &pid_str])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let _ = Command::new("kill")
+            .args(["-KILL", &pid_str])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+/// Removes partial/temporary files created by a cancelled yt-dlp run (`.part`, `.ytdl`,
+/// `.part-Frag*`, `.temp.*`, intermediate stream files).
+fn cleanup_ytdlp_partials(dir: &std::path::Path, before_files: &std::collections::HashSet<std::ffi::OsString>, final_path: &str) {
+    let is_partial = |name: &str| {
+        let low = name.to_ascii_lowercase();
+        low.ends_with(".part")
+            || low.ends_with(".ytdl")
+            || low.ends_with(".tmp")
+            || low.contains(".part-frag")
+            || low.contains(".temp.")
+            || low.contains(".f") && (low.ends_with(".mp4") || low.ends_with(".webm") || low.ends_with(".m4a") || low.ends_with(".mkv"))
+    };
+    for attempt in 0..4 {
+        let mut remaining = false;
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for e in entries.flatten() {
+                let fname = e.file_name();
+                if before_files.contains(&fname) {
+                    continue;
+                }
+                let s = fname.to_string_lossy();
+                let path = e.path();
+                if is_partial(&s) || (!final_path.is_empty() && path == std::path::Path::new(final_path)) {
+                    if std::fs::remove_file(&path).is_err() && path.exists() {
+                        remaining = true;
+                    }
+                }
+            }
+        }
+        if !remaining || attempt == 3 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(120));
     }
 }
 
@@ -801,11 +899,16 @@ fn native_download(job: &Job, dir: &std::path::Path, name: Option<&str>, cancel:
     });
     let path = dir.join(format!("{stem}.{ext}"));
     let mut f = std::fs::File::create(&path)?;
-    crate::api::http::download_to(&fmt.url, &mut f, |done, total| {
+    let dl_res = crate::api::http::download_to(&fmt.url, &mut f, |done, total| {
         let p = total.map(|t| done as f32 / t as f32).unwrap_or(0.0);
         progress(p, &format!("{:.1} MB", done as f64 / 1e6));
         !cancel.load(Ordering::SeqCst)
-    })?;
+    });
+    drop(f);
+    if dl_res.is_err() || cancel.load(Ordering::SeqCst) {
+        let _ = std::fs::remove_file(&path);
+    }
+    dl_res?;
     Ok(path.to_string_lossy().into_owned())
 }
 
@@ -1431,13 +1534,18 @@ fn ytdlp_dir() -> std::path::PathBuf {
 }
 
 fn ffmpeg_on_system_path() -> bool {
-    static ON_PATH: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON_PATH.get_or_init(|| {
-        let mut c = Command::new("ffmpeg");
-        c.arg("-version").stdout(Stdio::null()).stderr(Stdio::null());
-        hide_window(&mut c);
-        c.status().map(|s| s.success()).unwrap_or(false)
-    })
+    static FOUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if FOUND.load(Ordering::Relaxed) {
+        return true;
+    }
+    let mut c = Command::new("ffmpeg");
+    c.arg("-version").stdout(Stdio::null()).stderr(Stdio::null());
+    hide_window(&mut c);
+    let ok = c.status().map(|s| s.success()).unwrap_or(false);
+    if ok {
+        FOUND.store(true, Ordering::Relaxed);
+    }
+    ok
 }
 
 /// FFmpeg resolver:

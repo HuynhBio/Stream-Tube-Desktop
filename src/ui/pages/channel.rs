@@ -26,6 +26,7 @@ pub struct ChannelPage {
     continuation: Option<String>,
     loading_more: bool,
     scroll: ScrollHandle,
+    grid_top_y: std::rc::Rc<std::cell::Cell<f32>>,
     search: Entity<InputState>,
     searching: Option<String>,
     serial: u64,
@@ -68,6 +69,7 @@ impl ChannelPage {
             continuation: None,
             loading_more: false,
             scroll: ScrollHandle::new(),
+            grid_top_y: std::rc::Rc::new(std::cell::Cell::new(0.0)),
             search,
             searching: None,
             serial: 0,
@@ -250,6 +252,48 @@ impl ChannelPage {
             });
         })
         .detach();
+    }
+
+    /// Computes the visible row slice `(start_row, end_row, top_spacer_px, bottom_spacer_px, top_marker)`
+    /// so channels with hundreds of videos only construct GPUI card trees for visible + overscan rows (#PF-03).
+    fn grid_window(
+        scroll: &ScrollHandle,
+        grid_top: &std::rc::Rc<std::cell::Cell<f32>>,
+        total_rows: usize,
+        row_h: f32,
+    ) -> (usize, usize, f32, f32, AnyElement) {
+        let sb = scroll.bounds();
+        let vp_h = f32::from(sb.size.height).max(800.0);
+        let scroll_top = (-f32::from(scroll.offset().y)).max(0.0);
+        let sb_origin_y = f32::from(sb.origin.y);
+        let top_cell = grid_top.clone();
+        let marker = div()
+            .w_full()
+            .h(px(0.))
+            .child(
+                canvas(
+                    move |b, _, _| {
+                        let abs_y = (f32::from(b.origin.y) - sb_origin_y) + scroll_top;
+                        if abs_y.is_finite() && abs_y >= 0.0 {
+                            top_cell.set(abs_y);
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .size_full(),
+            )
+            .into_any_element();
+        if total_rows <= 6 || row_h <= 1.0 {
+            return (0, total_rows, 0.0, 0.0, marker);
+        }
+        let overscan = 3usize;
+        let rel_top = (scroll_top - grid_top.get()).max(0.0);
+        let first = ((rel_top / row_h).floor() as usize).saturating_sub(overscan).min(total_rows);
+        let visible_rows = (vp_h / row_h).ceil() as usize + overscan * 2 + 1;
+        let last = (first + visible_rows).min(total_rows);
+        let top_sp = first as f32 * row_h;
+        let bot_sp = total_rows.saturating_sub(last) as f32 * row_h;
+        (first, last, top_sp, bot_sp, marker)
     }
 }
 
@@ -540,11 +584,71 @@ impl Render for ChannelPage {
                     if items.is_empty() {
                         empty_state("video-off", "This channel has no content here", "", cx).into_any_element()
                     } else if tab_kind == "shorts" && self.searching.is_none() {
-                        let (_, w) = grid_columns(width, 200.0, window.rem_size());
-                        grid(items.iter().filter_map(|i| i.as_video()).map(|v| shorts_card(v, w, cx)).collect(), width).into_any_element()
+                        let (cols, w) = grid_columns(width, 200.0, window.rem_size());
+                        let cols = cols.max(1);
+                        let ch_shorts: Arc<Vec<VideoItem>> =
+                            Arc::new(items.iter().filter_map(|i| i.as_video().cloned()).collect());
+                        let ch_cont = self.continuation.clone();
+                        let row_h = f32::from(w) * (16.0 / 9.0) + f32::from(window.rem_size()) * 4.5 + f32::from(grid_row_gap());
+                        let total_rows = ch_shorts.len().div_ceil(cols);
+                        let (start_row, end_row, top_sp, bot_sp, marker) =
+                            Self::grid_window(&self.scroll, &self.grid_top_y, total_rows, row_h);
+                        let mut col = div().flex().flex_col().w_full().child(marker);
+                        if top_sp > 0.0 {
+                            col = col.child(div().flex_none().h(px(top_sp)));
+                        }
+                        for r in start_row..end_row {
+                            let from = r * cols;
+                            let to = (from + cols).min(ch_shorts.len());
+                            let row_els: Vec<AnyElement> = ch_shorts[from..to]
+                                .iter()
+                                .map(|v| {
+                                    let seed = v.id.clone();
+                                    let list = ch_shorts.clone();
+                                    let cont = ch_cont.clone();
+                                    let prep: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+                                        crate::ui::pages::shorts::set_channel_shorts_context(
+                                            seed.clone(),
+                                            (*list).clone(),
+                                            cont.clone(),
+                                        );
+                                    });
+                                    shorts_card_with_prepare(v, w, Some(prep), cx)
+                                })
+                                .collect();
+                            col = col.child(grid(row_els, width).flex_nowrap().pb(grid_row_gap()));
+                        }
+                        if bot_sp > 0.0 {
+                            col = col.child(div().flex_none().h(px(bot_sp)));
+                        }
+                        if self.loading_more {
+                            col = col.child(spinner(cx));
+                        }
+                        col.into_any_element()
                     } else {
-                        let (_, w) = grid_columns(width, 280.0, window.rem_size());
-                        let mut col = div().flex().flex_col().gap_6().child(grid(items.iter().map(|i| grid_item(i, w, tab_kind == "featured" || self.searching.is_some(), cx)).collect(), width));
+                        let (cols, w) = grid_columns(width, 280.0, window.rem_size());
+                        let cols = cols.max(1);
+                        let show_ch = tab_kind == "featured" || self.searching.is_some();
+                        let row_h = f32::from(w) * (9.0 / 16.0) + f32::from(window.rem_size()) * 7.0 + f32::from(grid_row_gap());
+                        let total_rows = items.len().div_ceil(cols);
+                        let (start_row, end_row, top_sp, bot_sp, marker) =
+                            Self::grid_window(&self.scroll, &self.grid_top_y, total_rows, row_h);
+                        let mut col = div().flex().flex_col().w_full().child(marker);
+                        if top_sp > 0.0 {
+                            col = col.child(div().flex_none().h(px(top_sp)));
+                        }
+                        for r in start_row..end_row {
+                            let from = r * cols;
+                            let to = (from + cols).min(items.len());
+                            let row_els: Vec<AnyElement> = items[from..to]
+                                .iter()
+                                .map(|i| grid_item(i, w, show_ch, cx))
+                                .collect();
+                            col = col.child(grid(row_els, width).flex_nowrap().pb(grid_row_gap()));
+                        }
+                        if bot_sp > 0.0 {
+                            col = col.child(div().flex_none().h(px(bot_sp)));
+                        }
                         if self.loading_more {
                             col = col.child(spinner(cx));
                         }

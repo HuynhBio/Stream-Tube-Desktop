@@ -23,6 +23,37 @@ struct ShortSlide {
 
 type ReplyList = (Vec<Comment>, Option<String>);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ShortsFeedSource {
+    Reel,
+    Search,
+    Channel,
+}
+
+struct ChannelShortsContext {
+    seed_id: String,
+    items: Vec<VideoItem>,
+    continuation: Option<String>,
+}
+
+static CHANNEL_SHORTS_CTX: parking_lot::Mutex<Option<ChannelShortsContext>> = parking_lot::Mutex::new(None);
+
+/// Hands off a channel's Shorts list + continuation token when opening a Short from a channel's Shorts tab,
+/// so swiping advances through that channel's Shorts instead of the global Shorts feed (#PB-12).
+pub fn set_channel_shorts_context(seed_id: String, items: Vec<VideoItem>, continuation: Option<String>) {
+    *CHANNEL_SHORTS_CTX.lock() = Some(ChannelShortsContext { seed_id, items, continuation });
+}
+
+fn take_channel_shorts_context(seed_id: &str) -> Option<(Vec<VideoItem>, Option<String>)> {
+    let mut guard = CHANNEL_SHORTS_CTX.lock();
+    if guard.as_ref().is_some_and(|ctx| ctx.seed_id == seed_id) {
+        let ctx = guard.take()?;
+        Some((ctx.items, ctx.continuation))
+    } else {
+        None
+    }
+}
+
 pub struct ShortsPage {
     player: Entity<Player>,
     list: Vec<VideoItem>,
@@ -37,8 +68,8 @@ pub struct ShortsPage {
     last_wheel: Instant,
     wheel_used: bool,
     continuation: Option<String>,
-    /// `true` while the reel sequence feeds the list (its continuation is a reel token)
-    reel_feed: bool,
+    /// Which feed supplies continuation pages (global reel, channel Shorts tab, or search fallback)
+    feed_source: ShortsFeedSource,
     /// title / channel / comments token per Short (the feed only carries ids)
     meta: HashMap<String, WatchInfo>,
     show_comments: bool,
@@ -94,7 +125,7 @@ impl ShortsPage {
             last_wheel: Instant::now(),
             wheel_used: false,
             continuation: None,
-            reel_feed: false,
+            feed_source: ShortsFeedSource::Search,
             meta: HashMap::new(),
             show_comments: false,
             rating_pop: (0, 0),
@@ -108,6 +139,20 @@ impl ShortsPage {
             _sub: sub,
         };
         let cur_playing = player(cx).read(cx).video.clone();
+        if let Some(id) = start.as_deref()
+            && let Some((mut ch_items, ch_cont)) = take_channel_shorts_context(id)
+            && !ch_items.is_empty()
+        {
+            for v in &mut ch_items {
+                v.is_short = true;
+            }
+            s.idx = ch_items.iter().position(|v| v.id == id).unwrap_or(0);
+            s.list = ch_items;
+            s.continuation = ch_cont;
+            s.feed_source = ShortsFeedSource::Channel;
+            s.loading = false;
+            return s;
+        }
         let initial_id: Option<String> = if let Some(id) = &start {
             let item = match cur_playing {
                 Some(mut v) if v.id == *id => {
@@ -173,7 +218,7 @@ impl ShortsPage {
                     }
                 }
                 this.continuation = res.1;
-                this.reel_feed = res.2;
+                this.feed_source = if res.2 { ShortsFeedSource::Reel } else { ShortsFeedSource::Search };
 
                 cx.notify();
             });
@@ -236,27 +281,38 @@ impl ShortsPage {
     fn load_more_if_needed(&mut self, cx: &mut Context<Self>) {
         if self.idx + 3 >= self.list.len()
             && let Some(tok) = self.continuation.take() {
-                let reel = self.reel_feed;
+                let source = self.feed_source;
                 cx.spawn(async move |this, cx| {
-                    let res = blocking(move || {
-                        if reel {
-                            innertube::shorts_feed(Some(&tok), None)
-                        } else {
-                            innertube::search_continue(&tok).map(|p| {
-                                let items = p
-                                    .items
-                                    .into_iter()
-                                    .filter_map(|i| match i {
-                                        Item::Video(mut v) => {
-                                            v.is_short = true;
-                                            Some(v)
-                                        }
-                                        _ => None,
-                                    })
-                                    .collect();
-                                (items, p.continuation)
-                            })
-                        }
+                    let res = blocking(move || match source {
+                        ShortsFeedSource::Reel => innertube::shorts_feed(Some(&tok), None),
+                        ShortsFeedSource::Channel => innertube::browse_continue(&tok).map(|p| {
+                            let items = p
+                                .items
+                                .into_iter()
+                                .filter_map(|i| match i {
+                                    Item::Video(mut v) => {
+                                        v.is_short = true;
+                                        Some(v)
+                                    }
+                                    _ => None,
+                                })
+                                .collect();
+                            (items, p.continuation)
+                        }),
+                        ShortsFeedSource::Search => innertube::search_continue(&tok).map(|p| {
+                            let items = p
+                                .items
+                                .into_iter()
+                                .filter_map(|i| match i {
+                                    Item::Video(mut v) => {
+                                        v.is_short = true;
+                                        Some(v)
+                                    }
+                                    _ => None,
+                                })
+                                .collect();
+                            (items, p.continuation)
+                        }),
                     })
                     .await;
                     if let Ok((items, cont)) = res {
@@ -1143,6 +1199,7 @@ impl Render for ShortsPage {
                         id,
                         name: v.channel_name.clone(),
                         avatar: v.channel_avatar.clone(),
+                        avatars: v.channel_avatars.clone(),
                         handle: None,
                         subscribers_text: None,
                         video_count_text: None,

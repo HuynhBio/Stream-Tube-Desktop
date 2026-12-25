@@ -80,30 +80,41 @@ pub fn hover(id: &str, hovered: bool, cx: &mut App) {
     if !store::settings_snapshot().hover_preview {
         return;
     }
-    // no previews while a video is playing (e.g. hovering "Up next")
-    {
-        let pl = crate::player::controller::player(cx).read(cx);
-        if pl.video.is_some() && !pl.paused && !pl.eof {
-            return;
-        }
+    // no previews while a video is playing in any tab (e.g. hovering "Up next" or browsing while background tab plays)
+    if crate::player::controller::tab_players(cx).iter().any(|tp| {
+        let pl = tp.read(cx);
+        pl.video.is_some() && !pl.paused && !pl.eof
+    }) {
+        return;
     }
     let id = id.to_string();
-    if p.read(cx).id.as_deref() != Some(id.as_str()) {
-        cx.global::<PreviewSlot>().0.set(None);
-    }
     let serial = p.update(cx, |p, cx| {
         p.serial += 1;
         if p.id.as_deref() != Some(id.as_str()) {
-            p.clear(cx);
+            // Only clear & notify when another preview was actually showing/active;
+            // sweeping the pointer across thumbnails should not trigger UI redraws
+            // until the hover rest delay fires (#PF-03).
+            if p.frame.is_some() || p.ready {
+                cx.global::<PreviewSlot>().0.set(None);
+                p.clear(cx);
+                cx.emit(PreviewEvent::TargetChanged);
+            }
             p.id = Some(id.clone());
-            cx.emit(PreviewEvent::TargetChanged);
         }
         p.serial
     });
     // wait for the pointer to rest, then resolve streams and start
     cx.spawn(async move |cx| {
         cx.background_executor().timer(DELAY).await;
-        let current = cx.update(|cx| preview(cx).read(cx).serial == serial);
+        let current = cx.update(|cx| {
+            let p = preview(cx);
+            if p.read(cx).serial != serial {
+                return false;
+            }
+            cx.global::<PreviewSlot>().0.set(None);
+            p.update(cx, |_, cx| cx.emit(PreviewEvent::TargetChanged));
+            true
+        });
         if !current {
             return;
         }

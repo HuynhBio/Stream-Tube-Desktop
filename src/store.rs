@@ -636,7 +636,11 @@ fn make_private(dir: &std::path::Path) {
     if let Ok(entries) = std::fs::read_dir(dir) {
         for e in entries.flatten() {
             if e.file_type().is_ok_and(|t| t.is_file()) {
-                let _ = std::fs::set_permissions(e.path(), std::fs::Permissions::from_mode(0o600));
+                // Preserve owner execute bit on binaries such as downloaded yt-dlp (#663).
+                let is_exec = e.file_name() == "yt-dlp"
+                    || e.metadata().is_ok_and(|m| m.permissions().mode() & 0o111 != 0);
+                let mode = if is_exec { 0o700 } else { 0o600 };
+                let _ = std::fs::set_permissions(e.path(), std::fs::Permissions::from_mode(mode));
             }
         }
     }
@@ -1079,6 +1083,36 @@ pub struct HistoryEntry {
     pub watched_at: i64,
     pub progress: f64,
     pub duration: f64,
+}
+
+/// Imports a watch history entry while preserving its original watch timestamp,
+/// progress, and duration (even if live watch-history recording is currently paused).
+pub fn history_import_entry(v: &VideoItem, watched_at: i64, progress: f64, duration: f64) {
+    let ts = if watched_at > 0 { watched_at } else { crate::api::json::now() };
+    let progress = if progress.is_finite() && progress > 0.0 { progress } else { 0.0 };
+    let duration = if duration.is_finite() && duration > 0.0 { duration } else { 0.0 };
+    let result = (|| -> Result<()> {
+        let j = serde_json::to_string(v)?;
+        let mut conn = db().lock();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO history(video_id, json, watched_at, progress, duration) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(video_id) DO UPDATE SET
+               json=excluded.json,
+               watched_at=MAX(history.watched_at, excluded.watched_at),
+               progress=CASE WHEN excluded.progress > 0 THEN excluded.progress ELSE history.progress END,
+               duration=CASE WHEN excluded.duration > 0 THEN excluded.duration ELSE history.duration END",
+            params![v.id, j, ts, progress, duration],
+        )?;
+        tx.execute("UPDATE history_sync SET removed=0 WHERE video_id=?1 AND removed<>0", [&v.id])?;
+        tx.commit()?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        eprintln!("streamtube: could not import watch history: {error}");
+    } else {
+        crate::feed::bump_status_generation();
+    }
 }
 
 pub fn history_add(v: &VideoItem) {

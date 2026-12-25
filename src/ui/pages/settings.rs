@@ -53,6 +53,7 @@ pub struct SettingsPage {
     dd_opened_scroll_y: Pixels,
     dd_clip: std::cell::Cell<Option<Bounds<Pixels>>>,
     dd_overlay: std::cell::RefCell<Option<AnyElement>>,
+    rem_size: std::cell::Cell<Pixels>,
     cap_drag: Option<u32>,
     cap_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     search: Entity<InputState>,
@@ -162,6 +163,7 @@ impl SettingsPage {
             dd_opened_scroll_y: px(0.),
             dd_clip: std::cell::Cell::new(None),
             dd_overlay: std::cell::RefCell::new(None),
+            rem_size: std::cell::Cell::new(px(16.)),
             cap_drag: None,
             cap_bounds: std::rc::Rc::new(std::cell::Cell::new(Bounds::default())),
             search,
@@ -667,8 +669,8 @@ fn switch(id: &'static str, on: bool, set: fn(&mut Settings, bool), cx: &App) ->
         .id(id)
         .flex_none()
         .relative()
-        .w(px(40.))
-        .h(px(22.))
+        .w(rems(2.5))
+        .h(rems(1.375))
         .rounded_full()
         .cursor_pointer()
         .bg(if on { p.accent } else { p.hover })
@@ -690,7 +692,8 @@ fn segmented<T: PartialEq + Clone + 'static>(id: &'static str, options: &[(T, &s
             div()
                 .id(SharedString::from(format!("{id}-{i}")))
                 .px_3()
-                .h(px(28.))
+                .min_h(rems(1.75))
+                .py_1()
                 .flex()
                 .items_center()
                 .rounded_md()
@@ -717,7 +720,7 @@ fn accent_swatches(cur: u32, cx: &App) -> Div {
         d = d.child(
             div()
                 .id(SharedString::from(format!("accent-{name}")))
-                .size(px(28.))
+                .size(rems(1.75))
                 .rounded_full()
                 .p(px(3.))
                 .border_2()
@@ -736,7 +739,7 @@ fn accent_swatches(cur: u32, cx: &App) -> Div {
 
 fn text_field(st: &Entity<InputState>, w: f32, cx: &App) -> impl IntoElement {
     let p = pal(cx);
-    div().w(px(w)).px_3().py_1().rounded_lg().border_1().border_color(p.border).bg(p.bg).child(Input::new(st).appearance(false))
+    div().w(rems(w / 16.0)).px_3().py_1().rounded_lg().border_1().border_color(p.border).bg(p.bg).child(Input::new(st).appearance(false))
 }
 
 impl SettingsPage {
@@ -855,33 +858,35 @@ impl SettingsPage {
         item_count: usize,
         cx: &mut Context<Self>,
     ) {
-        const ROW_H: f32 = 32.0;
+        let rem = f32::from(self.rem_size.get()).max(8.0);
+        let row_h = rem * 2.0; // matches h_8() at every UI scale
+        let scaled_w = width * (rem / 16.0);
         let p = pal(cx);
         let Some(btn) = self.dd_rects.borrow().get(id).copied().filter(|b| b.size.height > px(0.)) else {
             return;
         };
         let clip = self.dd_clip.get();
         let vp_h: f32 = cx.global::<crate::ui::app::UiState>().viewport.height.into();
-        let top_limit = clip.map(|c| f32::from(c.top()) + 8.0).unwrap_or(64.0);
+        let top_limit = clip.map(|c| f32::from(c.top()) + 8.0).unwrap_or(rem * 4.0);
         let bottom_limit = clip.map(|c| f32::from(c.bottom()) - 8.0).unwrap_or(vp_h - 12.0);
         let space_below = (bottom_limit - f32::from(btn.bottom()) - 4.0).max(0.0);
         let space_above = (f32::from(btn.top()) - top_limit - 4.0).max(0.0);
-        let open_below = space_below >= 220.0 || space_below >= space_above;
+        let open_below = space_below >= 220.0 * (rem / 16.0) || space_below >= space_above;
         let avail_h = if open_below { space_below } else { space_above };
-        let max_h = avail_h.min(340.0).max(96.0);
+        let max_h = avail_h.min(340.0 * (rem / 16.0)).max(96.0);
 
         if self.dd_scroll_pending.replace(false) {
-            let content_h = item_count as f32 * ROW_H + 8.0;
+            let content_h = item_count as f32 * row_h + 8.0;
             let max_scroll = (content_h - max_h).max(0.0);
             let target_y = active_idx
-                .map(|idx| (idx as f32 * ROW_H).min(max_scroll))
+                .map(|idx| (idx as f32 * row_h).min(max_scroll))
                 .unwrap_or(0.0);
             self.dd_scroll.set_offset(point(px(0.), px(-target_y)));
         }
 
         let body = div()
             .relative()
-            .w(px(width))
+            .w(px(scaled_w))
             .rounded_lg()
             .bg(p.surface2)
             .border_1()
@@ -938,7 +943,7 @@ impl SettingsPage {
         let p = pal(cx);
         let open = self.open_dd == Some(id);
         let rects = self.dd_rects.clone();
-        let el = div().relative().flex_none().w(px(width)).child(
+        let el = div().relative().flex_none().w(rems(width / 16.0)).child(
             div()
                 .id(id)
                 .relative()
@@ -1034,7 +1039,7 @@ impl SettingsPage {
         let label = format!("{} ({cur})", t(crate::locale::name(full_list, &cur)));
         let width = 280.;
         let rects = self.dd_rects.clone();
-        let el = div().relative().flex_none().w(px(width)).child(
+        let el = div().relative().flex_none().w(rems(width / 16.0)).child(
             div()
                 .id(id)
                 .relative()
@@ -2851,12 +2856,13 @@ impl Render for SettingsPage {
             self.open_dd = None;
             self.dd_other_langs = false;
         }
+        self.rem_size.set(window.rem_size());
         self.dd_clip.set(cx.global::<crate::ui::slot::PageClip>().for_window(window).get());
         *self.dd_overlay.borrow_mut() = None;
         let p = pal(cx);
         let query = settings_search_text(self.search.read(cx).value().trim());
         QUERY.with(|q| *q.borrow_mut() = query.clone());
-        let mut nav = div().flex().flex_col().gap_1().w(px(240.)).flex_none().child(
+        let mut nav = div().flex().flex_col().gap_1().w(rems(15.)).flex_none().child(
             div()
                 .flex()
                 .items_center()

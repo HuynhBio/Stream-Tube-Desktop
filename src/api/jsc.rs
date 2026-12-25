@@ -28,6 +28,7 @@ const CORE_SHA256: &str = "0d53402acfb7633a0cef0f7721a4c6afcaf535e69b9929b3735cd
 const RUN_TIMEOUT: Duration = Duration::from_secs(90);
 
 static AUTO_UPDATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LAST_UPDATE_ATTEMPT: Mutex<Option<Instant>> = Mutex::new(None);
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct SolverManifest {
@@ -195,7 +196,9 @@ fn find_runtime() -> Option<Runtime> {
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     dirs.extend(extra_dirs());
     let mut best: Option<Runtime> = None;
-    for (kind, exe, min) in [(Kind::Deno, "deno", (2, 3, 0)), (Kind::Node, "node", (22, 0, 0))] {
+    // Internal `jsc::run()` only executes Deno (zero-permission sandbox) or built-in QuickJS;
+    // Node.js is detected solely for `yt-dlp --js-runtimes`, which supports Node.js >= 18.0.0.
+    for (kind, exe, min) in [(Kind::Deno, "deno", (2, 3, 0)), (Kind::Node, "node", (18, 0, 0))] {
         for dir in &dirs {
             let mut path = dir.join(exe);
             if cfg!(windows) {
@@ -382,20 +385,64 @@ fn solved_cache() -> &'static SolvedCache {
     C.get_or_init(Default::default)
 }
 
+type SolveMaps = Vec<(bool, HashMap<String, String>)>;
+
+/// Builds the sandboxed JS runner script compatible with both older `yt-dlp/ejs`
+/// releases (global `meriyah`/`astring` + bare `jsc(...)`) and `ejs >= 0.9.0`
+/// (`lib.lib` + `require("meriyah"|"astring")` + `jsc.default(...)`).
+fn build_solver_program(scripts: &Scripts, data: &Value) -> Result<String> {
+    Ok(format!(
+        "if (typeof globalThis.structuredClone === 'undefined') {{\n\
+             globalThis.structuredClone = function _sc(v, seen) {{\n\
+                 if (v === null || typeof v !== 'object') return v;\n\
+                 if (v instanceof Date) return new Date(v.getTime());\n\
+                 if (v instanceof RegExp) return new RegExp(v.source, v.flags);\n\
+                 if (ArrayBuffer.isView(v)) return new v.constructor(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength));\n\
+                 if (v instanceof ArrayBuffer) return v.slice(0);\n\
+                 seen = seen || new WeakMap();\n\
+                 if (seen.has(v)) return seen.get(v);\n\
+                 if (Array.isArray(v)) {{ const a = []; seen.set(v, a); for (let i = 0; i < v.length; i++) a[i] = _sc(v[i], seen); return a; }}\n\
+                 if (v instanceof Map) {{ const m = new Map(); seen.set(v, m); v.forEach((val, k) => m.set(_sc(k, seen), _sc(val, seen))); return m; }}\n\
+                 if (v instanceof Set) {{ const s = new Set(); seen.set(v, s); v.forEach((val) => s.add(_sc(val, seen))); return s; }}\n\
+                 const o = {{}}; seen.set(v, o);\n\
+                 for (const k of Object.keys(v)) o[k] = _sc(v[k], seen);\n\
+                 return o;\n\
+             }};\n\
+         }}\n\
+         {}\n\
+         const _ejsLibs = (lib && lib.lib) || lib || {{}};\n\
+         Object.assign(globalThis, _ejsLibs);\n\
+         globalThis.require = (name) => {{\n\
+             if (Object.prototype.hasOwnProperty.call(_ejsLibs, name)) return _ejsLibs[name];\n\
+             throw new Error('Dynamic require of \"' + name + '\" is not supported');\n\
+         }};\n\
+         {}\n\
+         const _jsc = typeof jsc === 'function' ? jsc : jsc.default;\n\
+         console.log(JSON.stringify(_jsc({})));\n",
+        scripts.0,
+        scripts.1,
+        serde_json::to_string(data)?
+    ))
+}
+
 fn run_solve_attempt(
     rt: &Runtime,
     scripts: &Scripts,
     player: &Player,
     requests: &[Value],
-) -> Result<Vec<(bool, HashMap<String, String>)>> {
+) -> Result<(SolveMaps, Option<String>)> {
     let data = json!({ "type": "player", "player": player.js, "requests": requests, "output_preprocessed": false });
-    let program = format!(
-        "{}\nObject.assign(globalThis, lib);\n{}\nconsole.log(JSON.stringify(jsc({})));\n",
-        scripts.0,
-        scripts.1,
-        serde_json::to_string(&data)?
-    );
-    let stdout = run(rt, program)?;
+    let program = build_solver_program(scripts, &data)?;
+    let stdout = match run(rt, program.clone()) {
+        Ok(out) => out,
+        Err(deno_err) if rt.kind == Kind::Deno => {
+            if crate::perf::on() {
+                eprintln!("[jsc] {} failed ({deno_err}); falling back to built-in QuickJS", rt.describe());
+            }
+            run_embedded(program).map_err(|qjs_err| anyhow!("{deno_err}; QuickJS fallback: {qjs_err}"))?
+        }
+        Err(err) => return Err(err),
+    };
     let v: Value = serde_json::from_str(stdout.trim()).context("solver output is not JSON")?;
     if v.get("type").and_then(Value::as_str) == Some("error") {
         return Err(anyhow!("solver: {}", v.get("error").and_then(Value::as_str).unwrap_or("unknown error")));
@@ -403,12 +450,20 @@ fn run_solve_attempt(
     let responses = v.get("responses").and_then(Value::as_array).ok_or_else(|| anyhow!("solver: no responses"))?;
     let mut parsed = Vec::new();
     let mut solved_any = false;
+    let mut first_failure: Option<String> = if responses.len() < requests.len() {
+        Some(format!("solver returned fewer responses ({}) than requests ({})", responses.len(), requests.len()))
+    } else {
+        None
+    };
     for (req, resp) in requests.iter().zip(responses) {
         let is_sig = req["type"] == "sig";
+        let kind = if is_sig { "sig" } else { "n" };
         if resp.get("type").and_then(Value::as_str) == Some("error") {
+            let msg = resp.get("error").and_then(Value::as_str).unwrap_or("unknown error");
             if crate::perf::on() {
-                eprintln!("[jsc] {} challenge failed: {}", if is_sig { "sig" } else { "n" }, resp.get("error").and_then(Value::as_str).unwrap_or(""));
+                eprintln!("[jsc] {kind} challenge failed: {msg}");
             }
+            first_failure.get_or_insert_with(|| format!("{kind} challenge failed: {msg}"));
             continue;
         }
         let mut map = HashMap::new();
@@ -418,12 +473,17 @@ fn run_solve_attempt(
                 solved_any = true;
             }
         }
+        if let Some(expected) = req.get("challenges").and_then(Value::as_array)
+            && expected.iter().filter_map(Value::as_str).any(|c| !map.contains_key(c))
+        {
+            first_failure.get_or_insert_with(|| format!("{kind} challenge partially unsolved"));
+        }
         parsed.push((is_sig, map));
     }
     if !solved_any {
-        return Err(anyhow!("solver returned no solved challenges"));
+        return Err(anyhow!("solver: {}", first_failure.unwrap_or_else(|| "no solved challenges".into())));
     }
-    Ok(parsed)
+    Ok((parsed, first_failure))
 }
 
 /// Solves `n` and signature challenges against the given player. Results are
@@ -467,16 +527,39 @@ pub fn solve(player: &Player, n: &[String], sig: &[String]) -> Result<Solved> {
         requests.push(json!({ "type": "sig", "challenges": todo_sig }));
     }
     let t = Instant::now();
+    let try_refresh_solver = || -> Option<Scripts> {
+        let can_try = !AUTO_UPDATED.load(std::sync::atomic::Ordering::SeqCst) && {
+            let mut last = LAST_UPDATE_ATTEMPT.lock();
+            if last.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
+                false
+            } else {
+                *last = Some(Instant::now());
+                true
+            }
+        };
+        if can_try && update_solver().is_ok() {
+            AUTO_UPDATED.store(true, std::sync::atomic::Ordering::SeqCst);
+            self::scripts().ok()
+        } else {
+            None
+        }
+    };
     let parsed = match run_solve_attempt(&rt, &scripts, player, &requests) {
-        Ok(res) => res,
-        Err(first_err) => {
-            // Conditional fallback: only fetch a newer verified yt-dlp/ejs release
-            // when the current solver actually fails, at most once per session.
-            if !AUTO_UPDATED.swap(true, std::sync::atomic::Ordering::SeqCst)
-                && update_solver().is_ok()
-                && let Ok(fresh) = self::scripts()
+        Ok((res, None)) => res,
+        Ok((partial, Some(_warn))) => {
+            // Partial solve (e.g. `sig` solved while `n` failed): try updating the solver once,
+            // but fall back to `partial` if update is unavailable so playback can still proceed.
+            if let Some(fresh) = try_refresh_solver()
+                && let Ok((better, None)) = run_solve_attempt(&rt, &fresh, player, &requests)
             {
-                run_solve_attempt(&rt, &fresh, player, &requests)?
+                better
+            } else {
+                partial
+            }
+        }
+        Err(first_err) => {
+            if let Some(fresh) = try_refresh_solver() {
+                run_solve_attempt(&rt, &fresh, player, &requests)?.0
             } else {
                 return Err(first_err);
             }
@@ -490,7 +573,8 @@ pub fn solve(player: &Player, n: &[String], sig: &[String]) -> Result<Solved> {
         }
     }
     if crate::perf::on() {
-        eprintln!("[jsc] {} solved {} n + {} sig challenges in {:?}", rt.describe(), todo_n.len(), todo_sig.len(), t.elapsed());
+        let engine = if rt.kind == Kind::Deno { rt.describe() } else { "QuickJS (built-in)".into() };
+        eprintln!("[jsc] {engine} solved {} n + {} sig challenges in {:?}", todo_n.len(), todo_sig.len(), t.elapsed());
     }
     Ok(out)
 }
@@ -562,6 +646,8 @@ fn run_embedded(program: String) -> Result<String> {
     let worker = std::thread::Builder::new().name("quickjs".into()).stack_size(64 << 20).spawn(move || -> Result<String> {
         let rt = Runtime::new().context("QuickJS runtime")?;
         rt.set_max_stack_size(48 << 20);
+        let started = Instant::now();
+        rt.set_interrupt_handler(Some(Box::new(move || started.elapsed() > RUN_TIMEOUT)));
         let ctx = Context::full(&rt).context("QuickJS context")?;
         ctx.with(|ctx| {
             let logged = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
@@ -620,6 +706,25 @@ mod tests {
     }
 
     #[test]
+    fn ejs_0_9_bootstrap_provides_require_and_default_export() {
+        // Mirrors yt-dlp/ejs 0.9.0's exact module layout: `lib = { lib: { meriyah, astring } }`
+        // and `jsc = { default: fn }` where core calls `require("meriyah")` and `require("astring")`.
+        let fake_lib = r#"var lib = { __esModule: true, lib: { meriyah: { parse: (s) => ({ parsed: s }) }, astring: { generate: (ast) => "gen:" + ast.parsed } } };"#;
+        let fake_core = r#"var jsc = (() => {
+            var y = (m) => require(m);
+            var b = y("meriyah");
+            var g = y("astring");
+            return { __esModule: true, default: (input) => ({ type: "result", out: g.generate(b.parse(input.msg)) }) };
+        })();"#;
+        let scripts: Scripts = Arc::new((fake_lib.into(), fake_core.into()));
+        let program = build_solver_program(&scripts, &json!({ "msg": "ok" })).unwrap();
+        let out = run_embedded(program).unwrap();
+        let v: Value = serde_json::from_str(out.trim()).unwrap();
+        assert_eq!(v["type"], "result");
+        assert_eq!(v["out"], "gen:ok");
+    }
+
+    #[test]
     #[ignore = "needs network"]
     fn solves_live_challenges() {
         let p = player().unwrap();
@@ -636,7 +741,7 @@ mod tests {
         let p = player().unwrap();
         let scripts = scripts().unwrap();
         let data = json!({ "type": "player", "player": p.js, "requests": [{ "type": "n", "challenges": ["Ah-_xXRqTGCumKp9a"] }], "output_preprocessed": false });
-        let program = format!("{}\nObject.assign(globalThis, lib);\n{}\nconsole.log(JSON.stringify(jsc({})));\n", scripts.0, scripts.1, data);
+        let program = build_solver_program(&scripts, &data).unwrap();
         let t = Instant::now();
         let out = run_embedded(program).unwrap();
         println!("{out} in {:?}", t.elapsed());

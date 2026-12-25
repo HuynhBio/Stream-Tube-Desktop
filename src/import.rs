@@ -234,8 +234,10 @@ fn import_json_value(v: &Value, rep: &mut ImportReport) -> Result<()> {
         }
         for h in v["history"].as_array().into_iter().flatten() {
             if let Ok(vi) = serde_json::from_value::<VideoItem>(h["video"].clone()) {
-                store::history_add(&vi);
-                store::history_progress(&vi.id, h["progress"].as_f64().unwrap_or(0.0), h["duration"].as_f64().unwrap_or(0.0));
+                let watched_at = parse_unix_timestamp(&h["watched_at"]).unwrap_or(0);
+                let progress = h["progress"].as_f64().unwrap_or(0.0);
+                let duration = h["duration"].as_f64().unwrap_or(0.0);
+                store::history_import_entry(&vi, watched_at, progress, duration);
                 rep.history += 1;
             }
         }
@@ -251,7 +253,7 @@ fn import_json_value(v: &Value, rep: &mut ImportReport) -> Result<()> {
             }
         }
         for p in v["profiles"].as_array().into_iter().flatten() {
-            let pid = store::create_profile(p["name"].as_str().unwrap_or("Profile"), p["color"].as_u64().unwrap_or(0x3ea6ff) as u32);
+            let pid = existing_or_new_profile(p["name"].as_str().unwrap_or("Profile"), p["color"].as_u64().unwrap_or(0x3ea6ff) as u32);
             for c in p["channels"].as_array().into_iter().flatten().filter_map(Value::as_str) {
                 store::set_profile_channel(pid, c, true);
             }
@@ -293,7 +295,8 @@ fn import_json_value(v: &Value, rep: &mut ImportReport) -> Result<()> {
                 channel_id,
                 ..Default::default()
             };
-            store::history_add(&vi);
+            let watched_at = parse_unix_timestamp(&e["time"]).unwrap_or(0);
+            store::history_import_entry(&vi, watched_at, 0.0, 0.0);
             rep.history += 1;
         }
         // single FreeTube playlist export array
@@ -321,6 +324,35 @@ fn existing_or_new_playlist(name: &str) -> i64 {
         .unwrap_or_else(|| store::playlist_create(name))
 }
 
+fn existing_or_new_profile(name: &str, color: u32) -> i64 {
+    let trimmed = name.trim();
+    store::profiles()
+        .into_iter()
+        .find(|p| p.name.trim().eq_ignore_ascii_case(trimmed))
+        .map(|p| p.id)
+        .unwrap_or_else(|| store::create_profile(name, color))
+}
+
+/// Parses a watch timestamp from Stream Tube backup (unix seconds), FreeTube
+/// (`timeWatched` in unix ms or s), or YouTube Takeout (`time` RFC-3339 string).
+fn parse_unix_timestamp(v: &Value) -> Option<i64> {
+    if let Some(n) = v.as_i64() {
+        return (n > 0).then_some(if n > 10_000_000_000 { n / 1000 } else { n });
+    }
+    if let Some(f) = v.as_f64().filter(|f| f.is_finite() && *f > 0.0) {
+        let n = f as i64;
+        return Some(if n > 10_000_000_000 { n / 1000 } else { n });
+    }
+    let s = v.as_str()?.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if let Ok(n) = s.parse::<i64>() {
+        return (n > 0).then_some(if n > 10_000_000_000 { n / 1000 } else { n });
+    }
+    chrono::DateTime::parse_from_rfc3339(s).ok().map(|dt| dt.timestamp())
+}
+
 fn freetube_video(v: &Value) -> Option<VideoItem> {
     let id = v["videoId"].as_str()?.to_string();
     Some(VideoItem {
@@ -343,7 +375,7 @@ fn import_freetube_line(v: &Value, rep: &mut ImportReport) {
     if let Some(subs) = v["subscriptions"].as_array() {
         let profile_name = v["name"].as_str().unwrap_or("");
         let pid = if v["_id"].as_str() != Some("allChannels") && !profile_name.is_empty() {
-            Some(store::create_profile(profile_name, 0x3ea6ff))
+            Some(existing_or_new_profile(profile_name, 0x3ea6ff))
         } else {
             None
         };
@@ -377,9 +409,10 @@ fn import_freetube_line(v: &Value, rep: &mut ImportReport) {
     if v.get("timeWatched").is_some()
         && let Some(mut vi) = freetube_video(v) {
             vi.views_text = v["viewCount"].as_u64().map(|c| format!("{} views", crate::api::json::compact_number(c)));
-            store::history_add(&vi);
+            let watched_at = parse_unix_timestamp(&v["timeWatched"]).unwrap_or(0);
             let progress = v["watchProgress"].as_f64().unwrap_or(0.0);
-            store::history_progress(&vi.id, progress, vi.duration_secs.unwrap_or(0) as f64);
+            let duration = vi.duration_secs.unwrap_or(0) as f64;
+            store::history_import_entry(&vi, watched_at, progress, duration);
             rep.history += 1;
         }
 }
@@ -539,5 +572,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(newpipe_subscriptions(&newpipe).map(Vec::len), Some(1));
+    }
+
+    #[test]
+    fn parses_backup_takeout_and_freetube_watch_timestamps() {
+        assert_eq!(super::parse_unix_timestamp(&serde_json::json!(1_700_000_000)), Some(1_700_000_000));
+        assert_eq!(super::parse_unix_timestamp(&serde_json::json!(1_700_000_000_000_i64)), Some(1_700_000_000));
+        assert_eq!(
+            super::parse_unix_timestamp(&serde_json::json!("2025-03-10T14:30:00.000Z")),
+            Some(1_741_617_000)
+        );
+        assert_eq!(super::parse_unix_timestamp(&serde_json::json!(null)), None);
     }
 }
