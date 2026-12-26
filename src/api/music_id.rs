@@ -93,26 +93,47 @@ fn candidate_audio_urls(streams: &StreamInfo) -> Vec<String> {
             urls.push(u);
         }
     };
+    let proxy_url = |raw: &str, len: Option<u64>, mime: &str| -> Option<String> {
+        let local = crate::player::proxy::local_url(raw, len, mime);
+        if local.starts_with("http://127.0.0.1:") {
+            return Some(local);
+        }
+        if crate::api::http::is_safe_remote_url(raw, false) {
+            let pass = crate::player::proxy::local_pass(raw);
+            if pass.starts_with("http://127.0.0.1:") {
+                return Some(pass);
+            }
+        }
+        None
+    };
     if !streams.is_live && !streams.hls_only {
         // Prefer ~128–160 kbps audio streams (clean high frequencies for Shazam's 3.5–5.5 kHz band,
         // still only ~200 KB for 12s) over heavily compressed 48 kbps streams.
         let mut audio: Vec<_> = streams.audio.iter().collect();
         audio.sort_by_key(|f| f.bitrate.abs_diff(130_000));
         for f in audio.into_iter().take(2) {
-            push(crate::player::proxy::local_url(&f.url, f.content_length, &f.mime));
+            if let Some(u) = proxy_url(&f.url, f.content_length, &f.mime) {
+                push(u);
+            }
         }
-        if let Some(f) = streams.muxed.iter().min_by_key(|f| f.bitrate) {
-            push(crate::player::proxy::local_url(&f.url, f.content_length, &f.mime));
+        if let Some(f) = streams.muxed.iter().min_by_key(|f| f.bitrate)
+            && let Some(u) = proxy_url(&f.url, f.content_length, &f.mime)
+        {
+            push(u);
         }
     }
     if let Some(u) = streams.hls_url.as_deref() {
-        push(crate::player::proxy::local_hls(u, 144, None));
+        let hls = crate::player::proxy::local_hls(u, 144, None);
+        if hls.starts_with("http://127.0.0.1:") {
+            push(hls);
+        }
     }
     drop(push);
     if urls.is_empty()
         && let Some(f) = streams.audio.iter().min_by_key(|f| f.bitrate.abs_diff(130_000))
+        && let Some(u) = proxy_url(&f.url, f.content_length, &f.mime)
     {
-        urls.push(crate::player::proxy::local_url(&f.url, f.content_length, &f.mime));
+        urls.push(u);
     }
     urls
 }
@@ -121,6 +142,9 @@ fn candidate_audio_urls(streams: &StreamInfo) -> Vec<String> {
 /// Runs with 1 thread, low process priority, and a hard wall-clock timeout so it
 /// never starves mpv video decoding or hangs on a stalled stream.
 fn capture_pcm_16k(ffmpeg: &str, url: &str, time_secs: f64, is_live: bool, capture_secs: u32) -> Result<Vec<i16>> {
+    if !url.starts_with("http://127.0.0.1:") {
+        anyhow::bail!("refused non-proxied audio URL");
+    }
     let mut cmd = Command::new(ffmpeg);
     cmd.args([
         "-hide_banner",
@@ -143,6 +167,8 @@ fn capture_pcm_16k(ffmpeg: &str, url: &str, time_secs: f64, is_live: bool, captu
         cmd.args(["-ss", &format!("{start:.2}")]);
     }
     cmd.args([
+        "-protocol_whitelist",
+        "http,tcp",
         "-i",
         url,
         "-t",

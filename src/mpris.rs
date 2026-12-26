@@ -199,11 +199,15 @@ impl Player {
         put("mpris:trackid", owned(track_id(&s.id)));
         put("xesam:title", owned(s.title.as_str()));
         put("xesam:artist", owned(vec![s.channel.as_str()]));
-        put("xesam:url", owned(format!("https://www.youtube.com/watch?v={}", s.id)));
+        if !s.incognito {
+            put("xesam:url", owned(format!("https://www.youtube.com/watch?v={}", s.id)));
+        }
         if s.duration > 0.0 {
             put("mpris:length", owned((s.duration * US) as i64));
         }
-        if let Some((_, url)) = shared.art.as_ref().filter(|(id, _)| *id == s.id) {
+        if !s.incognito
+            && let Some((_, url)) = shared.art.as_ref().filter(|(id, _)| *id == s.id)
+        {
             put("mpris:artUrl", owned(url.as_str()));
         }
         m
@@ -301,14 +305,21 @@ fn art_dir() -> Option<PathBuf> {
     Some(dirs::cache_dir()?.join("streamtube").join("mpris"))
 }
 
+/// Removes cached MPRIS cover art from disk (called on Incognito toggle and app quit).
+pub(crate) fn clear_art_cache() {
+    if let Some(dir) = art_dir() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// Downloads the video's thumbnail next to nothing else (the previous one is
 /// removed) and returns its file:// URL.
 fn fetch_art(id: &str) -> Option<String> {
     let dir = art_dir()?;
-    let bytes = crate::api::http::get_bytes(&media_session::thumbnail_url(id), &[]).ok()?;
+    let bytes = crate::api::http::get_image_bytes(&media_session::thumbnail_url(id)).ok()?;
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).ok()?;
-    let path = dir.join(format!("{id}.jpg"));
+    let path = dir.join(format!("{}.jpg", crate::downloads::safe_file_id(id)));
     std::fs::write(&path, bytes).ok()?;
     url::Url::from_file_path(&path).ok().map(String::from)
 }
@@ -351,7 +362,12 @@ pub(crate) fn init(cx: &mut App) {
         if !changed && !drifted {
             return;
         }
-        let new_video = snap.as_ref().map(|s| s.id.clone()).filter(|_| !same_video);
+        let is_incog = snap.as_ref().is_some_and(|s| s.incognito);
+        let new_video = snap.as_ref().filter(|s| !s.incognito).map(|s| s.id.clone()).filter(|_| !same_video);
+        if is_incog {
+            state.art = None;
+            clear_art_cache();
+        }
         state.clock.set(time);
         state.snapshot = snap;
         drop(state);

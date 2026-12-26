@@ -365,11 +365,11 @@ fn cache_get(id: &str) -> Option<StreamInfo> {
 }
 
 fn cache_put(id: &str, info: &StreamInfo) {
-    if let Some(q) = max_quality_from_info(info) {
-        quality_cache().lock().insert(id.to_string(), q);
-    }
     if info.is_live || crate::incognito::active() {
         return; // live manifests expire quickly; incognito never populates shared cache
+    }
+    if let Some(q) = max_quality_from_info(info) {
+        quality_cache().lock().insert(id.to_string(), q);
     }
     let mut c = cache().lock();
     c.retain(|_, (_, t)| t.elapsed() < CACHE_TTL);
@@ -607,6 +607,10 @@ fn is_live_stream_offline(err: &anyhow::Error) -> bool {
 pub fn clear_cache() {
     cache().lock().clear();
     upcoming_cache().lock().clear();
+    quality_cache().lock().clear();
+    short_meta_cache().lock().clear();
+    crate::player::shorts_preload::clear();
+    crate::player::proxy::clear_caches();
 }
 
 pub fn invalidate(id: &str) {
@@ -1558,13 +1562,14 @@ fn parse_player(r: &Value) -> StreamInfo {
         if url.is_empty() {
             continue;
         }
-        let base = url.replace("&fmt=srv3", "");
+        let base = strip_query_param(&url, "fmt");
+        let sep = if base.contains('?') { '&' } else { '?' };
         info.captions.push(CaptionTrack {
             lang: s(t, "/languageCode").unwrap_or_default(),
             name: t.get("name").map(text).unwrap_or_default(),
-            json3_url: Some(format!("{base}&fmt=json3")),
-            srv3_url: Some(format!("{base}&fmt=srv3")),
-            url: format!("{base}&fmt=vtt"),
+            json3_url: Some(format!("{base}{sep}fmt=json3")),
+            srv3_url: Some(format!("{base}{sep}fmt=srv3")),
+            url: format!("{base}{sep}fmt=vtt"),
             auto: t.get("kind").and_then(Value::as_str) == Some("asr"),
         });
     }
@@ -1770,21 +1775,41 @@ fn find_ytdlp(custom: &str) -> Option<String> {
         let mut cmd = Command::new(&c);
         cmd.arg("--version");
         hide_window(&mut cmd);
-        if cmd.output().map(|o| o.status.success()).unwrap_or(false) {
+        if http::output_with_timeout(&mut cmd, std::time::Duration::from_secs(5))
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+        {
             return Some(c);
         }
     }
     None
 }
 
+fn strip_query_param(raw: &str, key: &str) -> String {
+    let Ok(mut parsed) = Url::parse(raw) else {
+        return raw.replace(&format!("&{key}=srv3"), "").replace(&format!("?{key}=srv3&"), "?");
+    };
+    let pairs: Vec<(String, String)> = parsed
+        .query_pairs()
+        .filter(|(k, _)| k != key)
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    parsed.query_pairs_mut().clear().extend_pairs(pairs);
+    if parsed.query().is_some_and(str::is_empty) {
+        parsed.set_query(None);
+    }
+    parsed.into()
+}
+
 fn resolve_executable_on_path(cmd_name: &str) -> Option<String> {
     let path_var = std::env::var_os("PATH")?;
-    let extensions: &[&str] = if cfg!(windows) {
-        &[".exe", ".cmd", ".bat", ""]
-    } else {
-        &[""]
-    };
+    // On Windows only resolve real `.exe` binaries (never `.cmd`/`.bat` batch scripts)
+    // and ignore empty/relative PATH segments that resolve into the current directory.
+    let extensions: &[&str] = if cfg!(windows) { &[".exe"] } else { &[""] };
     for dir in std::env::split_paths(&path_var) {
+        if dir.as_os_str().is_empty() || !dir.is_absolute() {
+            continue;
+        }
         for ext in extensions {
             let candidate = if ext.is_empty() {
                 dir.join(cmd_name)
@@ -1831,9 +1856,7 @@ pub(crate) fn needs_sign_in(error: &str) -> bool {
 /// signed-in account. None when the browser sign-in isn't connected.
 fn ytdlp_signed_in(video_id: &str) -> Option<Result<StreamInfo>> {
     let cookies = crate::api::web::write_cookies_file()?;
-    let res = ytdlp_streams_with(video_id, Some(&cookies));
-    let _ = std::fs::remove_file(&cookies);
-    Some(res)
+    Some(ytdlp_streams_with(video_id, Some(cookies.as_ref())))
 }
 
 /// Retries a resolution YouTube refused to an anonymous caller with the account.
@@ -1878,14 +1901,14 @@ fn ytdlp_streams_with(video_id: &str, cookies: Option<&std::path::Path>) -> Resu
     cmd.env("PYTHONIOENCODING", "utf-8");
     cmd.arg(format!("https://www.youtube.com/watch?v={video_id}"));
     hide_window(&mut cmd);
-    let out = cmd.output()?;
+    let out = http::output_with_timeout(&mut cmd, std::time::Duration::from_secs(45))?;
     let result = ytdlp_inventory(video_id, &out);
     if result.is_err() && crate::downloads::retry_with_ios(&String::from_utf8_lossy(&out.stderr)) {
         let mut retry = Command::new(cmd.get_program());
         retry.args(cmd.get_args()).arg("--extractor-args").arg(crate::downloads::YTDLP_IOS);
         retry.env("PYTHONIOENCODING", "utf-8");
         hide_window(&mut retry);
-        if let Ok(o) = retry.output()
+        if let Ok(o) = http::output_with_timeout(&mut retry, std::time::Duration::from_secs(45))
             && let Ok(info) = ytdlp_inventory(video_id, &o) {
                 return Ok(info);
             }

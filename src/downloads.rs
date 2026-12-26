@@ -1098,9 +1098,35 @@ pub fn detect_player() -> Option<(&'static str, String)> {
     detect_players().into_iter().next().map(|p| (p.name, p.command))
 }
 
+/// Sanitizes a video or channel ID for safe use as a filename stem (prevents path traversal).
+pub(crate) fn safe_file_id(id: &str) -> String {
+    let cleaned: String = id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(64)
+        .collect();
+    if cleaned.is_empty() {
+        "unknown".to_string()
+    } else {
+        cleaned
+    }
+}
+
 /// Formats seconds as `HH:MM:SS` for players like PotPlayer (`/seek=`).
 fn format_hms(secs: u64) -> String {
     format!("{:02}:{:02}:{:02}", secs / 3600, (secs % 3600) / 60, secs % 60)
+}
+
+/// Extracts the normalized executable stem (ignoring parent directory names).
+fn external_player_stem(exe: &str) -> String {
+    let trimmed = exe.trim().trim_matches('"');
+    if let Some(app_id) = trimmed.strip_prefix("flatpak:") {
+        return app_id.rsplit('.').next().unwrap_or(app_id).to_ascii_lowercase();
+    }
+    std::path::Path::new(trimmed)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_else(|| trimmed.to_ascii_lowercase())
 }
 
 /// Builds the CLI arguments for launching an external media player.
@@ -1112,7 +1138,7 @@ fn build_external_args(
     start: Option<u64>,
     title: &str,
 ) -> Vec<String> {
-    let lower = exe.to_lowercase();
+    let lower = external_player_stem(exe);
     let one = match (audio, muxed_fallback) {
         (Some(_), Some(m)) => m,
         _ => video,
@@ -1539,9 +1565,11 @@ fn ffmpeg_on_system_path() -> bool {
         return true;
     }
     let mut c = Command::new("ffmpeg");
-    c.arg("-version").stdout(Stdio::null()).stderr(Stdio::null());
+    c.arg("-version");
     hide_window(&mut c);
-    let ok = c.status().map(|s| s.success()).unwrap_or(false);
+    let ok = crate::api::http::output_with_timeout(&mut c, std::time::Duration::from_secs(5))
+        .map(|o| o.status.success())
+        .unwrap_or(false);
     if ok {
         FOUND.store(true, Ordering::Relaxed);
     }
@@ -1597,10 +1625,24 @@ pub fn fetch_ffmpeg(cx: &mut App) {
     repaint_while(&FFMPEG_FETCHING, cx);
     cx.spawn(async move |cx| {
         let res = crate::ui::blocking(|| -> anyhow::Result<()> {
+            struct TempDirGuard(std::path::PathBuf);
+            impl Drop for TempDirGuard {
+                fn drop(&mut self) {
+                    let _ = std::fs::remove_dir_all(&self.0);
+                }
+            }
             let dir = ffmpeg_dir();
             let tmp = store::data_dir().join("ffmpeg-download");
+            let stage = store::data_dir().join("ffmpeg-stage");
+            let backup = store::data_dir().join("ffmpeg-backup");
             let _ = std::fs::remove_dir_all(&tmp);
+            let _ = std::fs::remove_dir_all(&stage);
+            let _ = std::fs::remove_dir_all(&backup);
             std::fs::create_dir_all(&tmp)?;
+            let _tmp_guard = TempDirGuard(tmp.clone());
+            std::fs::create_dir_all(&stage)?;
+            let _stage_guard = TempDirGuard(stage.clone());
+
             let archive = tmp.join(FFMPEG_ASSET.2);
             download_github_asset_progress(FFMPEG_ASSET, &archive, Some(&FFMPEG_PCT))?;
             FFMPEG_PCT.store(UNPACKING, Ordering::SeqCst);
@@ -1608,7 +1650,7 @@ pub fn fetch_ffmpeg(cx: &mut App) {
             let mut c = Command::new("tar");
             c.arg(if cfg!(windows) { "-xf" } else { "-xJf" }).arg(&archive).arg("-C").arg(&tmp);
             hide_window(&mut c);
-            if !c.status()?.success() {
+            if !crate::api::http::output_with_timeout(&mut c, std::time::Duration::from_secs(120))?.status.success() {
                 anyhow::bail!("could not unpack FFmpeg");
             }
             let exe = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
@@ -1617,8 +1659,7 @@ pub fn fetch_ffmpeg(cx: &mut App) {
                 .map(|e| e.path().join("bin"))
                 .find(|p| p.join(exe).is_file())
                 .ok_or_else(|| anyhow::anyhow!("{exe} not found in the archive"))?;
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir)?;
+            let mut copied = 0usize;
             for e in std::fs::read_dir(&bin)?.filter_map(Result::ok) {
                 // Reject symlinks and non-regular files from unpacked archives.
                 let Ok(meta) = std::fs::symlink_metadata(e.path()) else { continue };
@@ -1636,15 +1677,32 @@ pub fn fetch_ffmpeg(cx: &mut App) {
                 if !allowed {
                     continue;
                 }
-                let to = dir.join(&fname);
+                let to = stage.join(&fname);
                 std::fs::copy(e.path(), &to)?;
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
                     std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o755))?;
                 }
+                copied += 1;
             }
-            let _ = std::fs::remove_dir_all(&tmp);
+            if copied == 0 {
+                anyhow::bail!("no FFmpeg binaries found in archive");
+            }
+            // Swap staged binaries into `dir` atomically so an error never destroys a working install.
+            let had_old = dir.exists();
+            if had_old {
+                std::fs::rename(&dir, &backup)?;
+            }
+            if let Err(err) = std::fs::rename(&stage, &dir) {
+                if had_old {
+                    let _ = std::fs::rename(&backup, &dir);
+                }
+                return Err(err.into());
+            }
+            if had_old {
+                let _ = std::fs::remove_dir_all(&backup);
+            }
             Ok(())
         })
         .await;
@@ -1895,5 +1953,20 @@ mod external_player_tests {
             build_external_args("smplayer", v, a, m, Some(30), "Demo"),
             vec!["-start", "30", "-media-title", "Demo", "http://127.0.0.1/m"]
         );
+        // Parent directory containing "mpv" must not misclassify PotPlayer as mpv (LOGIC-04)
+        assert_eq!(
+            build_external_args("C:\\Users\\mpv_user\\PotPlayerMini64.exe", v, a, m, Some(90), "Demo"),
+            vec!["http://127.0.0.1/m", "/seek=00:01:30"]
+        );
+    }
+
+    #[test]
+    fn safe_file_id_strips_path_traversal_and_unsafe_chars() {
+        assert_eq!(super::safe_file_id("dQw4w9WgXcQ"), "dQw4w9WgXcQ");
+        let sanitized = super::safe_file_id("../../evil\\a:b");
+        assert!(!sanitized.contains('/') && !sanitized.contains('\\') && !sanitized.contains(".."));
+        assert_eq!(sanitized, "evilab");
+        assert_eq!(super::safe_file_id("..."), "unknown");
+        assert_eq!(super::safe_file_id(""), "unknown");
     }
 }

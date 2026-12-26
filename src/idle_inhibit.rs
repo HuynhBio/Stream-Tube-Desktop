@@ -1,6 +1,7 @@
 //! Keeps the display awake while video plays in the main or picture-in-picture window.
 
-use gpui_kit::{App, Global, Window};
+use gpui_kit::{App, Global, Window, WindowId};
+use std::collections::HashMap;
 
 #[cfg(target_os = "linux")]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -19,6 +20,7 @@ enum WindowTarget {
 #[derive(Default)]
 struct IdleState {
     main_hidden: bool,
+    window_visible: HashMap<WindowId, bool>,
     main_playing: bool,
     pip_playing: bool,
     #[cfg(target_os = "linux")]
@@ -80,14 +82,25 @@ pub fn set_pip_window(cx: &mut App, window: Option<&Window>) {
     apply(s);
 }
 
-pub fn set_main_visible(cx: &mut App, visible: bool) {
+pub fn set_window_visible(cx: &mut App, id: WindowId, visible: bool) {
     let s = state(cx);
-    let hidden = !visible;
+    s.window_visible.insert(id, visible);
+    let hidden = !s.window_visible.is_empty() && s.window_visible.values().all(|&v| !v);
     if s.main_hidden == hidden {
         return;
     }
     s.main_hidden = hidden;
     apply(s);
+}
+
+pub fn remove_window(cx: &mut App, id: WindowId) {
+    let s = state(cx);
+    s.window_visible.remove(&id);
+    let hidden = !s.window_visible.is_empty() && s.window_visible.values().all(|&v| !v);
+    if s.main_hidden != hidden {
+        s.main_hidden = hidden;
+        apply(s);
+    }
 }
 
 /// A player only updates the surfaces it owns.

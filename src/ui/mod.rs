@@ -137,16 +137,98 @@ pub fn icon(name: &str) -> Svg {
 // ───────────────────────── background work ─────────────────────────
 
 /// Runs blocking work on a dedicated OS thread and returns a future for its result.
-/// Captures the calling thread's incognito state so an Incognito tab's background
-/// requests stay anonymous even if the user switches to a normal tab mid-flight.
-pub fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> impl std::future::Future<Output = T> {
+struct BlockingPool {
+    state: parking_lot::Mutex<BlockingPoolState>,
+    cv: parking_lot::Condvar,
+}
+
+struct BlockingPoolState {
+    queue: std::collections::VecDeque<Box<dyn FnOnce() + Send>>,
+    workers: usize,
+    idle: usize,
+}
+
+fn blocking_pool() -> &'static BlockingPool {
+    static POOL: std::sync::OnceLock<BlockingPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| BlockingPool {
+        state: parking_lot::Mutex::new(BlockingPoolState {
+            queue: std::collections::VecDeque::new(),
+            workers: 0,
+            idle: 0,
+        }),
+        cv: parking_lot::Condvar::new(),
+    })
+}
+
+fn submit_blocking(job: Box<dyn FnOnce() + Send>) {
+    const MAX_WORKERS: usize = 24;
+    const IDLE_TTL: std::time::Duration = std::time::Duration::from_secs(15);
+    let pool = blocking_pool();
+    let mut st = pool.state.lock();
+    st.queue.push_back(job);
+    let need_spawn = st.idle == 0 && st.workers < MAX_WORKERS;
+    if need_spawn {
+        st.workers += 1;
+    }
+    pool.cv.notify_one();
+    drop(st);
+    if need_spawn {
+        let spawned = std::thread::Builder::new().name("ui-blocking".into()).spawn(|| {
+            let pool = blocking_pool();
+            loop {
+                let job = {
+                    let mut st = pool.state.lock();
+                    loop {
+                        if let Some(j) = st.queue.pop_front() {
+                            break Some(j);
+                        }
+                        st.idle += 1;
+                        let timed_out = pool.cv.wait_for(&mut st, IDLE_TTL).timed_out();
+                        st.idle -= 1;
+                        if let Some(j) = st.queue.pop_front() {
+                            break Some(j);
+                        }
+                        if timed_out {
+                            st.workers = st.workers.saturating_sub(1);
+                            break None;
+                        }
+                    }
+                };
+                let Some(job) = job else { break };
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).is_err() {
+                    eprintln!("streamtube: background worker task panicked");
+                }
+            }
+        });
+        if spawned.is_err() {
+            let mut st = pool.state.lock();
+            st.workers = st.workers.saturating_sub(1);
+        }
+    }
+}
+
+/// Like [`blocking`], returning `None` if the worker panicked instead of suspending.
+fn blocking_try<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> impl std::future::Future<Output = Option<T>> {
     let incog = crate::incognito::active();
     let (tx, rx) = futures::channel::oneshot::channel();
-    std::thread::spawn(move || {
+    submit_blocking(Box::new(move || {
         let res = crate::incognito::with_scope(incog, f);
         let _ = tx.send(res);
-    });
-    async move { rx.await.expect("worker thread panicked") }
+    }));
+    async move { rx.await.ok() }
+}
+
+/// Captures the calling thread's incognito state so an Incognito tab's background
+/// requests stay anonymous even if the user switches to a normal tab mid-flight.
+/// Runs on a bounded worker pool and never panics the main UI thread.
+pub fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> impl std::future::Future<Output = T> {
+    let rx = blocking_try(f);
+    async move {
+        match rx.await {
+            Some(v) => v,
+            None => std::future::pending().await,
+        }
+    }
 }
 
 // ───────────────────────── HTTP client for gpui img() ─────────────────────────
@@ -176,7 +258,9 @@ impl http_client::HttpClient for UreqHttp {
     ) -> futures::future::BoxFuture<'static, anyhow::Result<http_client::Response<http_client::AsyncBody>>> {
         let uri = req.uri().to_string();
         Box::pin(async move {
-            let bytes = blocking(move || crate::api::http::get_bytes(&uri, &[])).await?;
+            let bytes = blocking_try(move || crate::api::http::get_image_bytes(&uri))
+                .await
+                .ok_or_else(|| anyhow::anyhow!("image worker panicked"))??;
             Ok(http_client::Response::builder()
                 .status(200)
                 .body(http_client::AsyncBody::from(bytes))?)

@@ -101,20 +101,7 @@ pub fn set_network_offline(offline: bool) {
 }
 
 fn probe_online() -> bool {
-    use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-    use std::time::Duration;
-    let timeout = Duration::from_millis(1500);
-    if let Ok(mut addrs) = "www.youtube.com:443".to_socket_addrs()
-        && let Some(addr) = addrs.next()
-        && TcpStream::connect_timeout(&addr, timeout).is_ok()
-    {
-        return true;
-    }
-    let fallbacks: [SocketAddr; 2] = [
-        SocketAddr::from(([1, 1, 1, 1], 443)),
-        SocketAddr::from(([8, 8, 8, 8], 53)),
-    ];
-    fallbacks.iter().any(|a| TcpStream::connect_timeout(a, timeout).is_ok())
+    crate::api::http::probe_connectivity()
 }
 
 /// Triggers an immediate one-shot connectivity check on a background thread.
@@ -404,11 +391,11 @@ fn cache_thumbnail(video: &VideoItem, dir: &Path) -> Option<String> {
     };
     let thumbs_dir = dir.join("thumbs");
     std::fs::create_dir_all(&thumbs_dir).ok()?;
-    let dest = thumbs_dir.join(format!("{}.jpg", video.id));
+    let dest = thumbs_dir.join(format!("{}.jpg", crate::downloads::safe_file_id(&video.id)));
     if dest.is_file() {
         return Some(dest.to_string_lossy().into_owned());
     }
-    let bytes = crate::api::http::get_bytes(&url, &[]).ok()?;
+    let bytes = crate::api::http::get_image_bytes(&url).ok()?;
     if bytes.is_empty() {
         return None;
     }
@@ -611,7 +598,11 @@ pub fn delete(id: u64, cx: &mut App) {
         let mut items = lib.items.lock();
         if let Some(pos) = items.iter().position(|it| it.id == id) {
             let it = items.remove(pos);
+            it.cancel.store(true, Ordering::SeqCst);
             if let OfflineStatus::Ready(path) = it.status {
+                for sub in local_subtitles_for(&path) {
+                    let _ = std::fs::remove_file(sub);
+                }
                 let _ = std::fs::remove_file(&path);
             }
             if let Some(thumb) = it.local_thumb {
@@ -861,8 +852,7 @@ fn query_disk_space(path: &Path) -> Option<(u64, u64)> {
             lp_total_number_of_free_bytes: *mut u64,
         ) -> i32;
     }
-    let _ = std::fs::create_dir_all(path);
-    let probe = if path.exists() { path } else { path.parent().unwrap_or(path) };
+    let probe = path.ancestors().find(|p| p.exists()).unwrap_or(path);
     let wide: Vec<u16> = probe.as_os_str().encode_wide().chain([0]).collect();
     let mut avail = 0u64;
     let mut total = 0u64;
@@ -873,37 +863,49 @@ fn query_disk_space(path: &Path) -> Option<(u64, u64)> {
 
 #[cfg(not(windows))]
 fn query_disk_space(path: &Path) -> Option<(u64, u64)> {
-    let _ = std::fs::create_dir_all(path);
-    let probe = if path.exists() { path } else { path.parent().unwrap_or(path) };
-    let out = std::process::Command::new("df")
-        .args(["-B1", "--output=size,avail"])
-        .arg(probe)
-        .output()
-        .ok()?;
+    let probe = path.ancestors().find(|p| p.exists()).unwrap_or(path);
+    let mut cmd = std::process::Command::new("df");
+    cmd.args(["-Pk"]).arg(probe);
+    let out = crate::api::http::output_with_timeout(&mut cmd, std::time::Duration::from_secs(3)).ok()?;
     if !out.status.success() {
         return None;
     }
     let text = String::from_utf8_lossy(&out.stdout);
     let line = text.lines().nth(1)?;
+    // POSIX `df -Pk`: Filesystem 1024-blocks Used Available Capacity Mounted
     let mut parts = line.split_whitespace();
-    let total: u64 = parts.next()?.parse().ok()?;
-    let avail: u64 = parts.next()?.parse().ok()?;
+    let _fs = parts.next()?;
+    let total_kb: u64 = parts.next()?.parse().ok()?;
+    let _used = parts.next()?;
+    let avail_kb: u64 = parts.next()?.parse().ok()?;
+    let total = total_kb.saturating_mul(1024);
+    let avail = avail_kb.saturating_mul(1024);
     (total > 0).then_some((total, avail))
 }
 
 fn cached_disk_space(dir: &Path) -> Option<(u64, u64)> {
     type Entry = (PathBuf, std::time::Instant, Option<(u64, u64)>);
     static CACHE: std::sync::LazyLock<Mutex<Option<Entry>>> = std::sync::LazyLock::new(Default::default);
-    let mut g = CACHE.lock();
-    if let Some((cached_dir, at, val)) = g.as_ref()
-        && cached_dir == dir
-        && at.elapsed() < std::time::Duration::from_secs(3)
-    {
-        return *val;
+    static REFRESHING: AtomicBool = AtomicBool::new(false);
+    let (cached_val, needs_refresh) = {
+        let g = CACHE.lock();
+        match g.as_ref() {
+            Some((cached_dir, at, val)) if cached_dir == dir => {
+                (*val, at.elapsed() >= std::time::Duration::from_secs(5))
+            }
+            Some((_, _, val)) => (*val, true),
+            None => (None, true),
+        }
+    };
+    if needs_refresh && !REFRESHING.swap(true, Ordering::AcqRel) {
+        let dir_owned = dir.to_path_buf();
+        let _ = std::thread::Builder::new().name("offline-disk-space".into()).spawn(move || {
+            let val = query_disk_space(&dir_owned);
+            *CACHE.lock() = Some((dir_owned, std::time::Instant::now(), val));
+            REFRESHING.store(false, Ordering::Release);
+        });
     }
-    let val = query_disk_space(dir);
-    *g = Some((dir.to_path_buf(), std::time::Instant::now(), val));
-    val
+    cached_val
 }
 
 /// Returns offline storage and host drive capacity statistics for `offline_dir()`.

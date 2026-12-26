@@ -24,6 +24,8 @@ const LIB_SCRIPT: &str = "yt.solver.lib.min.js";
 const LIB_SHA256: &str = "e6fe4b2737342acc9d89fa5f92d396327f70e4eb440502559dd10698db4eeb92";
 const CORE_SCRIPT: &str = "yt.solver.core.min.js";
 const CORE_SHA256: &str = "0d53402acfb7633a0cef0f7721a4c6afcaf535e69b9929b3735cd91d86b4d304";
+const BUNDLED_LIB: &str = include_str!("../../third_party/ejs/yt.solver.lib.min.js");
+const BUNDLED_CORE: &str = include_str!("../../third_party/ejs/yt.solver.core.min.js");
 /// A solve takes an external runtime about a second; a wedged one is killed after this.
 const RUN_TIMEOUT: Duration = Duration::from_secs(90);
 
@@ -193,8 +195,14 @@ fn extra_dirs() -> Vec<PathBuf> {
 }
 
 fn find_runtime() -> Option<Runtime> {
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    dirs.extend(extra_dirs());
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| {
+            std::env::split_paths(&p)
+                .filter(|d| !d.as_os_str().is_empty() && d.is_absolute())
+                .collect()
+        })
+        .unwrap_or_default();
+    dirs.extend(extra_dirs().into_iter().filter(|d| d.is_absolute()));
     let mut best: Option<Runtime> = None;
     // Internal `jsc::run()` only executes Deno (zero-permission sandbox) or built-in QuickJS;
     // Node.js is detected solely for `yt-dlp --js-runtimes`, which supports Node.js >= 18.0.0.
@@ -224,9 +232,9 @@ fn find_runtime() -> Option<Runtime> {
 
 fn probe_version(path: &std::path::Path) -> Option<(u64, u64, u64)> {
     let mut cmd = Command::new(path);
-    cmd.arg("--version").stdin(Stdio::null());
+    cmd.arg("--version");
     crate::api::streams::hide_window(&mut cmd);
-    let out = cmd.output().ok()?;
+    let out = crate::api::http::output_with_timeout(&mut cmd, Duration::from_secs(5)).ok()?;
     parse_version(&String::from_utf8_lossy(&out.stdout))
 }
 
@@ -347,7 +355,10 @@ fn scripts() -> Result<Scripts> {
         *SCRIPTS.lock() = Some((s.clone(), Instant::now()));
         return Ok(s);
     }
-    let load_pinned = |name: &str, expected_sha: &str| -> Result<String> {
+    let load_pinned = |name: &str, expected_sha: &str, bundled: &str| -> Result<String> {
+        if sha256_hex(bundled.as_bytes()) == expected_sha {
+            return Ok(bundled.to_string());
+        }
         if let Some(cached) = read_verified_script(&dir, name, expected_sha) {
             return Ok(cached);
         }
@@ -364,8 +375,8 @@ fn scripts() -> Result<Scripts> {
         Ok(code)
     };
     let s = Arc::new((
-        load_pinned(LIB_SCRIPT, LIB_SHA256)?,
-        load_pinned(CORE_SCRIPT, CORE_SHA256)?,
+        load_pinned(LIB_SCRIPT, LIB_SHA256, BUNDLED_LIB)?,
+        load_pinned(CORE_SCRIPT, CORE_SHA256, BUNDLED_CORE)?,
     ));
     *SCRIPTS.lock() = Some((s.clone(), Instant::now()));
     Ok(s)
@@ -512,7 +523,9 @@ pub fn solve(player: &Player, n: &[String], sig: &[String]) -> Result<Solved> {
             }
         }
     }
+    todo_n.sort_unstable();
     todo_n.dedup();
+    todo_sig.sort_unstable();
     todo_sig.dedup();
     if todo_n.is_empty() && todo_sig.is_empty() {
         return Ok(out);

@@ -183,6 +183,11 @@ pub struct Player {
     pub offline_path: Option<String>,
     /// "Stats for nerds" overlay
     pub show_stats: bool,
+    /// True when this player belongs to an Incognito tab.
+    pub(crate) tab_incognito: bool,
+    /// True when the currently playing video started under Incognito (persists even if
+    /// another tab or window gains focus while this video plays in background or PiP).
+    pub(crate) playback_incognito: bool,
 }
 
 impl EventEmitter<PlayerEvent> for Player {}
@@ -202,12 +207,20 @@ pub fn init(cx: &mut App) {
     cx.set_global(PlayerHandle { tabs: vec![active.downgrade()], active });
 }
 
-pub(crate) fn new_tab_player(cx: &mut App) -> Entity<Player> {
-    let player = cx.new(Player::new);
+pub(crate) fn new_tab_player_with_incognito(incognito: bool, cx: &mut App) -> Entity<Player> {
+    let player = cx.new(|cx| {
+        let mut p = Player::new(cx);
+        p.set_tab_incognito(incognito);
+        p
+    });
     let registry = cx.global_mut::<PlayerHandle>();
     registry.tabs.retain(|tab| tab.upgrade().is_some());
     registry.tabs.push(player.downgrade());
     player
+}
+
+pub(crate) fn new_tab_player(cx: &mut App) -> Entity<Player> {
+    new_tab_player_with_incognito(crate::incognito::active(), cx)
 }
 
 pub(crate) fn set_active_player(player: Entity<Player>, cx: &mut App) {
@@ -410,8 +423,21 @@ impl Player {
             audio_track: None,
             offline_path: None,
             show_stats: false,
+            tab_incognito: false,
+            playback_incognito: false,
         }
         .with_cx(cx)
+    }
+
+    pub fn is_incognito(&self) -> bool {
+        self.playback_incognito || self.tab_incognito || crate::incognito::global_active()
+    }
+
+    pub(crate) fn set_tab_incognito(&mut self, incog: bool) {
+        self.tab_incognito = incog;
+        if incog {
+            self.playback_incognito = true;
+        }
     }
 
     fn with_cx(self, _cx: &mut Context<Self>) -> Self {
@@ -584,7 +610,10 @@ impl Player {
     pub(crate) fn release_tab_engine(&mut self, cx: &mut Context<Self>) {
         self.stop(cx);
         self.engine_generation += 1;
-        self.mpv = None;
+        if let Some(m) = self.mpv.take() {
+            // Offload `Mpv::drop` (synchronous quit + thread joins + destroy) off the UI thread.
+            std::thread::spawn(move || drop(m));
+        }
     }
 
     fn ensure_mpv(&mut self, cx: &mut Context<Self>) -> Option<Arc<Mpv>> {
@@ -1271,10 +1300,14 @@ impl Player {
             if let Some(report) = &self.history_report {
                 report.progress(t, !self.paused, false);
             }
-            if !crate::incognito::active() {
+            if !self.is_incognito() {
                 let id = self.video.as_ref().map(|v| v.id.clone());
                 if let Some(id) = id {
-                    cx.default_global::<crate::ui::cards::Watched>().0.insert(id, (t, self.duration));
+                    let watched = &mut cx.default_global::<crate::ui::cards::Watched>().0;
+                    if watched.len() >= 10_000 && !watched.contains_key(&id) {
+                        watched.clear();
+                    }
+                    watched.insert(id, (t, self.duration));
                 }
             }
         }
@@ -1285,9 +1318,10 @@ impl Player {
             self.set_muted_by_sb(false);
             return;
         }
-        let mut prompt = None;
+        let mut prompt_idx: Option<usize> = None;
         let mut in_mute = false;
-        for seg in self.segments.clone() {
+        let mut skip_hit: Option<(String, String, f64, f64)> = None;
+        for (idx, seg) in self.segments.iter().enumerate() {
             let action = s.sb_actions.get(&seg.category).map(String::as_str).unwrap_or("off");
             if action == "off" || seg.action == "poi" || seg.action == "full" {
                 continue;
@@ -1304,51 +1338,54 @@ impl Player {
                 continue;
             }
             match action {
-                "skip" if !self.skipped.contains(&seg.uuid) => {
-                    self.skipped.insert(seg.uuid.clone());
-                    let back_to = seg.start;
-                    self.seek_to(seg.end);
-                    let server = s.sponsorblock_server.clone();
-                    let uuid = seg.uuid.clone();
-                    std::thread::spawn(move || services::sponsor_viewed(&server, &uuid));
-                    if s.sb_notify {
-                        let weak = cx.entity().downgrade();
-                        let unskip_uuid = seg.uuid.clone();
-                        let mut actions: Vec<crate::ui::ToastAction> = vec![(
-                            translate("Unskip").into(),
-                            Arc::new(move |_, cx: &mut App| {
-                                if let Some(p) = weak.upgrade() {
-                                    let uuid = unskip_uuid.clone();
-                                    p.update(cx, |p, _| p.unskip_segment(back_to, &uuid));
-                                }
-                            }),
-                        )];
-                        if !s.sb_user_id.is_empty() {
-                            for (label, up) in [("Upvote", true), ("Downvote", false)] {
-                                let (server, uuid, user) = (s.sponsorblock_server.clone(), seg.uuid.clone(), s.sb_user_id.clone());
-                                actions.push((
-                                    translate(label).into(),
-                                    Arc::new(move |_, cx: &mut App| {
-                                        let (server, uuid, user) = (server.clone(), uuid.clone(), user.clone());
-                                        cx.spawn(async move |cx| {
-                                            let res = crate::ui::blocking(move || services::sponsor_vote(&server, &uuid, &user, up)).await;
-                                            cx.update(|cx| match res {
-                                                Ok(()) => toast(cx, translate("Thanks for voting")),
-                                                Err(e) => toast(cx, tf!("Vote failed: {0}", e)),
-                                            });
-                                        })
-                                        .detach();
-                                    }),
-                                ));
-                            }
-                        }
-                        crate::ui::toast_with_actions(cx, tf!("Skipped {0}", translate(services::sponsor_category_name(&seg.category))), actions);
-                    }
+                "skip" if !self.skipped.contains(&seg.uuid) && skip_hit.is_none() => {
+                    skip_hit = Some((seg.uuid.clone(), seg.category.clone(), seg.start, seg.end));
                 }
-                "ask" => prompt = Some(seg.clone()),
+                "ask" => prompt_idx = Some(idx),
                 _ => {}
             }
         }
+        if let Some((uuid, category, back_to, end)) = skip_hit {
+            self.skipped.insert(uuid.clone());
+            self.seek_to(end);
+            let server = s.sponsorblock_server.clone();
+            let viewed_uuid = uuid.clone();
+            std::thread::spawn(move || services::sponsor_viewed(&server, &viewed_uuid));
+            if s.sb_notify {
+                let weak = cx.entity().downgrade();
+                let unskip_uuid = uuid.clone();
+                let mut actions: Vec<crate::ui::ToastAction> = vec![(
+                    translate("Unskip").into(),
+                    Arc::new(move |_, cx: &mut App| {
+                        if let Some(p) = weak.upgrade() {
+                            let uuid = unskip_uuid.clone();
+                            p.update(cx, |p, _| p.unskip_segment(back_to, &uuid));
+                        }
+                    }),
+                )];
+                if !s.sb_user_id.is_empty() {
+                    for (label, up) in [("Upvote", true), ("Downvote", false)] {
+                        let (server, uuid, user) = (s.sponsorblock_server.clone(), uuid.clone(), s.sb_user_id.clone());
+                        actions.push((
+                            translate(label).into(),
+                            Arc::new(move |_, cx: &mut App| {
+                                let (server, uuid, user) = (server.clone(), uuid.clone(), user.clone());
+                                cx.spawn(async move |cx| {
+                                    let res = crate::ui::blocking(move || services::sponsor_vote(&server, &uuid, &user, up)).await;
+                                    cx.update(|cx| match res {
+                                        Ok(()) => toast(cx, translate("Thanks for voting")),
+                                        Err(e) => toast(cx, tf!("Vote failed: {0}", e)),
+                                    });
+                                })
+                                .detach();
+                            }),
+                        ));
+                    }
+                }
+                crate::ui::toast_with_actions(cx, tf!("Skipped {0}", translate(services::sponsor_category_name(&category))), actions);
+            }
+        }
+        let prompt = prompt_idx.and_then(|idx| self.segments.get(idx).cloned());
         self.set_muted_by_sb(in_mute);
         self.sb_prompt = prompt;
     }
@@ -1363,11 +1400,16 @@ impl Player {
     }
 
     pub(crate) fn save_progress(&mut self, force: bool) {
+        if self.is_incognito() {
+            return;
+        }
         if let Some(v) = &self.video
             && (self.time > 0.0 || (force && (self.playback_ready || self.last_progress_save > 0.0 || self.eof))) {
                 // the periodic save goes to a background thread; a forced one (switching
                 // videos, the end, quitting) is written before going on
-                store::history_progress_queued(&v.id, self.time, self.duration, force);
+                crate::incognito::with_scope(false, || {
+                    store::history_progress_queued(&v.id, self.time, self.duration, force);
+                });
                 self.last_progress_save = self.time;
             }
     }
@@ -1410,6 +1452,8 @@ impl Player {
         self.set_playback_ready(false, cx);
         self.save_progress(true);
         self.finish_playback_history();
+        let play_incognito = self.tab_incognito || crate::incognito::active();
+        self.playback_incognito = play_incognito;
         let Some(mpv) = self.ensure_mpv(cx) else {
             self.video = Some(video);
             self.sync_idle(cx);
@@ -1466,13 +1510,15 @@ impl Player {
         // mpv can still redraw the stopped video's last picture (when the player moves to
         // another page's slot, say): hold it back until the new video's first picture
         self.hold_picture = Some(mpv.presented_frames());
-        store::history_add(&video);
-        self.history_report = crate::api::web::PlaybackReport::new(video.id.clone(), serial);
+        crate::incognito::with_scope(play_incognito, || {
+            store::history_add(&video);
+            self.history_report = crate::api::web::PlaybackReport::new(video.id.clone(), serial);
+        });
         self.sync_idle(cx);
         let s = store::settings_snapshot();
         self.audio_only = s.audio_only;
         let id = video.id.clone();
-        let refresh = if s.resume_playback && start.is_none() && !video.is_short {
+        let refresh = if !play_incognito && s.resume_playback && start.is_none() && !video.is_short {
             crate::ui::history::refresh_for_playback(cx)
         } else {
             None
@@ -1506,7 +1552,7 @@ impl Player {
         }
         cx.spawn(async move |this, cx| {
             let streams_id = id.clone();
-            let res = blocking(move || streams::get_streams(&streams_id)).await;
+            let res = blocking(move || crate::incognito::with_scope(play_incognito, || streams::get_streams(&streams_id))).await;
             if res.is_ok()
                 && let Some(refresh) = refresh {
                     // Use fresher cross-device progress if it arrives shortly.
@@ -1560,20 +1606,24 @@ impl Player {
                         // default caption
                         let s = store::settings_snapshot();
                         p.audio_only = s.audio_only;
-                        let resume = start_position_for_play(is_live, start, s.resume_playback, || store::resume_position(&id));
+                        let incog = p.is_incognito();
+                        let resume = crate::incognito::with_scope(incog, || {
+                            start_position_for_play(is_live, start, s.resume_playback, || store::resume_position(&id))
+                        });
                         p.caption = if s.captions_enabled {
                             p.streams.as_ref().and_then(|i| pick_caption(i, &s.captions_lang))
                         } else {
                             None
                         };
                         // speed per channel, or last speed across videos (#440)
-                        let speed = p
-                            .channel_id
-                            .as_deref()
-                            .filter(|_| s.remember_speed_per_channel)
-                            .and_then(store::channel_speed)
-                            .or_else(|| s.last_speed.filter(|_| s.remember_speed))
-                            .unwrap_or(s.default_speed);
+                        let speed = crate::incognito::with_scope(incog, || {
+                            p.channel_id
+                                .as_deref()
+                                .filter(|_| s.remember_speed_per_channel)
+                                .and_then(store::channel_speed)
+                                .or_else(|| s.last_speed.filter(|_| s.remember_speed))
+                                .unwrap_or(s.default_speed)
+                        });
                         p.speed = speed;
                         p.load_current(resume, false, cx);
                     }
@@ -1637,6 +1687,8 @@ impl Player {
         self.set_playback_ready(false, cx);
         self.save_progress(true);
         self.finish_playback_history();
+        let play_incognito = self.tab_incognito || crate::incognito::active();
+        self.playback_incognito = play_incognito;
         let Some(mpv) = self.ensure_mpv(cx) else {
             self.video = Some(video);
             self.sync_idle(cx);
@@ -1689,18 +1741,21 @@ impl Player {
         let _ = mpv.command(&["stop"]);
         self.apply_ab_loop();
         self.hold_picture = Some(mpv.presented_frames());
-        store::history_add(&video);
-
+        let (speed, resume) = crate::incognito::with_scope(play_incognito, || {
+            store::history_add(&video);
+            let s = store::settings_snapshot();
+            let speed = self
+                .channel_id
+                .as_deref()
+                .filter(|_| s.remember_speed_per_channel)
+                .and_then(store::channel_speed)
+                .or_else(|| s.last_speed.filter(|_| s.remember_speed))
+                .unwrap_or(s.default_speed);
+            let resume = start.or_else(|| s.resume_playback.then(|| store::resume_position(&video.id)).flatten());
+            (speed, resume)
+        });
         let s = store::settings_snapshot();
-        let speed = self
-            .channel_id
-            .as_deref()
-            .filter(|_| s.remember_speed_per_channel)
-            .and_then(store::channel_speed)
-            .or_else(|| s.last_speed.filter(|_| s.remember_speed))
-            .unwrap_or(s.default_speed);
         self.speed = speed;
-        let resume = start.or_else(|| s.resume_playback.then(|| store::resume_position(&video.id)).flatten());
 
         mpv.set("af", &audio_filter(&s.eq_preset, s.normalize_volume, None));
         mpv.set("vf", rotation_filter(self.effective_rotation()));
@@ -1829,11 +1884,12 @@ impl Player {
         self.preloaded_until = 0.0;
         self.fallback_tried = true;
         let Some(id) = self.video.as_ref().map(|v| v.id.clone()) else { return };
+        let incog = self.is_incognito();
         streams::invalidate(&id);
         let serial = self.load_serial;
         let resume = (self.time > 1.0).then_some(self.time);
         cx.spawn(async move |this, cx| {
-            let res = blocking(move || streams::ytdlp_streams(&id)).await;
+            let res = blocking(move || crate::incognito::with_scope(incog, || streams::ytdlp_streams(&id))).await;
             let _ = this.update(cx, |p, cx| {
                 if p.load_serial != serial {
                     return;
@@ -2532,7 +2588,10 @@ impl Player {
             self.skipped.clear();
             self.last_time = 0.0;
             if let Some(video) = &self.video {
-                self.history_report = crate::api::web::PlaybackReport::new(video.id.clone(), self.load_serial);
+                let incog = self.is_incognito();
+                self.history_report = crate::incognito::with_scope(incog, || {
+                    crate::api::web::PlaybackReport::new(video.id.clone(), self.load_serial)
+                });
             }
             self.seek_to(0.0);
             self.set_paused(false, cx);
@@ -2585,7 +2644,7 @@ impl Player {
     }
 
     fn updated_position_while_paused(&self) -> Option<f64> {
-        if crate::incognito::active()
+        if self.is_incognito()
             || !store::settings_snapshot().history_enabled
             || !self.paused
             || !self.playback_ready
@@ -3150,17 +3209,38 @@ impl Player {
     }
 
     pub fn screenshot(&mut self, cx: &mut Context<Self>) {
-        if let Some(m) = &self.mpv {
+        if self.audio_only || self.frame.is_none() {
+            toast(cx, translate("No video frame to capture"));
+            return;
+        }
+        if let Some(m) = self.mpv.clone() {
             let dir = dirs::picture_dir().unwrap_or_else(std::env::temp_dir).join("Stream Tube");
-            let _ = std::fs::create_dir_all(&dir);
-            let name = format!(
-                "{}-{}.png",
+            let safe_id = crate::downloads::safe_file_id(
                 self.video.as_ref().map(|v| v.id.as_str()).unwrap_or("frame"),
-                self.time as u64
             );
-            let path = dir.join(name);
-            let _ = m.command(&["screenshot-to-file", &path.to_string_lossy(), "video"]);
-            toast(cx, tf!("Screenshot saved to {0}", path.display()));
+            let ms = (self.time.max(0.0) * 1000.0) as u64;
+            let mut path = dir.join(format!("{safe_id}-{ms}.png"));
+            let mut suffix = 1u32;
+            while path.exists() && suffix < 1000 {
+                path = dir.join(format!("{safe_id}-{ms}-{suffix}.png"));
+                suffix += 1;
+            }
+            cx.spawn(async move |_, cx| {
+                let res = blocking(move || -> anyhow::Result<std::path::PathBuf> {
+                    std::fs::create_dir_all(&dir)?;
+                    m.command_sync(&["screenshot-to-file", &path.to_string_lossy(), "video"])?;
+                    if !path.is_file() {
+                        anyhow::bail!("screenshot file was not written");
+                    }
+                    Ok(path)
+                })
+                .await;
+                let _ = cx.update(|cx| match res {
+                    Ok(saved) => toast(cx, tf!("Screenshot saved to {0}", saved.display())),
+                    Err(e) => toast(cx, tf!("Could not save screenshot: {0}", e)),
+                });
+            })
+            .detach();
         }
     }
 
@@ -3171,6 +3251,7 @@ impl Player {
         self.set_playback_ready(false, cx);
         self.save_progress(true);
         self.finish_playback_history();
+        self.playback_incognito = self.tab_incognito;
         self.load_serial += 1;
         if let Some(m) = &self.mpv {
             let _ = m.command(&["stop"]);

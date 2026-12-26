@@ -96,10 +96,14 @@ impl NetworkAgent {
             return current.agent.clone();
         }
         let mut builder = configure(ureq::Agent::config_builder()).ip_family(family);
-        if !settings.proxy.trim().is_empty()
-            && let Ok(proxy) = ureq::Proxy::new(&settings.proxy) {
-                builder = builder.proxy(Some(proxy));
-            }
+        let raw_proxy = settings.proxy.trim();
+        if !raw_proxy.is_empty() {
+            // Fail closed on malformed proxy URLs rather than leaking traffic directly.
+            let proxy = ureq::Proxy::new(raw_proxy)
+                .ok()
+                .or_else(|| ureq::Proxy::new("http://127.0.0.1:1").ok());
+            builder = builder.proxy(proxy);
+        }
         let agent = builder.build().new_agent();
         cached.push(CachedAgent {
             family,
@@ -117,6 +121,142 @@ fn agent() -> ureq::Agent {
             .timeout_global(Some(REQUEST_TIMEOUT))
             .http_status_as_error(false)
             .user_agent(BROWSER_UA)
+    })
+}
+
+/// Returns `true` when `raw` is a remote HTTP(S) URL that does not target loopback,
+/// private LAN, link-local, or cloud metadata addresses (SSRF protection).
+pub fn is_safe_remote_url(raw: &str, allow_http: bool) -> bool {
+    let Ok(parsed) = url::Url::parse(raw.trim()) else {
+        return false;
+    };
+    let scheme_ok = parsed.scheme() == "https" || (allow_http && parsed.scheme() == "http");
+    if !scheme_ok {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    if host.is_empty() {
+        return false;
+    }
+    let lower = host.to_ascii_lowercase();
+    #[cfg(test)]
+    if lower == "127.0.0.1" {
+        return true;
+    }
+    if lower == "localhost" || lower.ends_with(".localhost") || lower.ends_with(".local") {
+        return false;
+    }
+    let ip_str = lower.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = ip_str.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => {
+                !v4.is_loopback()
+                    && !v4.is_private()
+                    && !v4.is_link_local()
+                    && !v4.is_unspecified()
+                    && !v4.is_broadcast()
+                    && !v4.is_documentation()
+                    && !v4.is_multicast()
+            }
+            std::net::IpAddr::V6(v6) => {
+                !v6.is_loopback()
+                    && !v6.is_unspecified()
+                    && !v6.is_multicast()
+                    && !v6.is_unique_local()
+                    && !v6.is_unicast_link_local()
+            }
+        };
+    }
+    true
+}
+
+/// Fetches a remote image (thumbnail/avatar) with SSRF validation and a 10 MiB cap.
+pub fn get_image_bytes(url: &str) -> Result<Vec<u8>> {
+    if !is_safe_remote_url(url, true) {
+        return Err(anyhow!("refused unsafe image URL"));
+    }
+    let mut resp = agent().get(url).call().with_context(|| format!("GET {url}"))?;
+    let status = resp.status().as_u16();
+    let mut buf = Vec::new();
+    resp.body_mut()
+        .with_config()
+        .limit(10 * 1024 * 1024)
+        .reader()
+        .read_to_end(&mut buf)?;
+    if status >= 400 {
+        return Err(anyhow!("HTTP {status} for {url}"));
+    }
+    Ok(buf)
+}
+
+/// Checks internet reachability through the configured proxy and IP family settings.
+pub fn probe_connectivity() -> bool {
+    static PROBE_AGENT: NetworkAgent = NetworkAgent::new();
+    let settings = crate::store::settings_snapshot();
+    let ag = PROBE_AGENT.get(&settings, |builder| {
+        builder
+            .timeout_connect(Some(Duration::from_millis(2500)))
+            .timeout_recv_response(Some(Duration::from_secs(3)))
+            .timeout_global(Some(Duration::from_secs(4)))
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .user_agent(BROWSER_UA)
+    });
+    for url in ["https://www.youtube.com/generate_204", "https://i.ytimg.com/generate_204"] {
+        if let Ok(resp) = ag.get(url).call()
+            && resp.status().as_u16() < 500
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Runs `cmd` while draining stdout/stderr on background threads and kills the child
+/// if it does not finish within `timeout`.
+pub(crate) fn output_with_timeout(
+    cmd: &mut std::process::Command,
+    timeout: Duration,
+) -> std::io::Result<std::process::Output> {
+    use std::process::Stdio;
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn()?;
+    let mut stdout = child.stdout.take();
+    let mut stderr = child.stderr.take();
+    let out_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(p) = stdout.as_mut() {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(p) = stderr.as_mut() {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let started = std::time::Instant::now();
+    let status = loop {
+        if let Some(st) = child.try_wait()? {
+            break st;
+        }
+        if started.elapsed() > timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = out_reader.join();
+            let _ = err_reader.join();
+            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "subprocess timed out"));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    Ok(std::process::Output {
+        status,
+        stdout: out_reader.join().unwrap_or_default(),
+        stderr: err_reader.join().unwrap_or_default(),
     })
 }
 

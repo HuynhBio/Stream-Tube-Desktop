@@ -58,6 +58,8 @@ pub fn choose() {
         }
         eprintln!("Stream Tube: the Wayland window didn't appear; restarting on X11 (Settings → Backend & network → Display server)");
         crate::store::update_settings(|s| s.display_server = "x11".into());
+        crate::store::checkpoint_for_exit();
+        crate::links::cleanup_instance_file();
         let Ok(exe) = std::env::current_exe() else { return };
         let started = std::process::Command::new(exe)
             .args(std::env::args_os().skip(1))

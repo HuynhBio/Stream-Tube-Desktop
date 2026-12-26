@@ -3263,7 +3263,10 @@ fn channel_menu_items(channel: &ChannelItem, subscribed: bool) -> Vec<crate::ui:
         }));
         let yt_id = channel.id.clone();
         items.push(crate::ui::app::MenuItem::new("globe", translate("Open on YouTube"), move |_, _| {
-            let _ = open::that(format!("https://www.youtube.com/channel/{yt_id}"));
+            crate::ui::open_web_detached(&format!(
+                "https://www.youtube.com/channel/{}",
+                crate::api::http::urlencode(&yt_id)
+            ));
         }));
         let sub_ch = channel.clone();
         let (sub_icon, sub_label) = if subscribed {

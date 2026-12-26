@@ -19,7 +19,14 @@ struct Published {
 
 impl Published {
     fn update(&mut self, transport: &SystemMediaTransportControls, player: &Player) -> windows::core::Result<()> {
-        let video = player.video.as_ref().map(|v| (v.title.as_str(), v.channel_name.as_str()));
+        let incog = player.is_incognito();
+        let video = player.video.as_ref().map(|v| {
+            if incog {
+                ("Stream Tube", "")
+            } else {
+                (v.title.as_str(), v.channel_name.as_str())
+            }
+        });
         let previous = self.video.as_ref().map(|(title, artist)| (title.as_str(), artist.as_str()));
         if video != previous {
             let display = transport.DisplayUpdater()?;

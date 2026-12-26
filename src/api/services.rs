@@ -40,7 +40,7 @@ pub struct Segment {
 }
 
 pub fn sponsor_segments(video_id: &str, server: &str, categories: &[String]) -> Result<Vec<Segment>> {
-    if categories.is_empty() {
+    if categories.is_empty() || !http::is_safe_remote_url(server, cfg!(test)) {
         return Ok(Vec::new());
     }
     let cats = format!(
@@ -93,7 +93,10 @@ pub fn sponsor_category_name(cat: &str) -> &'static str {
 
 /// Report that a segment was skipped (helps SponsorBlock stats, like SmartTube does).
 pub fn sponsor_viewed(server: &str, uuid: &str) {
-    let url = format!("{}/api/viewedVideoSponsorTime?UUID={}", server.trim_end_matches('/'), uuid);
+    if !http::is_safe_remote_url(server, cfg!(test)) {
+        return;
+    }
+    let url = format!("{}/api/viewedVideoSponsorTime?UUID={}", server.trim_end_matches('/'), http::urlencode(uuid));
     let _ = http::post_json(&url, &Value::Null, &[]);
 }
 
@@ -213,16 +216,34 @@ pub fn ryd_votes(video_id: &str) -> Result<Votes> {
 
 // ───────────────────────── RSS ─────────────────────────
 
+fn parse_rss_tag(s: &str, t: &str) -> Option<String> {
+    let needle = format!("<{t}");
+    let mut search = s;
+    let (after, gt) = loop {
+        let start = search.find(&needle)?;
+        let candidate = &search[start..];
+        let next = candidate.as_bytes().get(needle.len()).copied();
+        if !matches!(next, Some(b'>' | b'/' | b' ' | b'\t' | b'\r' | b'\n')) {
+            search = &candidate[needle.len()..];
+            continue;
+        }
+        let gt = candidate.find('>')?;
+        if candidate[..gt].trim_end().ends_with('/') {
+            search = &candidate[gt + 1..];
+            continue;
+        }
+        break (candidate, gt);
+    };
+    let open_end = gt + 1;
+    let close_tag = format!("</{t}>");
+    let rel_close = after[open_end..].find(&close_tag)?;
+    Some(unescape(&after[open_end..open_end + rel_close]))
+}
+
 /// Fetches a channel's latest uploads via RSS (fast, light, 15 items).
 pub fn channel_rss(channel_id: &str) -> Result<(String, Vec<VideoItem>)> {
     let xml = http::get_text(&format!("https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}"))?;
-    let tag = |s: &str, t: &str| -> Option<String> {
-        let start = s.find(&format!("<{t}"))?;
-        let after = &s[start..];
-        let open_end = after.find('>')? + 1;
-        let close = after.find(&format!("</{t}>"))?;
-        Some(unescape(&after[open_end..close]))
-    };
+    let tag = parse_rss_tag;
     let attr = |s: &str, t: &str, a: &str| -> Option<String> {
         let start = s.find(&format!("<{t} "))?;
         let after = &s[start..];
@@ -260,12 +281,12 @@ pub fn channel_rss(channel_id: &str) -> Result<(String, Vec<VideoItem>)> {
 }
 
 fn unescape(s: &str) -> String {
-    s.replace("&amp;", "&")
-        .replace("&lt;", "<")
+    s.replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
         .replace("&apos;", "'")
+        .replace("&amp;", "&")
 }
 
 /// "2024-01-02T03:04:05+00:00" -> unix ts
@@ -291,6 +312,9 @@ mod tests {
 
 /// Votes on a SponsorBlock segment (1 = upvote, 0 = downvote) with the user's private ID.
 pub fn sponsor_vote(server: &str, uuid: &str, user_id: &str, up: bool) -> Result<()> {
+    if !http::is_safe_remote_url(server, cfg!(test)) {
+        anyhow::bail!("invalid SponsorBlock server URL");
+    }
     let url = format!(
         "{}/api/voteOnSponsorTime?UUID={}&userID={}&type={}",
         server.trim_end_matches('/'),
@@ -424,5 +448,28 @@ mod dearrow_tests {
     fn with_no_submission_the_random_frame_is_used_when_known() {
         assert_eq!(dearrow_thumbnail_time(&json!({ "thumbnails": [], "randomTime": 0.25, "videoDuration": 200.0 })), Some(50.0));
         assert_eq!(dearrow_thumbnail_time(&json!({ "thumbnails": [], "randomTime": 0.0034, "videoDuration": null })), None);
+    }
+}
+
+#[cfg(test)]
+mod rss_parser_tests {
+    use super::{parse_rss_tag, unescape};
+
+    #[test]
+    fn rss_tag_handles_boundaries_and_self_closing_tags() {
+        let xml = "<entry><title-extra>wrong</title-extra><title/>ignored<title>Real &amp; Title</title></entry>";
+        assert_eq!(parse_rss_tag(xml, "title").as_deref(), Some("Real & Title"));
+
+        let only_self_closing = "<entry><title /></entry>";
+        assert_eq!(parse_rss_tag(only_self_closing, "title"), None);
+
+        let malformed_order = "</title><title>Valid</title>";
+        assert_eq!(parse_rss_tag(malformed_order, "title").as_deref(), Some("Valid"));
+    }
+
+    #[test]
+    fn unescape_does_not_double_unescape_amp_entities() {
+        assert_eq!(unescape("&amp;lt;script&amp;gt;"), "&lt;script&gt;");
+        assert_eq!(unescape("A &amp; B &lt; C &quot;D&quot; &#39;E&#39;"), "A & B < C \"D\" 'E'");
     }
 }

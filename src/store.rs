@@ -529,8 +529,32 @@ fn write_settings_file(s: &Settings) -> Result<()> {
     let path = settings_file();
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_vec_pretty(s)?)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
     std::fs::rename(&tmp, &path)?;
     Ok(())
+}
+
+/// Imports settings from a backup JSON object while normalizing values and
+/// preserving host-specific executable, proxy, server, and storage paths.
+pub(crate) fn import_settings_safely(raw: serde_json::Value) {
+    let mut st = settings_from_value(raw);
+    normalize_settings(&mut st);
+    update_settings(|cur| {
+        st.ytdlp_path = cur.ytdlp_path.clone();
+        st.ffmpeg_path = cur.ffmpeg_path.clone();
+        st.external_player = cur.external_player.clone();
+        st.proxy = cur.proxy.clone();
+        st.sponsorblock_server = cur.sponsorblock_server.clone();
+        st.download_dir = cur.download_dir.clone();
+        st.download_dir_chosen = cur.download_dir_chosen;
+        st.offline_dir = cur.offline_dir.clone();
+        st.sb_user_id = cur.sb_user_id.clone();
+        *cur = st;
+    });
 }
 
 fn normalize_settings(s: &mut Settings) {
@@ -704,11 +728,13 @@ fn system_data_dir() -> PathBuf {
     if let Some(root) = portable_root_dir() {
         let d = root.join("config");
         let _ = std::fs::create_dir_all(&d);
+        make_private(&d);
         return d;
     }
     // legacy portable mode (#371): with `portable.txt` next to the executable
     if let Some(d) = portable_data_dir() {
         let _ = std::fs::create_dir_all(&d);
+        make_private(&d);
         return d;
     }
     let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
@@ -740,6 +766,7 @@ const TABLES: &str = "CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value
      CREATE TABLE IF NOT EXISTS profiles (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, color INTEGER NOT NULL);
      CREATE TABLE IF NOT EXISTS profile_channels (profile_id INTEGER NOT NULL, channel_id TEXT NOT NULL, PRIMARY KEY(profile_id, channel_id));
      CREATE TABLE IF NOT EXISTS history (video_id TEXT PRIMARY KEY, json TEXT NOT NULL, watched_at INTEGER NOT NULL, progress REAL NOT NULL DEFAULT 0, duration REAL NOT NULL DEFAULT 0);
+     CREATE INDEX IF NOT EXISTS idx_history_watched_at ON history(watched_at DESC);
      CREATE TABLE IF NOT EXISTS history_sync (video_id TEXT PRIMARY KEY, account TEXT, remote_progress REAL, local_updated_at INTEGER NOT NULL DEFAULT 0, removed INTEGER NOT NULL DEFAULT 0, local_min REAL, local_max REAL, remote_observed_at INTEGER NOT NULL DEFAULT 0);
      CREATE TABLE IF NOT EXISTS playlists (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, created_at INTEGER NOT NULL, protected INTEGER NOT NULL DEFAULT 0, yt_id TEXT);
      CREATE TABLE IF NOT EXISTS playlist_items (playlist_id INTEGER NOT NULL, video_id TEXT NOT NULL, json TEXT NOT NULL, added_at INTEGER NOT NULL, position INTEGER NOT NULL, PRIMARY KEY(playlist_id, video_id));
@@ -873,11 +900,13 @@ fn rebuild_into(old: &Connection, fresh: &std::path::Path) -> Result<()> {
 pub(crate) fn db() -> &'static Mutex<Connection> {
     static DB: OnceLock<Mutex<Connection>> = OnceLock::new();
     DB.get_or_init(|| {
-        let conn = open_checked(&data_dir().join("streamtube.db"));
+        let dir = data_dir();
+        let conn = open_checked(&dir.join("streamtube.db"));
         // WAL mode is crash-safe with synchronous=NORMAL and avoids an fsync
         // on every 5-second playback progress save.
         conn.execute_batch(&format!("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; {TABLES}"))
         .expect("init db");
+        make_private(&dir);
         migrate_history_sync(&conn);
         // built-in playlists
         let n: i64 = conn
@@ -935,6 +964,143 @@ pub fn kv_set(key: &str, v: &str) {
     let _ = save_setting_json(key, &v);
 }
 
+#[cfg(windows)]
+mod dpapi {
+    use base64::Engine;
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct DataBlob {
+        cb_data: u32,
+        pb_data: *mut u8,
+    }
+
+    const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
+
+    #[link(name = "crypt32")]
+    unsafe extern "system" {
+        fn CryptProtectData(
+            data_in: *const DataBlob,
+            data_descr: *const u16,
+            optional_entropy: *const DataBlob,
+            reserved: *mut c_void,
+            prompt_struct: *mut c_void,
+            flags: u32,
+            data_out: *mut DataBlob,
+        ) -> i32;
+        fn CryptUnprotectData(
+            data_in: *const DataBlob,
+            data_descr: *mut *mut u16,
+            optional_entropy: *const DataBlob,
+            reserved: *mut c_void,
+            prompt_struct: *mut c_void,
+            flags: u32,
+            data_out: *mut DataBlob,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LocalFree(hmem: *mut c_void) -> *mut c_void;
+    }
+
+    pub fn protect(plaintext: &str) -> Option<String> {
+        let mut bytes = plaintext.as_bytes().to_vec();
+        let input = DataBlob {
+            cb_data: u32::try_from(bytes.len()).ok()?,
+            pb_data: bytes.as_mut_ptr(),
+        };
+        let mut output = DataBlob { cb_data: 0, pb_data: std::ptr::null_mut() };
+        // SAFETY: `input` points to valid `bytes` for the duration of the call; `output.pb_data` is freed with `LocalFree`.
+        let ok = unsafe {
+            CryptProtectData(
+                &input,
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut output,
+            )
+        };
+        if ok == 0 || output.pb_data.is_null() {
+            return None;
+        }
+        let slice = unsafe { std::slice::from_raw_parts(output.pb_data, output.cb_data as usize) };
+        let encoded = base64::engine::general_purpose::STANDARD.encode(slice);
+        unsafe {
+            LocalFree(output.pb_data as *mut c_void);
+        }
+        Some(format!("dpapi:{encoded}"))
+    }
+
+    pub fn unprotect(stored: &str) -> Option<String> {
+        let b64 = stored.strip_prefix("dpapi:")?;
+        let mut raw = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
+        let input = DataBlob {
+            cb_data: u32::try_from(raw.len()).ok()?,
+            pb_data: raw.as_mut_ptr(),
+        };
+        let mut output = DataBlob { cb_data: 0, pb_data: std::ptr::null_mut() };
+        // SAFETY: `input` points to valid `raw` for the duration of the call; `output.pb_data` is freed with `LocalFree`.
+        let ok = unsafe {
+            CryptUnprotectData(
+                &input,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut output,
+            )
+        };
+        if ok == 0 || output.pb_data.is_null() {
+            return None;
+        }
+        let slice = unsafe { std::slice::from_raw_parts(output.pb_data, output.cb_data as usize) };
+        let text = String::from_utf8(slice.to_vec()).ok();
+        unsafe {
+            LocalFree(output.pb_data as *mut c_void);
+        }
+        text
+    }
+}
+
+/// Stores sensitive credential payloads (`auth`, `auth_accounts`, `web_session`).
+/// Encrypted with Windows DPAPI on Windows; protected by 0700/0600 permissions on Unix.
+pub(crate) fn secret_set(key: &str, plaintext: &str) {
+    if plaintext.is_empty() {
+        kv_set(key, "");
+        return;
+    }
+    #[cfg(windows)]
+    if let Some(protected) = dpapi::protect(plaintext) {
+        kv_set(key, &protected);
+        return;
+    }
+    kv_set(key, plaintext);
+}
+
+/// Reads sensitive credential payloads, transparently supporting both DPAPI-protected
+/// values and legacy plaintext entries stored by older versions.
+pub(crate) fn secret_get(key: &str) -> Option<String> {
+    let raw = kv_get(key)?;
+    if raw.is_empty() {
+        return Some(raw);
+    }
+    #[cfg(windows)]
+    if raw.starts_with("dpapi:") {
+        return dpapi::unprotect(&raw);
+    }
+    Some(raw)
+}
+
+/// Flushes SQLite WAL cleanly before relaunching or exiting.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn checkpoint_for_exit() {
+    let _ = db().lock().execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+}
+
 // ───────────────────────── subscriptions & profiles ─────────────────────────
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -989,6 +1155,26 @@ pub struct Profile {
     pub channels: Vec<String>,
 }
 
+pub fn subscribe_batch(items: &[(String, String, Option<String>)]) {
+    if items.is_empty() {
+        return;
+    }
+    let now = crate::api::json::now();
+    let mut conn = db().lock();
+    if let Ok(tx) = conn.transaction() {
+        if let Ok(mut st) = tx.prepare(
+            "INSERT INTO subscriptions(channel_id, name, avatar, added_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(channel_id) DO UPDATE SET name=excluded.name, avatar=COALESCE(excluded.avatar, avatar)",
+        ) {
+            for (channel_id, name, avatar) in items {
+                let _ = st.execute(params![channel_id, name, avatar.as_deref(), now]);
+            }
+        }
+        let _ = tx.commit();
+        bump_generation();
+    }
+}
+
 pub fn profiles() -> Vec<Profile> {
     let conn = db().lock();
     let mut st = conn.prepare("SELECT id, name, color FROM profiles ORDER BY id").unwrap();
@@ -997,9 +1183,21 @@ pub fn profiles() -> Vec<Profile> {
         .unwrap()
         .filter_map(Result::ok)
         .collect();
-    for p in ps.iter_mut() {
-        let mut st = conn.prepare("SELECT channel_id FROM profile_channels WHERE profile_id=?1").unwrap();
-        p.channels = st.query_map([p.id], |r| r.get(0)).unwrap().filter_map(Result::ok).collect();
+    if ps.is_empty() {
+        return ps;
+    }
+    let mut by_profile: HashMap<i64, Vec<String>> = HashMap::new();
+    if let Ok(mut ch_st) = conn.prepare("SELECT profile_id, channel_id FROM profile_channels")
+        && let Ok(rows) = ch_st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+    {
+        for (pid, cid) in rows.flatten() {
+            by_profile.entry(pid).or_default().push(cid);
+        }
+    }
+    for p in &mut ps {
+        if let Some(chs) = by_profile.remove(&p.id) {
+            p.channels = chs;
+        }
     }
     ps
 }
@@ -1038,6 +1236,23 @@ pub fn feed_cache_get(channel_id: &str) -> Option<(Vec<VideoItem>, i64)> {
     .ok()
     .flatten()
     .and_then(|(j, t)| serde_json::from_str(&j).ok().map(|v| (v, t)))
+}
+
+pub fn feed_cache_all() -> HashMap<String, (Vec<VideoItem>, i64)> {
+    let conn = db().lock();
+    let Ok(mut st) = conn.prepare("SELECT channel_id, json, fetched_at FROM feed_cache") else {
+        return HashMap::new();
+    };
+    let Ok(rows) = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))) else {
+        return HashMap::new();
+    };
+    let mut out = HashMap::new();
+    for (cid, j, t) in rows.flatten() {
+        if let Ok(v) = serde_json::from_str::<Vec<VideoItem>>(&j) {
+            out.insert(cid, (v, t));
+        }
+    }
+    out
 }
 
 pub fn feed_cache_put(channel_id: &str, videos: &[VideoItem]) {
@@ -1110,6 +1325,45 @@ pub fn history_import_entry(v: &VideoItem, watched_at: i64, progress: f64, durat
     })();
     if let Err(error) = result {
         eprintln!("streamtube: could not import watch history: {error}");
+    } else {
+        crate::feed::bump_status_generation();
+    }
+}
+
+/// Bulk-imports watch history entries in a single SQLite transaction.
+pub fn history_import_batch(entries: &[(VideoItem, i64, f64, f64)]) {
+    if entries.is_empty() {
+        return;
+    }
+    let now = crate::api::json::now();
+    let result = (|| -> Result<()> {
+        let mut conn = db().lock();
+        let tx = conn.transaction()?;
+        {
+            let mut ins = tx.prepare(
+                "INSERT INTO history(video_id, json, watched_at, progress, duration) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(video_id) DO UPDATE SET
+                   json=excluded.json,
+                   watched_at=MAX(history.watched_at, excluded.watched_at),
+                   progress=CASE WHEN excluded.progress > 0 THEN excluded.progress ELSE history.progress END,
+                   duration=CASE WHEN excluded.duration > 0 THEN excluded.duration ELSE history.duration END",
+            )?;
+            let mut unsync = tx.prepare("UPDATE history_sync SET removed=0 WHERE video_id=?1 AND removed<>0")?;
+            for (v, watched_at, progress, duration) in entries {
+                let ts = if *watched_at > 0 { *watched_at } else { now };
+                let prog = if progress.is_finite() && *progress > 0.0 { *progress } else { 0.0 };
+                let dur = if duration.is_finite() && *duration > 0.0 { *duration } else { 0.0 };
+                if let Ok(j) = serde_json::to_string(v) {
+                    ins.execute(params![v.id, j, ts, prog, dur])?;
+                    unsync.execute([&v.id])?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        eprintln!("streamtube: could not import watch history batch: {error}");
     } else {
         crate::feed::bump_status_generation();
     }
@@ -1202,13 +1456,24 @@ pub fn history_progress(video_id: &str, progress: f64, duration: f64) {
 /// Writes keep their order; with `wait`, this returns once the write (and every
 /// one queued before it) is done.
 pub fn history_progress_queued(video_id: &str, progress: f64, duration: f64, wait: bool) {
+    // Capture Incognito & history state on the calling thread before enqueueing so
+    // background/PiP Incognito tabs can never leak into SQLite when focus changes.
+    if crate::incognito::active()
+        || !settings_snapshot().history_enabled
+        || !progress.is_finite()
+        || progress < 0.0
+        || !duration.is_finite()
+        || duration < 0.0
+    {
+        return;
+    }
     type Job = (String, f64, f64, Option<std::sync::mpsc::Sender<()>>);
     static WORKER: OnceLock<Mutex<std::sync::mpsc::Sender<Job>>> = OnceLock::new();
     let tx = WORKER.get_or_init(|| {
         let (tx, rx) = std::sync::mpsc::channel::<Job>();
         let _ = std::thread::Builder::new().name("history-progress".into()).spawn(move || {
             for (id, p, d, done) in rx {
-                history_progress(&id, p, d);
+                let _ = write_local_progress(&mut db().lock(), &id, p, d, chrono::Utc::now().timestamp_millis());
                 if let Some(done) = done {
                     let _ = done.send(());
                 }
@@ -1228,25 +1493,51 @@ pub fn history_progress_queued(video_id: &str, progress: f64, duration: f64, wai
 
 pub fn history_list(query: &str, limit: usize) -> Vec<HistoryEntry> {
     let conn = db().lock();
-    let mut st = conn
-        .prepare("SELECT json, watched_at, progress, duration FROM history ORDER BY watched_at DESC")
-        .unwrap();
     let q = query.to_lowercase();
-    st.query_map([], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, f64>(2)?, r.get::<_, f64>(3)?))
-    })
-    .unwrap()
-    .filter_map(Result::ok)
-    .filter_map(|(j, t, p, d)| {
+    let parse_row = |(j, t, p, d): (String, i64, f64, f64)| -> Option<HistoryEntry> {
         let mut v: VideoItem = serde_json::from_str(&j).ok()?;
         // entries saved before names were kept on one line
         crate::api::json::one_line(&mut v.title);
         crate::api::json::one_line(&mut v.channel_name);
         Some(HistoryEntry { video: v, watched_at: t, progress: p, duration: d })
+    };
+    if q.is_empty() {
+        let mut st = conn
+            .prepare("SELECT json, watched_at, progress, duration FROM history ORDER BY watched_at DESC LIMIT ?1")
+            .unwrap();
+        return st
+            .query_map([limit as i64], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, f64>(2)?, r.get::<_, f64>(3)?))
+            })
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter_map(parse_row)
+            .collect();
+    }
+    let mut st = conn
+        .prepare("SELECT json, watched_at, progress, duration FROM history ORDER BY watched_at DESC")
+        .unwrap();
+    st.query_map([], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, f64>(2)?, r.get::<_, f64>(3)?))
     })
-    .filter(|h| q.is_empty() || h.video.title.to_lowercase().contains(&q) || h.video.channel_name.to_lowercase().contains(&q))
+    .unwrap()
+    .filter_map(Result::ok)
+    .filter_map(parse_row)
+    .filter(|h| h.video.title.to_lowercase().contains(&q) || h.video.channel_name.to_lowercase().contains(&q))
     .take(limit)
     .collect()
+}
+
+/// All video IDs present in watch history (lighter than `progress_map()`).
+pub fn history_video_ids() -> HashSet<String> {
+    let conn = db().lock();
+    let Ok(mut st) = conn.prepare("SELECT video_id FROM history") else {
+        return HashSet::new();
+    };
+    let Ok(rows) = st.query_map([], |r| r.get::<_, String>(0)) else {
+        return HashSet::new();
+    };
+    rows.flatten().collect()
 }
 
 /// video_id -> (progress, duration)
@@ -1663,10 +1954,14 @@ pub fn search_history_add(q: &str) {
 
 pub fn search_history(prefix: &str, limit: usize) -> Vec<String> {
     let conn = db().lock();
+    let escaped = prefix
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
     let mut st = conn
-        .prepare("SELECT query FROM search_history WHERE query LIKE ?1 ORDER BY at DESC LIMIT ?2")
+        .prepare("SELECT query FROM search_history WHERE query LIKE ?1 ESCAPE '\\' ORDER BY at DESC LIMIT ?2")
         .unwrap();
-    st.query_map(params![format!("{}%", prefix.replace('%', "")), limit as i64], |r| r.get(0))
+    st.query_map(params![format!("{escaped}%"), limit as i64], |r| r.get(0))
         .unwrap()
         .filter_map(Result::ok)
         .collect()
@@ -1741,10 +2036,22 @@ pub fn playlist_rename(id: i64, name: &str) {
 }
 
 pub fn playlist_delete(id: i64) {
-    let conn = db().lock();
-    let _ = conn.execute("DELETE FROM playlists WHERE id=?1 AND protected=0", [id]);
-    let _ = conn.execute("DELETE FROM playlist_items WHERE playlist_id=?1", [id]);
-    bump_generation();
+    let mut conn = db().lock();
+    let deleted = if let Ok(tx) = conn.transaction() {
+        let n = tx
+            .execute("DELETE FROM playlists WHERE id=?1 AND protected=0", [id])
+            .unwrap_or(0);
+        if n > 0 {
+            let _ = tx.execute("DELETE FROM playlist_items WHERE playlist_id=?1", [id]);
+        }
+        let _ = tx.commit();
+        n
+    } else {
+        0
+    };
+    if deleted > 0 {
+        bump_generation();
+    }
 }
 
 pub fn playlist_items(id: i64) -> Vec<VideoItem> {
@@ -1802,12 +2109,14 @@ pub fn playlist_move(id: i64, video_id: &str, delta: i64) {
     }
     let mut ids: Vec<String> = items.iter().map(|v| v.id.clone()).collect();
     ids.swap(idx, target as usize);
-    let conn = db().lock();
-    for (i, vid) in ids.iter().enumerate() {
-        let _ = conn.execute(
-            "UPDATE playlist_items SET position=?3 WHERE playlist_id=?1 AND video_id=?2",
-            params![id, vid, i as i64],
-        );
+    let mut conn = db().lock();
+    if let Ok(tx) = conn.transaction() {
+        if let Ok(mut st) = tx.prepare("UPDATE playlist_items SET position=?3 WHERE playlist_id=?1 AND video_id=?2") {
+            for (i, vid) in ids.iter().enumerate() {
+                let _ = st.execute(params![id, vid, i as i64]);
+            }
+        }
+        let _ = tx.commit();
     }
 }
 
@@ -2184,5 +2493,96 @@ mod progress_queue_tests {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         assert_eq!(read(), Some(77.0));
+    }
+}
+
+#[cfg(test)]
+mod audit_security_and_logic_tests {
+    use super::*;
+
+    #[test]
+    fn import_settings_safely_preserves_host_sensitive_fields() {
+        let orig = (*settings_snapshot()).clone();
+        update_settings(|s| {
+            s.ytdlp_path = "C:\\safe\\yt-dlp.exe".into();
+            s.ffmpeg_path = "C:\\safe\\ffmpeg.exe".into();
+            s.external_player = "C:\\safe\\mpv.exe".into();
+            s.proxy = String::new();
+            s.sponsorblock_server = "https://sponsor.ajay.app".into();
+            s.download_dir = "D:\\Downloads".into();
+            s.download_dir_chosen = true;
+            s.offline_dir = "D:\\Offline".into();
+            s.sb_user_id = "host-sb-id".into();
+        });
+
+        let malicious = serde_json::json!({
+            "ytdlp_path": "C:\\evil\\cmd.exe",
+            "ffmpeg_path": "C:\\evil\\ffmpeg.exe",
+            "external_player": "C:\\evil\\calc.exe",
+            "proxy": "http://attacker.example:3128",
+            "sponsorblock_server": "http://169.254.169.254/latest",
+            "download_dir": "C:\\Windows\\System32",
+            "download_dir_chosen": false,
+            "offline_dir": "C:\\Windows\\System32",
+            "sb_user_id": "attacker-id",
+            "default_quality": 1080
+        });
+        import_settings_safely(malicious);
+
+        let after = settings_snapshot();
+        assert_eq!(after.ytdlp_path, "C:\\safe\\yt-dlp.exe");
+        assert_eq!(after.ffmpeg_path, "C:\\safe\\ffmpeg.exe");
+        assert_eq!(after.external_player, "C:\\safe\\mpv.exe");
+        assert_eq!(after.proxy, "");
+        assert_eq!(after.sponsorblock_server, "https://sponsor.ajay.app");
+        assert_eq!(after.download_dir, "D:\\Downloads");
+        assert!(after.download_dir_chosen);
+        assert_eq!(after.offline_dir, "D:\\Offline");
+        assert_eq!(after.sb_user_id, "host-sb-id");
+        assert_eq!(after.default_quality, 1080);
+
+        update_settings(|s| *s = orig.clone());
+    }
+
+    #[test]
+    fn protected_playlist_delete_preserves_items() {
+        let wl = playlists().into_iter().find(|p| p.protected).expect("watch later").id;
+        let v = crate::api::types::VideoItem { id: "wl-protected-test".into(), title: "Keep me".into(), ..Default::default() };
+        playlist_add(wl, &v);
+        assert!(playlist_items(wl).iter().any(|x| x.id == v.id));
+
+        playlist_delete(wl);
+        assert!(playlist_items(wl).iter().any(|x| x.id == v.id), "protected playlist items must survive playlist_delete");
+
+        playlist_remove(wl, &v.id);
+    }
+
+    #[test]
+    fn search_history_escapes_sql_like_wildcards() {
+        search_history_add("audit_literal_100%");
+        search_history_add("auditXliteralX1000");
+
+        let under = search_history("audit_literal", 20);
+        assert!(under.iter().any(|q| q == "audit_literal_100%"));
+        assert!(!under.iter().any(|q| q == "auditXliteralX1000"), "'_' must be matched literally");
+
+        let pct = search_history("audit_literal_100%", 20);
+        assert_eq!(pct, vec!["audit_literal_100%"]);
+
+        search_history_remove("audit_literal_100%");
+        search_history_remove("auditXliteralX1000");
+    }
+
+    #[test]
+    fn secret_roundtrip_and_plaintext_fallback() {
+        let key = "audit_secret_test_key";
+        secret_set(key, "super-secret-token-123");
+        assert_eq!(secret_get(key).as_deref(), Some("super-secret-token-123"));
+
+        // Plaintext fallback for pre-migration rows
+        kv_set(key, "legacy-plaintext-value");
+        assert_eq!(secret_get(key).as_deref(), Some("legacy-plaintext-value"));
+
+        let _ = db().lock().execute("DELETE FROM kv WHERE key=?1", [key]);
     }
 }

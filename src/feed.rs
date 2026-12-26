@@ -549,7 +549,8 @@ pub fn channel_statuses() -> HashMap<String, ChannelStatus> {
     }
     let now = crate::api::json::now();
     let seen_map = store::channel_seen_map();
-    let watched_ids: HashSet<String> = store::progress_map().into_keys().collect();
+    let watched_ids = store::history_video_ids();
+    let cached_feeds = store::feed_cache_all();
     let hide_shorts = store::settings_snapshot().hide_shorts;
     let obs = observed_feed().read();
     let live = live_state().read();
@@ -588,15 +589,17 @@ pub fn channel_statuses() -> HashMap<String, ChannelStatus> {
                 }
             }
         }
-        if let Some((cached_vids, cache_at)) = store::feed_cache_get(&sub.channel_id) {
+        if let Some((cached_vids, cache_at)) = cached_feeds.get(&sub.channel_id) {
+            let cache_at = *cache_at;
             has_data = true;
             // live flags in the cache only count from the cache's own time
             let cache_is_older = fetched_at > cache_at;
             if fetched_at == 0 {
                 fetched_at = cache_at;
             }
-            for mut v in cached_vids {
+            for v in cached_vids {
                 if seen_vids.insert(v.id.clone()) {
+                    let mut v = v.clone();
                     if cache_is_older && now.saturating_sub(cache_at) > LIVE_STALE_SECS {
                         v.is_live = false;
                     }

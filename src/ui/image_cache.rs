@@ -7,7 +7,6 @@
 use gpui_kit::*;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use futures::channel::oneshot;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
@@ -106,7 +105,7 @@ async fn fetch_in_background(url: String) -> anyhow::Result<Arc<RenderImage>> {
 
 /// Downloads an image and decodes it (BGRA, like gpui), shrinking oversized ones.
 fn fetch_decode(url: &str) -> anyhow::Result<Arc<RenderImage>> {
-    let bytes = crate::api::http::get_bytes(url, &[])?;
+    let bytes = crate::api::http::get_image_bytes(url)?;
     if let Some(frames) = animated(&bytes) {
         return Ok(Arc::new(RenderImage::new(frames)));
     }
@@ -200,7 +199,7 @@ struct Entry {
 }
 
 pub struct LruImageCache {
-    items: HashMap<u64, Entry>,
+    items: HashMap<Resource, Entry>,
     gen_: u64,
     tick: u64,
     /// sum of `bytes` over `items`
@@ -243,12 +242,6 @@ pub fn init(cx: &mut App) -> Entity<LruImageCache> {
     e
 }
 
-fn key(r: &Resource) -> u64 {
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    r.hash(&mut h);
-    h.finish()
-}
-
 fn size_of(img: &Arc<RenderImage>) -> usize {
     let s = img.size(0);
     (s.width.0.max(0) as usize) * (s.height.0.max(0) as usize) * 4 * img.frame_count().max(1)
@@ -258,7 +251,7 @@ impl ImageCache for LruImageCache {
     fn load(&mut self, resource: &Resource, window: &mut Window, cx: &mut App) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
         self.tick += 1;
         let (g, t, now) = (self.gen_, self.tick, std::time::Instant::now());
-        let e = self.items.entry(key(resource)).or_insert_with(|| Entry { item: Slot::new(resource, cx), used_gen: g, used_tick: t, used_at: now, bytes: 0 });
+        let e = self.items.entry(resource.clone()).or_insert_with(|| Entry { item: Slot::new(resource, cx), used_gen: g, used_tick: t, used_at: now, bytes: 0 });
         e.used_gen = g;
         e.used_tick = t;
         e.used_at = now;
@@ -314,8 +307,13 @@ impl LruImageCache {
         if self.total <= BUDGET_BYTES {
             return false;
         }
-        let mut old: Vec<(u64, u64, u64)> = self.items.iter().filter(|(_, e)| may_free(e)).map(|(k, e)| (e.used_gen, e.used_tick, *k)).collect();
-        old.sort_unstable();
+        let mut old: Vec<(u64, u64, Resource)> = self
+            .items
+            .iter()
+            .filter(|(_, e)| may_free(e))
+            .map(|(k, e)| (e.used_gen, e.used_tick, k.clone()))
+            .collect();
+        old.sort_unstable_by_key(|(g, t, _)| (*g, *t));
         let mut freed = false;
         for (_, _, k) in old {
             if self.total <= BUDGET_BYTES * 3 / 4 {

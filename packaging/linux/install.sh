@@ -17,7 +17,8 @@ fi
 mkdir -p "$bin" "$apps" "$icons"
 install -m 755 "$here/streamtube" "$bin/streamtube"
 install -m 644 "$here/streamtube.png" "$icons/streamtube.png"
-sed "s|^Exec=streamtube|Exec=$bin/streamtube|" "$here/streamtube.desktop" > "$apps/streamtube.desktop"
+escaped_bin=$(printf '%s' "$bin" | sed 's/[\\&|]/\\&/g')
+sed "s|^Exec=streamtube|Exec=\"$escaped_bin/streamtube\"|" "$here/streamtube.desktop" > "$apps/streamtube.desktop"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" >/dev/null 2>&1 || true
 # streamtube:// links (the browser userscript) open the app
 command -v xdg-mime >/dev/null 2>&1 && xdg-mime default streamtube.desktop x-scheme-handler/streamtube >/dev/null 2>&1 || true

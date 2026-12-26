@@ -41,7 +41,7 @@ struct Session {
 fn session() -> &'static Mutex<Option<Arc<Session>>> {
     static S: OnceLock<Mutex<Option<Arc<Session>>>> = OnceLock::new();
     S.get_or_init(|| {
-        let s: Option<Session> = crate::store::kv_get("web_session").and_then(|s| serde_json::from_str(&s).ok());
+        let s: Option<Session> = crate::store::secret_get("web_session").and_then(|s| serde_json::from_str(&s).ok());
         let s = s.filter(|s| has_login(&s.cookies)).map(|mut s| {
             if s.history_key.is_none() {
                 s.history_key = Some(rand::random());
@@ -54,7 +54,7 @@ fn session() -> &'static Mutex<Option<Arc<Session>>> {
 }
 
 fn save(s: Option<&Session>) {
-    crate::store::kv_set("web_session", &s.map(|s| serde_json::to_string(s).unwrap_or_default()).unwrap_or_default());
+    crate::store::secret_set("web_session", &s.map(|s| serde_json::to_string(s).unwrap_or_default()).unwrap_or_default());
 }
 
 fn has_login(c: &BTreeMap<String, String>) -> bool {
@@ -127,10 +127,33 @@ fn connect(cookies: BTreeMap<String, String>, page_id: Option<String>) -> Result
     Ok(name)
 }
 
+/// RAII guard for a temporary Netscape `cookies.txt` file passed to `yt-dlp`.
+/// Always removes the file on drop (including early returns and panics).
+pub struct CookieFile(PathBuf);
+
+impl AsRef<std::path::Path> for CookieFile {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for CookieFile {
+    type Target = std::path::Path;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Drop for CookieFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 /// Writes the browser sign-in's youtube.com cookies as a Netscape cookies.txt for
-/// yt-dlp, in the private profile folder under a name of its own. The caller
-/// deletes it when yt-dlp is done. None when the browser sign-in isn't connected.
-pub fn write_cookies_file() -> Option<PathBuf> {
+/// yt-dlp, in the private profile folder under a name of its own. The returned
+/// [`CookieFile`] deletes it on drop. None when the browser sign-in isn't connected.
+pub fn write_cookies_file() -> Option<CookieFile> {
     if crate::incognito::active() {
         return None;
     }
@@ -159,7 +182,7 @@ pub fn write_cookies_file() -> Option<PathBuf> {
         let _ = std::fs::remove_file(&path);
         return None;
     }
-    Some(path)
+    Some(CookieFile(path))
 }
 
 /// Deletes cookie files a crashed run left behind (they hold the sign-in).

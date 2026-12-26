@@ -4,7 +4,7 @@ use crate::i18n::{t, tf};
 use super::*;
 use crate::api::innertube;
 use crate::api::{auth, types::{PlaylistItem, VideoItem}};
-use crate::player::controller::{KeyboardFeedback, Player, new_tab_player, player, set_active_player};
+use crate::player::controller::{KeyboardFeedback, Player, new_tab_player, new_tab_player_with_incognito, player, set_active_player};
 use crate::player::view::PlayerView;
 use crate::store;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -219,6 +219,7 @@ pub fn window_closed(id: WindowId, cx: &mut App) {
     } else {
         crate::incognito::set_tab(false);
     }
+    crate::idle_inhibit::remove_window(cx, id);
 }
 
 /// Live tab payload transferred between windows without reloading the page or stopping playback.
@@ -1031,7 +1032,7 @@ pub fn open_in_new_tab_offline(video: VideoItem, path: String, incognito: bool, 
         if is_incog && !prev_incog {
             crate::incognito::set_tab(true);
         }
-        let p = new_tab_player(cx);
+        let p = new_tab_player_with_incognito(is_incog, cx);
         p.update(cx, |pl, cx| {
             pl.reset_queue();
             pl.play_offline(video, path, false, None, cx);
@@ -2925,7 +2926,7 @@ impl AppView {
         } else if is_primary {
             player(cx)
         } else {
-            let wp = new_tab_player(cx);
+            let wp = new_tab_player_with_incognito(initial_incognito, cx);
             set_active_player(wp.clone(), cx);
             wp
         };
@@ -2987,7 +2988,7 @@ impl AppView {
         }));
         let vis_app = cx.entity().downgrade();
         subs.push(window.observe_window_visibility(move |vis, window, cx| {
-            crate::idle_inhibit::set_main_visible(cx, vis.is_visible());
+            crate::idle_inhibit::set_window_visible(cx, window.window_handle().window_id(), vis.is_visible());
             // automatic picture-in-picture on minimize (deferred: it opens or closes
             // another window); its player keeps playing below
             let minimized = !vis.is_visible() && window_minimized(window);
@@ -3600,6 +3601,11 @@ impl AppView {
         // session's final progress/ping and exiting drops Incognito playback silently.
         let active_player = player(cx);
         let mut players: Vec<Entity<Player>> = vec![active_player];
+        for p in crate::player::controller::tab_players(cx) {
+            if !players.contains(&p) {
+                players.push(p);
+            }
+        }
         for tab in &self.tabs {
             if let Some(p) = &tab.player
                 && !players.contains(p) {
@@ -3988,9 +3994,14 @@ impl AppView {
 
     fn activate_tab_player(&mut self, index: usize, cx: &mut Context<Self>) {
         self.tabs[index].last_active = std::time::Instant::now();
-        let selected = self.tabs[index].player.get_or_insert_with(|| new_tab_player(cx)).clone();
+        let tab_incog = self.tabs[index].incognito;
+        let selected = self.tabs[index]
+            .player
+            .get_or_insert_with(|| new_tab_player_with_incognito(tab_incog, cx))
+            .clone();
         set_active_player(selected.clone(), cx);
         selected.update(cx, |p, cx| {
+            p.set_tab_incognito(tab_incog);
             p.set_window_hidden(false, cx);
             p.set_foreground(true, cx);
         });

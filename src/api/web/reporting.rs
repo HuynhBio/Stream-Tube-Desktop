@@ -54,18 +54,31 @@ pub(in crate::api) fn sts() -> Option<u64> {
 /// page, kept for an hour; the pin is the fallback.
 pub(in crate::api) fn web_client_version() -> &'static str {
     static V: Mutex<Option<(&'static str, Instant)>> = Mutex::new(None);
-    if let Some((v, at)) = *V.lock()
-        && at.elapsed() < Duration::from_secs(3600) {
-            return v;
-        }
+    let prev = {
+        let guard = V.lock();
+        if let Some((v, at)) = *guard
+            && at.elapsed() < Duration::from_secs(3600) {
+                return v;
+            }
+        guard.map(|(v, _)| v)
+    };
     let found = (|| -> Option<&'static str> {
         let html = String::from_utf8(
             http::get_bytes("https://www.youtube.com/embed/aqz-KE-bpKQ", &[]).ok()?,
         )
         .ok()?;
-        client_version_in(&html).map(|v| Box::leak(v.to_owned().into_boxed_str()) as &'static str)
+        let scraped = client_version_in(&html)?;
+        if scraped == super::WEB_VERSION {
+            return Some(super::WEB_VERSION);
+        }
+        if let Some(p) = prev
+            && p == scraped
+        {
+            return Some(p);
+        }
+        Some(Box::leak(scraped.to_owned().into_boxed_str()) as &'static str)
     })();
-    let v = found.unwrap_or(super::WEB_VERSION);
+    let v = found.or(prev).unwrap_or(super::WEB_VERSION);
     *V.lock() = Some((v, Instant::now()));
     v
 }
@@ -342,16 +355,28 @@ fn report(watch: &mut Watch, position: f64, playing: bool, final_report: bool) {
 }
 
 fn worker(rx: mpsc::Receiver<Event>) {
-    let mut active: Option<ActivePlayback> = None;
+    let mut active: std::collections::HashMap<u64, ActivePlayback> = std::collections::HashMap::new();
     while let Ok(event) = rx.recv() {
         match event {
             Event::Start(start) => {
+                if active.len() >= 16
+                    && let Some(&oldest_key) = active
+                        .iter()
+                        .min_by_key(|(_, p)| p.last_start_attempt)
+                        .map(|(k, _)| k)
+                {
+                    active.remove(&oldest_key);
+                }
                 let watch = begin(&start);
-                active = Some(ActivePlayback {
-                    start,
-                    watch,
-                    last_start_attempt: Instant::now(),
-                });
+                let serial = start.serial;
+                active.insert(
+                    serial,
+                    ActivePlayback {
+                        start,
+                        watch,
+                        last_start_attempt: Instant::now(),
+                    },
+                );
             }
             Event::Progress {
                 serial,
@@ -359,7 +384,7 @@ fn worker(rx: mpsc::Receiver<Event>) {
                 playing,
                 force,
             } => {
-                let Some(playback) = active.as_mut().filter(|p| p.start.serial == serial) else {
+                let Some(playback) = active.get_mut(&serial) else {
                     continue;
                 };
                 if playback.watch.is_none()
@@ -374,7 +399,7 @@ fn worker(rx: mpsc::Receiver<Event>) {
                     }
             }
             Event::Seek { serial, position } => {
-                if let Some(playback) = active.as_mut().filter(|p| p.start.serial == serial) {
+                if let Some(playback) = active.get_mut(&serial) {
                     playback.start.position = position;
                     if let Some(watch) = &mut playback.watch {
                         watch.last_cmt = position;
@@ -382,15 +407,12 @@ fn worker(rx: mpsc::Receiver<Event>) {
                 }
             }
             Event::Stop { serial, position } => {
-                if active.as_ref().is_some_and(|p| p.start.serial == serial)
-                    && let Some(mut watch) = active.take().and_then(|p| p.watch) {
-                        report(&mut watch, position, false, true);
-                    }
+                if let Some(mut watch) = active.remove(&serial).and_then(|p| p.watch) {
+                    report(&mut watch, position, false, true);
+                }
             }
             Event::Abandon { serial } => {
-                if active.as_ref().is_some_and(|p| p.start.serial == serial) {
-                    active = None;
-                }
+                active.remove(&serial);
             }
             Event::Flush(done) => {
                 let _ = done.send(());
@@ -438,13 +460,15 @@ pub struct PlaybackReport {
     started: bool,
 }
 
+static NEXT_REPORT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 impl PlaybackReport {
-    pub fn new(video_id: String, serial: u64) -> Option<Self> {
+    pub fn new(video_id: String, _load_serial: u64) -> Option<Self> {
         Some(Self {
             account: Account::current()?,
             recording_revision: crate::store::history_recording_revision()?,
             video_id,
-            serial,
+            serial: NEXT_REPORT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             started: false,
         })
     }

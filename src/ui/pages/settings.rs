@@ -185,7 +185,9 @@ impl SettingsPage {
                     let mut c = std::process::Command::new(p);
                     c.arg("--version");
                     crate::api::streams::hide_window(&mut c);
-                    c.output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                    crate::api::http::output_with_timeout(&mut c, std::time::Duration::from_secs(5))
+                        .ok()
+                        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
                 })
             })
             .await;
@@ -459,6 +461,9 @@ fn after_change(id: &str, window: &mut Window, cx: &mut App) {
                     p.update(cx, |pl, _| pl.clear_auto_pause());
                 }
             }
+        }
+        if id == "sb2" {
+            crate::api::streams::clear_cache();
         }
         apply_theme(Some(window), cx);
         crate::player::controller::apply_settings(cx);
@@ -2371,8 +2376,11 @@ impl SettingsPage {
                             pill("dl-dir-open", Some("folder-open"), "Open folder", cx)
                                 .flex_none()
                                 .on_click(move |_, _, _| {
-                                    let _ = std::fs::create_dir_all(&dl_dir_open);
-                                    let _ = open::that(&dl_dir_open);
+                                    let dir = dl_dir_open.clone();
+                                    std::thread::spawn(move || {
+                                        let _ = std::fs::create_dir_all(&dir);
+                                        let _ = open::that_detached(&dir);
+                                    });
                                 }),
                         ),
                     cx,
@@ -2459,8 +2467,11 @@ impl SettingsPage {
                             }))
                         })
                         .child(pill("off-dir-open", Some("folder-open"), "Open folder", cx).on_click(move |_, _, _| {
-                            let _ = std::fs::create_dir_all(&dir_open);
-                            let _ = open::that(&dir_open);
+                            let dir = dir_open.clone();
+                            std::thread::spawn(move || {
+                                let _ = std::fs::create_dir_all(&dir);
+                                let _ = open::that_detached(&dir);
+                            });
                         })),
                     cx,
                 ))
@@ -2742,7 +2753,6 @@ impl SettingsPage {
                         if s.stream_backend == "innertube" { "visionos".to_string() } else { s.stream_backend.clone() },
                         |s, v| {
                             s.stream_backend = v;
-                            crate::api::streams::clear_cache();
                         },
                         cx,
                     ),

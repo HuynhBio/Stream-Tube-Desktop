@@ -189,15 +189,35 @@ struct Proxy {
 fn proxy() -> Option<&'static Proxy> {
     static P: OnceLock<Option<Proxy>> = OnceLock::new();
     P.get_or_init(|| {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        const MAX_ACTIVE_CONNS: usize = 128;
+        static ACTIVE_CONNS: AtomicUsize = AtomicUsize::new(0);
+        struct ConnGuard;
+        impl Drop for ConnGuard {
+            fn drop(&mut self) {
+                ACTIVE_CONNS.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
         let listener = TcpListener::bind("127.0.0.1:0").ok()?;
         let port = listener.local_addr().ok()?.port();
         std::thread::Builder::new()
             .name("stream-proxy".into())
             .spawn(move || {
                 for conn in listener.incoming().flatten() {
-                    std::thread::spawn(move || {
-                        let _ = serve(conn);
-                    });
+                    if ACTIVE_CONNS.fetch_add(1, Ordering::AcqRel) >= MAX_ACTIVE_CONNS {
+                        ACTIVE_CONNS.fetch_sub(1, Ordering::AcqRel);
+                        continue;
+                    }
+                    if std::thread::Builder::new()
+                        .name("stream-proxy-conn".into())
+                        .spawn(move || {
+                            let _guard = ConnGuard;
+                            let _ = serve(conn);
+                        })
+                        .is_err()
+                    {
+                        ACTIVE_CONNS.fetch_sub(1, Ordering::AcqRel);
+                    }
                 }
             })
             .ok()?;
@@ -209,6 +229,33 @@ fn proxy() -> Option<&'static Proxy> {
         Some(Proxy { port, token, table: Mutex::new(StreamTable::default()) })
     })
     .as_ref()
+}
+
+/// Clears cached playlists and opening prefetches without breaking active playing streams.
+pub(crate) fn clear_caches() {
+    PLAYLISTS.lock().clear();
+    if let Some(o) = OPENING.lock().as_mut() {
+        o.generation += 1;
+        o.slots.clear();
+        o.bytes = 0;
+    }
+    OPENING_READY.notify_all();
+    if let Some(a) = ADAPTIVE_OPENING.lock().as_mut() {
+        a.generation += 1;
+        a.slots.clear();
+    }
+    ADAPTIVE_OPENING_READY.notify_all();
+}
+
+/// Clears all proxy caches including registered active stream URLs (called on Incognito toggle
+/// after all players have been stopped).
+pub(crate) fn clear_all_for_incognito() {
+    clear_caches();
+    if let Some(p) = proxy() {
+        let mut tbl = p.table.lock();
+        tbl.streams.clear();
+        tbl.by_key.clear();
+    }
 }
 
 impl Proxy {
@@ -235,9 +282,19 @@ fn register(p: &Proxy, url: &str, len: Option<u64>, mime: &str) -> u64 {
     p.table.lock().register(url, len, mime)
 }
 
+pub(crate) fn is_googlevideo_url(raw: &str) -> bool {
+    let Ok(u) = url::Url::parse(raw) else { return false };
+    if !matches!(u.scheme(), "https" | "http") {
+        return false;
+    }
+    let Some(host) = u.host_str() else { return false };
+    let lower = host.to_ascii_lowercase();
+    lower == "googlevideo.com" || lower.ends_with(".googlevideo.com")
+}
+
 /// Returns a local URL that serves `url` to mpv. Non-googlevideo URLs pass through.
 pub fn local_url(url: &str, len: Option<u64>, mime: &str) -> String {
-    if !url.contains("googlevideo.com") {
+    if !is_googlevideo_url(url) {
         return url.to_string();
     }
     let Some(p) = proxy() else { return url.to_string() };
@@ -550,6 +607,12 @@ fn serve_playlist(conn: &mut TcpStream, p: &Proxy, url: &str, max_height: u32, a
                 }
     }
     let Some(text) = text else {
+        // Never emit a direct 302 redirect when a user proxy is configured (would leak real IP)
+        // or if the URL contains header-injection characters.
+        if crate::store::proxy_setting().is_some() || url.contains(['\r', '\n']) {
+            conn.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
+            return conn.flush();
+        }
         // A DPI-shaped link can delay the TLS handshake past every retry. Let
         // mpv's libcurl try the same playlist directly: its TLS fingerprint
         // differs and it can succeed where our agent keeps timing out.
@@ -594,6 +657,12 @@ fn serve_pass(conn: &mut TcpStream, url: &str, range: Option<(u64, Option<u64>)>
         }
     }
     let Some(r) = open_pass(url, range) else {
+        // Never emit a direct 302 redirect when a user proxy is configured (would leak real IP)
+        // or if the URL contains header-injection characters.
+        if crate::store::proxy_setting().is_some() || url.contains(['\r', '\n']) {
+            conn.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
+            return conn.flush();
+        }
         // Same fallback as for playlists: redirect the segment to mpv's
         // libcurl instead of returning 502 when our agent cannot reach the CDN.
         write!(conn, "HTTP/1.1 302 Found\r\nLocation: {url}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
@@ -742,11 +811,14 @@ fn fetch_range(url: &str, start: u64, end: u64) -> Result<ureq::http::Response<u
 
 fn serve(mut conn: TcpStream) -> std::io::Result<()> {
     conn.set_nodelay(true).ok();
-    let mut reader = BufReader::new(conn.try_clone()?);
+    let _ = conn.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+    let mut reader = BufReader::new(std::io::Read::take(conn.try_clone()?, 16 * 1024));
     let mut request_line = String::new();
-    reader.read_line(&mut request_line)?;
+    if reader.read_line(&mut request_line)? == 0 {
+        return Ok(());
+    }
     let mut range: Option<(u64, Option<u64>)> = None;
-    loop {
+    for _ in 0..64 {
         let mut line = String::new();
         if reader.read_line(&mut line)? == 0 || line == "\r\n" || line == "\n" {
             break;
@@ -760,6 +832,8 @@ fn serve(mut conn: TcpStream) -> std::io::Result<()> {
                 }
             }
     }
+    drop(reader);
+    let _ = conn.set_read_timeout(None);
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or("");
     let path = parts.next().unwrap_or("");
@@ -878,6 +952,7 @@ fn serve(mut conn: TcpStream) -> std::io::Result<()> {
     let mut stalls = 0;
     let mut buf = vec![0u8; 64 * 1024];
     while pos <= end {
+        let before = pos;
         let size = if first { FIRST_CHUNK } else { CHUNK };
         first = false;
         let chunk_end = pos.saturating_add(size - 1).min(end);
@@ -948,6 +1023,9 @@ fn serve(mut conn: TcpStream) -> std::io::Result<()> {
                 _ => return Err(std::io::Error::new(std::io::ErrorKind::ConnectionReset, "upstream stream unavailable")),
             }
         }
+        if pos > before && (pos > chunk_end || pos - before >= 16 * 1024) {
+            stalls = 0;
+        }
         if pos <= chunk_end {
             // upstream ended early; retry from where we are (but don't spin forever)
             stalls += 1;
@@ -1017,12 +1095,9 @@ pub(super) fn prefetch_opening(master_url: &str, max_height: u32, audio: Option<
         std::thread::spawn(move || {
             // Reuse PLAYLISTS cache (e.g. audio playlist already fetched by hls_variants)
             // instead of fetching the same audio playlist a second time (#711, #712).
-            let text = PLAYLISTS
-                .lock()
-                .iter()
-                .find(|(key, _)| *key == url)
-                .map(|(_, t)| t.clone())
-                .or_else(|| fetch_text(&url));
+            // Use `cached_vod_playlist` so the PLAYLISTS mutex guard is dropped BEFORE
+            // `fetch_text` runs (which calls `remember_vod_playlist` and re-locks PLAYLISTS).
+            let text = cached_vod_playlist(&url).or_else(|| fetch_text(&url));
             finish(generation, &url, text.as_ref().map(|t| (Arc::<[u8]>::from(t.as_bytes()), Arc::from("application/vnd.apple.mpegurl"))));
             let Some(text) = text else { return };
             // byte-range playlists share one file: leave those to mpv
@@ -1223,7 +1298,7 @@ fn can_prefetch_adaptive_url(url: &str) -> bool {
     if url.starts_with("http://127.0.0.1:") {
         return true;
     }
-    url.contains("googlevideo.com") && (url.starts_with("https://") || url.starts_with("http://"))
+    is_googlevideo_url(url)
 }
 
 /// Prefetches `0..FIRST_CHUNK` in parallel for the given `(url, known_len)` streams.
@@ -1820,5 +1895,27 @@ mod live_proxy_tests {
         let rest = r.read_to_end(&mut slow);
         eprintln!("{id}: segment {} bytes, paused read got {} ({rest:?})", full.len(), slow.len());
         assert!(slow == full, "the paused read lost part of the segment");
+    }
+
+    #[test]
+    fn is_googlevideo_url_requires_real_googlevideo_host() {
+        assert!(super::is_googlevideo_url("https://rr1---sn-abc.googlevideo.com/videoplayback?id=1"));
+        assert!(super::is_googlevideo_url("https://googlevideo.com/videoplayback"));
+        assert!(!super::is_googlevideo_url("https://evil.example/?googlevideo.com"));
+        assert!(!super::is_googlevideo_url("https://notgooglevideo.com/videoplayback"));
+        assert!(!super::is_googlevideo_url("http://127.0.0.1/googlevideo.com"));
+    }
+
+    #[test]
+    fn cached_vod_playlist_drops_lock_before_or_else_remember() {
+        let url = "https://rr1.googlevideo.com/playlist/deadlock-regression-test.m3u8";
+        let body: std::sync::Arc<str> = "#EXTM3U\n#EXT-X-ENDLIST\n".into();
+        let got = super::cached_vod_playlist(url).or_else(|| {
+            super::remember_vod_playlist(url, body.clone());
+            Some(body.clone())
+        });
+        assert_eq!(got.as_deref(), Some("#EXTM3U\n#EXT-X-ENDLIST\n"));
+        super::PLAYLISTS.lock().retain(|(k, _)| k != url);
+        assert!(super::cached_vod_playlist(url).is_none());
     }
 }

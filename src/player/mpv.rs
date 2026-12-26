@@ -532,16 +532,22 @@ impl Mpv {
                 return Err(anyhow!("mpv_create failed"));
             }
             for (k, v) in options {
-                let k = CString::new(*k)?;
-                let v = CString::new(*v)?;
+                let (Ok(k), Ok(v)) = (CString::new(*k), CString::new(*v)) else {
+                    (f.terminate_destroy)(h);
+                    return Err(anyhow!("invalid NUL byte in mpv option"));
+                };
                 (f.set_option_string)(h, k.as_ptr(), v.as_ptr());
             }
             let rc = (f.initialize)(h);
             if rc < 0 {
+                (f.terminate_destroy)(h);
                 return Err(anyhow!("mpv_initialize failed: {}", err_str(rc)));
             }
             for (i, (name, fmt)) in OBSERVED.iter().enumerate() {
-                let n = CString::new(*name)?;
+                let Ok(n) = CString::new(*name) else {
+                    (f.terminate_destroy)(h);
+                    return Err(anyhow!("invalid NUL byte in observed property"));
+                };
                 (f.observe_property)(h, i as u64, n.as_ptr(), *fmt);
             }
             let render = Arc::new(RenderShared {
@@ -555,7 +561,7 @@ impl Mpv {
                 pace_high_speed: AtomicBool::new(false),
             });
             // render context
-            let api = CString::new("sw")?;
+            let api = CString::new("sw").expect("static literal has no NUL");
             let mut params = [
                 mpv_render_param { kind: RP_API_TYPE, data: api.as_ptr() as *mut c_void },
                 mpv_render_param { kind: 0, data: std::ptr::null_mut() },
@@ -566,15 +572,14 @@ impl Mpv {
                 (f.terminate_destroy)(h);
                 return Err(anyhow!("render context: {}", err_str(rc)));
             }
-            (f.rc_set_update_callback)(rctx, Some(on_render_update), Arc::as_ptr(&render) as *mut c_void);
 
             let handle = Arc::new(Handle(h));
             let mpv = Arc::new(Mpv { h: handle.clone(), render: render.clone(), threads: Mutex::new(Vec::new()) });
 
-            // event thread
+            // event thread (index 0: `Mpv::drop` sends `quit` and joins this after the render thread)
             let ev_handle = handle.clone();
             let ev_cb = events.clone();
-            let t1 = std::thread::Builder::new().name("mpv-events".into()).spawn(move || {
+            let t1 = match std::thread::Builder::new().name("mpv-events".into()).spawn(move || {
                 let (_, f) = lib().unwrap();
                 loop {
                     let e = (f.wait_event)(ev_handle.0, -1.0);
@@ -631,13 +636,24 @@ impl Mpv {
                 }
                 #[cfg(windows)]
                 set_playback_awake(false);
-            })?;
+            }) {
+                Ok(t) => t,
+                Err(err) => {
+                    (f.rc_free)(rctx);
+                    return Err(err.into());
+                }
+            };
+            mpv.threads.lock().push(t1);
+
+            // Register callback only once `t1` is tracked and before spawning `t2`;
+            // if `t2` fails to spawn, clear callback & free `rctx` before `mpv` drops.
+            (f.rc_set_update_callback)(rctx, Some(on_render_update), Arc::as_ptr(&render) as *mut c_void);
 
             // render thread
             let r = render.clone();
             let frame_cb = events.clone();
             let rc_ptr = RenderCtx(rctx);
-            let t2 = std::thread::Builder::new().name("mpv-render".into()).spawn(move || {
+            let t2 = match std::thread::Builder::new().name("mpv-render".into()).spawn(move || {
                 let rc_ptr = rc_ptr;
                 let (_, f) = lib().unwrap();
                 let mut buf: Vec<Block> = Vec::new();
@@ -744,8 +760,15 @@ impl Mpv {
                     frame_cb(MpvEvent::Frame);
                 }
                 (f.rc_free)(rc_ptr.0);
-            })?;
-            mpv.threads.lock().extend([t1, t2]);
+            }) {
+                Ok(t) => t,
+                Err(err) => {
+                    (f.rc_set_update_callback)(rctx, None, std::ptr::null_mut());
+                    (f.rc_free)(rctx);
+                    return Err(err.into());
+                }
+            };
+            mpv.threads.lock().push(t2);
             Ok(mpv)
         }
     }

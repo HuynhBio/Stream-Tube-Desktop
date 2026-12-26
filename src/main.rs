@@ -101,7 +101,14 @@ pub(crate) fn flush_watch_history(cx: &mut App) {
         return;
     }
     cx.set_global(WatchHistoryFlushed);
-    player::controller::player(cx).update(cx, |p, _| p.finish_playback_history());
+    let active = player::controller::player(cx);
+    let mut players = player::controller::tab_players(cx);
+    if !players.contains(&active) {
+        players.push(active);
+    }
+    for p in players {
+        p.update(cx, |pl, _| pl.finish_playback_history());
+    }
     // The network worker does not depend on the UI thread. GPUI only allows
     // 200 ms for async quit handlers, so wait here with a bounded exit delay.
     if let Some(pending) = api::web::pending_reports()
@@ -184,7 +191,9 @@ fn main() {
             .expect("failed to open window");
             perf::mark("window open");
             ui::app_icon::apply(cx);
-            links::register_scheme();
+            if !store::is_portable() {
+                links::register_scheme();
+            }
             perf::mark("icon");
             if let Some(mut rx) = incoming {
                 cx.spawn(async move |cx| {
@@ -214,6 +223,9 @@ fn main() {
             }
             cx.on_app_quit(|cx| {
                 idle_inhibit::release(cx);
+                #[cfg(target_os = "linux")]
+                mpris::clear_art_cache();
+                links::cleanup_instance_file();
                 std::future::ready(())
             })
             .detach();
@@ -228,6 +240,9 @@ fn main() {
                     }
                     flush_watch_history(cx);
                     idle_inhibit::release(cx);
+                    #[cfg(target_os = "linux")]
+                    mpris::clear_art_cache();
+                    links::cleanup_instance_file();
                     cx.quit();
                 }
             })

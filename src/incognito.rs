@@ -31,6 +31,9 @@ pub fn set(on: bool) -> bool {
     }
     crate::store::bump_history_recording_revision();
     crate::api::streams::clear_cache();
+    crate::player::proxy::clear_all_for_incognito();
+    #[cfg(target_os = "linux")]
+    crate::mpris::clear_art_cache();
     true
 }
 

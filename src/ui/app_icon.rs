@@ -103,7 +103,7 @@ pub fn apply(cx: &mut App) {
 }
 
 #[cfg(windows)]
-fn resource_id(accent: u32) -> u16 {
+pub(crate) fn resource_id(accent: u32) -> u16 {
     ACCENTS.iter().position(|a| *a == accent).map(|i| 101 + i as u16).unwrap_or(1)
 }
 
@@ -121,6 +121,7 @@ pub fn set_window_icon(window: &Window, accent: u32) {
         fn GetModuleHandleW(name: *const u16) -> isize;
     }
     const IMAGE_ICON: u32 = 1;
+    const LR_SHARED: u32 = 0x0000_8000;
     const WM_SETICON: u32 = 0x0080;
     const SM_CXICON: i32 = 11;
     const SM_CXSMICON: i32 = 49;
@@ -131,8 +132,8 @@ pub fn set_window_icon(window: &Window, accent: u32) {
         let inst = GetModuleHandleW(std::ptr::null());
         let big_size = GetSystemMetrics(SM_CXICON).max(32);
         let small_size = GetSystemMetrics(SM_CXSMICON).max(16);
-        let big = LoadImageW(inst, id, IMAGE_ICON, big_size, big_size, 0);
-        let small = LoadImageW(inst, id, IMAGE_ICON, small_size, small_size, 0);
+        let big = LoadImageW(inst, id, IMAGE_ICON, big_size, big_size, LR_SHARED);
+        let small = LoadImageW(inst, id, IMAGE_ICON, small_size, small_size, LR_SHARED);
         if big != 0 {
             SendMessageW(w.hwnd.get(), WM_SETICON, 1, big);
         }
@@ -145,6 +146,9 @@ pub fn set_window_icon(window: &Window, accent: u32) {
 /// Points the app's shortcuts (desktop, Start menu, taskbar pin) at the matching icon.
 #[cfg(windows)]
 fn update_shortcuts(accent: u32) {
+    if crate::store::is_portable() {
+        return;
+    }
     let Ok(exe) = std::env::current_exe() else { return };
     // an update reinstalls the shortcuts with the default icon, so the version and
     // the exe's timestamp are part of what "already done" means
@@ -189,6 +193,9 @@ foreach ($d in $dirs) {{
 /// The user's icon theme folder wins over the system one, so the menu icon can follow the accent.
 #[cfg(target_os = "linux")]
 fn update_menu_icon(accent: u32) {
+    if crate::store::is_portable() {
+        return;
+    }
     let png: &[u8] = match accent {
         0xFF0033 => include_bytes!("../../assets/accent/ff0033.png"),
         0xAB47BC => include_bytes!("../../assets/accent/ab47bc.png"),
@@ -199,15 +206,20 @@ fn update_menu_icon(accent: u32) {
         _ => include_bytes!("../../assets/accent/f0307e.png"),
     };
     let Some(base) = dirs::data_dir() else { return };
-    let dir = base.join("icons/hicolor/256x256/apps");
-    let path = dir.join("streamtube.png");
-    if std::fs::read(&path).map(|b| b == png).unwrap_or(false) {
-        return;
-    }
-    let _ = std::fs::create_dir_all(&dir);
-    if std::fs::write(&path, png).is_ok() {
-        // icon caches look at the folder's modification time
-        let _ = std::process::Command::new("touch").arg(base.join("icons/hicolor")).status();
-        let _ = std::process::Command::new("gtk-update-icon-cache").args(["-q", "-t", "-f"]).arg(base.join("icons/hicolor")).status();
-    }
+    std::thread::spawn(move || {
+        let dir = base.join("icons/hicolor/256x256/apps");
+        let path = dir.join("streamtube.png");
+        if std::fs::read(&path).map(|b| b == png).unwrap_or(false) {
+            return;
+        }
+        let _ = std::fs::create_dir_all(&dir);
+        if std::fs::write(&path, png).is_ok() {
+            // icon caches look at the folder's modification time
+            let _ = std::process::Command::new("touch").arg(base.join("icons/hicolor")).status();
+            let _ = std::process::Command::new("gtk-update-icon-cache")
+                .args(["-q", "-t", "-f"])
+                .arg(base.join("icons/hicolor"))
+                .status();
+        }
+    });
 }

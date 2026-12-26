@@ -33,6 +33,16 @@ fn port_file() -> std::path::PathBuf {
     crate::store::data_dir().join("instance")
 }
 
+/// Removes our `data_dir()/instance` lockfile on clean exit (only if it still holds our PID).
+pub fn cleanup_instance_file() {
+    let path = port_file();
+    if let Ok(s) = std::fs::read_to_string(&path)
+        && s.split_whitespace().nth(1).and_then(|p| p.parse::<u32>().ok()) == Some(std::process::id())
+    {
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
 /// Whether another copy of the app is running, going by the file it wrote at start.
 pub fn other_instance_running() -> bool {
     let Ok(s) = std::fs::read_to_string(port_file()) else { return false };
@@ -101,7 +111,7 @@ pub fn register_scheme() {
     });
 }
 
-/// Whether a process with this id is running.
+/// Whether a Stream Tube process with this id is running.
 pub(crate) fn process_alive(pid: u32) -> bool {
     #[cfg(windows)]
     {
@@ -111,6 +121,7 @@ pub(crate) fn process_alive(pid: u32) -> bool {
         unsafe extern "system" {
             fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
             fn GetExitCodeProcess(process: isize, code: *mut u32) -> i32;
+            fn QueryFullProcessImageNameW(process: isize, flags: u32, name: *mut u16, size: *mut u32) -> i32;
             fn CloseHandle(handle: isize) -> i32;
         }
         // SAFETY: plain Win32 calls on a handle we open and close here
@@ -121,39 +132,84 @@ pub(crate) fn process_alive(pid: u32) -> bool {
             }
             let mut code = 0u32;
             let ok = GetExitCodeProcess(h, &mut code) != 0;
+            let mut alive = !ok || code == STILL_ACTIVE;
+            if alive {
+                let mut buf = [0u16; 512];
+                let mut len = buf.len() as u32;
+                if QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len) != 0 && len > 0 {
+                    let full = String::from_utf16_lossy(&buf[..len as usize]);
+                    let stem = std::path::Path::new(&full)
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().to_ascii_lowercase())
+                        .unwrap_or_default();
+                    if !stem.starts_with("streamtube") {
+                        alive = false;
+                    }
+                }
+            }
             CloseHandle(h);
-            !ok || code == STILL_ACTIVE
+            alive
         }
     }
     #[cfg(not(windows))]
     {
-        std::path::Path::new(&format!("/proc/{pid}")).exists() || !std::path::Path::new("/proc/self").exists()
+        let proc_dir = std::path::PathBuf::from(format!("/proc/{pid}"));
+        if !std::path::Path::new("/proc/self").exists() {
+            return true;
+        }
+        if !proc_dir.exists() {
+            return false;
+        }
+        if let Ok(comm) = std::fs::read_to_string(proc_dir.join("comm")) {
+            return comm.trim().to_ascii_lowercase().contains("streamtube");
+        }
+        true
     }
 }
 
 /// Listens for links from later launches; each arrives on the returned channel.
 pub fn listen() -> Option<futures::channel::mpsc::UnboundedReceiver<String>> {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     let listener = TcpListener::bind(("127.0.0.1", 0)).ok()?;
     let port = listener.local_addr().ok()?.port();
     // Any local process can reach a loopback port, so a link is only taken with this
     // secret. It lives in the profile folder, which only this user can read.
-    let token = new_token();
+    let token = Arc::new(new_token());
     std::fs::write(port_file(), format!("{port} {} {token}", std::process::id())).ok()?;
     let (tx, rx) = futures::channel::mpsc::unbounded();
     std::thread::spawn(move || {
+        let active = Arc::new(AtomicUsize::new(0));
         for stream in listener.incoming().flatten() {
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-            let mut line = String::new();
-            // a link is short; don't let another local process feed us endless bytes
-            let mut reader = BufReader::new(std::io::Read::take(&stream, 16 * 1024));
-            if reader.read_line(&mut line).is_err() {
+            if active.fetch_add(1, Ordering::AcqRel) >= 8 {
+                active.fetch_sub(1, Ordering::AcqRel);
                 continue;
             }
-            // only our own launches speak this, and know the secret
-            let Some(arg) = parse_request(&line, &token) else { continue };
-            let _ = (&stream).write_all(b"ok\n");
-            if tx.unbounded_send(arg.to_string()).is_err() {
-                break;
+            let token = token.clone();
+            let tx = tx.clone();
+            let active_w = active.clone();
+            let spawned = std::thread::Builder::new().name("links-ipc".into()).spawn(move || {
+                struct Guard(Arc<AtomicUsize>);
+                impl Drop for Guard {
+                    fn drop(&mut self) {
+                        self.0.fetch_sub(1, Ordering::AcqRel);
+                    }
+                }
+                let _g = Guard(active_w);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+                let mut line = String::new();
+                // a link is short; don't let another local process feed us endless bytes
+                let mut reader = BufReader::new(std::io::Read::take(&stream, 16 * 1024));
+                if reader.read_line(&mut line).is_err() {
+                    return;
+                }
+                // only our own launches speak this, and know the secret
+                let Some(arg) = parse_request(&line, &token) else { return };
+                let _ = (&stream).write_all(b"ok\n");
+                let _ = tx.unbounded_send(arg.to_string());
+            });
+            if spawned.is_err() {
+                active.fetch_sub(1, Ordering::AcqRel);
             }
         }
     });

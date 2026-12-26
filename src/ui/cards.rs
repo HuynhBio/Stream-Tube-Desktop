@@ -846,7 +846,10 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool, extra_save_it
     {
         let id2 = v.id.clone();
         items.push(MenuItem::new("globe", t("Open on YouTube"), move |_, _| {
-            let _ = open::that(format!("https://www.youtube.com/watch?v={id2}"));
+            crate::ui::open_web_detached(&format!(
+                "https://www.youtube.com/watch?v={}",
+                crate::api::http::urlencode(&id2)
+            ));
         }));
     }
     if let Some(first) = items.get_mut(share_start) {
@@ -1587,7 +1590,10 @@ pub fn channel_menu_items(c: &ChannelItem) -> Vec<MenuItem> {
             copy_to_clipboard(format!("https://www.youtube.com/channel/{id}"), cx)
         }),
         MenuItem::new("globe", t("Open on YouTube"), move |_, _| {
-            let _ = open::that(format!("https://www.youtube.com/channel/{id2}"));
+            crate::ui::open_web_detached(&format!(
+                "https://www.youtube.com/channel/{}",
+                crate::api::http::urlencode(&id2)
+            ));
         }),
     ];
     let fav_cid = c.id.clone();

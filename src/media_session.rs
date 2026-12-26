@@ -49,6 +49,7 @@ pub(crate) struct Snapshot {
     pub speed: f64,
     pub state: State,
     pub live: bool,
+    pub incognito: bool,
     pub can_next: bool,
     pub can_previous: bool,
 }
@@ -66,15 +67,17 @@ impl Snapshot {
         // while loading or buffering the clock stands still, and so should the widget
         let moving = state == State::Playing && !p.loading && !p.buffering && !p.seeking;
         let live = video.is_live || p.streams.as_ref().is_some_and(|s| s.is_live);
+        let incognito = p.is_incognito();
         Some(Snapshot {
-            id: video.id.clone(),
-            title: video.title.clone(),
-            channel: video.channel_name.clone(),
+            id: if incognito { "incognito".into() } else { video.id.clone() },
+            title: if incognito { "Stream Tube".into() } else { video.title.clone() },
+            channel: if incognito { String::new() } else { video.channel_name.clone() },
             duration: if live { 0.0 } else { p.duration.max(0.0).round() },
             rate: if moving { p.speed } else { 0.0 },
             speed: p.speed,
             state,
             live,
+            incognito,
             // as the player's own buttons: the next queue item, else YouTube's "Up next"
             can_next: p.queue_pos.is_some_and(|i| i + 1 < p.queue.len()) || p.autoplay_next.is_some(),
             // the previous queue item, else the video watched before, else the start

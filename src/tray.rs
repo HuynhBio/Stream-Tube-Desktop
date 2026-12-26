@@ -41,7 +41,11 @@ fn add_icon(window: HWND) -> bool {
     // SAFETY: Both the shared icon resource and the main HWND belong to this process.
     unsafe {
         let module = GetModuleHandleW(None).ok().map(|module| HINSTANCE(module.0));
-        let Ok(app_icon) = LoadIconW(module, PCWSTR(std::ptr::dangling::<u16>())) else { return false };
+        let accent = crate::ui::app_icon::icon_accent(crate::store::settings_snapshot().accent);
+        let id = crate::ui::app_icon::resource_id(accent) as usize as *const u16;
+        let Ok(app_icon) = LoadIconW(module, PCWSTR(id)).or_else(|_| LoadIconW(module, PCWSTR(1usize as *const u16))) else {
+            return false;
+        };
         icon.hIcon = app_icon;
         if !Shell_NotifyIconW(NIM_ADD, &icon).as_bool() {
             return false;

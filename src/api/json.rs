@@ -256,7 +256,7 @@ pub fn parse_duration(s: &str) -> Option<u64> {
     let mut total = 0u64;
     for part in s.split(':') {
         let n: u64 = part.trim().parse().ok()?;
-        total = total * 60 + n;
+        total = total.checked_mul(60)?.checked_add(n)?;
     }
     Some(total)
 }
@@ -646,5 +646,12 @@ mod one_line_tests {
         let mut plain = String::from("Already fine");
         super::one_line(&mut plain);
         assert_eq!(plain, "Already fine");
+    }
+
+    #[test]
+    fn parse_duration_handles_overflow_without_panicking() {
+        assert_eq!(super::parse_duration("99999999999999999999:00"), None);
+        assert_eq!(super::parse_duration("18446744073709551615:01"), None);
+        assert_eq!(super::parse_duration("0:05"), Some(5));
     }
 }

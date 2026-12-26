@@ -10,7 +10,7 @@ name: Release
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "HuynhBioPatch-*"]
   workflow_dispatch:
 
 permissions:
@@ -39,7 +39,8 @@ jobs:
             exit 1
           fi
           version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          if [ "$TAG" != "v$version" ]; then
+          base_ver="${version%+HuynhBioPatch}"
+          if [ "$TAG" != "v$version" ] && [ "$TAG" != "$version" ] && [ "$TAG" != "HuynhBioPatch-$base_ver" ]; then
             echo "::error::tag $TAG does not match the version in Cargo.toml ($version)"
             exit 1
           fi

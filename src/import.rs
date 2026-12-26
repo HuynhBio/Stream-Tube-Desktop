@@ -135,13 +135,21 @@ pub fn import_freetube_blocked_channels(path: &Path) -> Result<usize> {
 }
 
 pub fn import_file(path: &Path) -> Result<ImportReport> {
-    let raw = std::fs::read(path)?;
+    use std::io::Read;
+    const MAX_IMPORT_BYTES: u64 = 64 * 1024 * 1024;
+    let file = std::fs::File::open(path)?;
+    let mut raw = Vec::new();
+    file.take(MAX_IMPORT_BYTES + 1).read_to_end(&mut raw)?;
+    if raw.len() as u64 > MAX_IMPORT_BYTES {
+        return Err(anyhow!("Import file exceeds the 64 MiB safety limit"));
+    }
     let text = String::from_utf8_lossy(&raw).trim_start_matches('\u{feff}').to_string();
     let mut rep = ImportReport::default();
     let trimmed = text.trim_start();
 
     // OPML
     if trimmed.starts_with("<?xml") || trimmed.starts_with("<opml") {
+        let mut subs = Vec::new();
         for part in text.split("<outline").skip(1) {
             let get = |a: &str| -> Option<String> {
                 let p = part.find(&format!("{a}=\""))? + a.len() + 2;
@@ -151,10 +159,11 @@ pub fn import_file(path: &Path) -> Result<ImportReport> {
             if let Some(url) = get("xmlUrl")
                 && let Some(id) = url.split("channel_id=").nth(1).map(|s| s.chars().take(24).collect::<String>()) {
                     let name = get("title").or_else(|| get("text")).unwrap_or_else(|| id.clone());
-                    store::subscribe(&id, &name, None);
+                    subs.push((id, name, None));
                     rep.subscriptions += 1;
                 }
         }
+        store::subscribe_batch(&subs);
         return Ok(rep);
     }
 
@@ -184,6 +193,7 @@ pub fn import_file(path: &Path) -> Result<ImportReport> {
     let mut lines = text.lines();
     let header = lines.next().unwrap_or_default().to_lowercase();
     if header.contains("channel") {
+        let mut subs = Vec::new();
         for line in lines {
             let cols = split_csv(line);
             if cols.is_empty() {
@@ -194,10 +204,11 @@ pub fn import_file(path: &Path) -> Result<ImportReport> {
                 .find_map(|c| if c.starts_with("UC") && c.len() == 24 { Some(c.clone()) } else { channel_id_from_url(c) });
             if let Some(id) = id {
                 let name = cols.get(2).cloned().filter(|n| !n.is_empty()).unwrap_or_else(|| id.clone());
-                store::subscribe(&id, &name, None);
+                subs.push((id, name, None));
                 rep.subscriptions += 1;
             }
         }
+        store::subscribe_batch(&subs);
         return Ok(rep);
     }
     Err(anyhow!("Unrecognized file format"))
@@ -226,21 +237,25 @@ fn split_csv(line: &str) -> Vec<String> {
 fn import_json_value(v: &Value, rep: &mut ImportReport) -> Result<()> {
     // Stream Tube backup (also from when the app was called Ferrotube)
     if v.get("streamtube").is_some() || v.get("ferrotube").is_some() {
+        let mut subs = Vec::new();
         for s in v["subscriptions"].as_array().into_iter().flatten() {
             if let (Some(id), Some(name)) = (s["channel_id"].as_str(), s["name"].as_str()) {
-                store::subscribe(id, name, s["avatar"].as_str());
+                subs.push((id.to_string(), name.to_string(), s["avatar"].as_str().map(str::to_string)));
                 rep.subscriptions += 1;
             }
         }
+        store::subscribe_batch(&subs);
+        let mut hist = Vec::new();
         for h in v["history"].as_array().into_iter().flatten() {
             if let Ok(vi) = serde_json::from_value::<VideoItem>(h["video"].clone()) {
                 let watched_at = parse_unix_timestamp(&h["watched_at"]).unwrap_or(0);
                 let progress = h["progress"].as_f64().unwrap_or(0.0);
                 let duration = h["duration"].as_f64().unwrap_or(0.0);
-                store::history_import_entry(&vi, watched_at, progress, duration);
+                hist.push((vi, watched_at, progress, duration));
                 rep.history += 1;
             }
         }
+        store::history_import_batch(&hist);
         for p in v["playlists"].as_array().into_iter().flatten() {
             let name = p["name"].as_str().unwrap_or("Imported");
             let id = existing_or_new_playlist(name);
@@ -260,25 +275,27 @@ fn import_json_value(v: &Value, rep: &mut ImportReport) -> Result<()> {
         }
         if let Some(s) = v.get("settings")
             && s.is_object() {
-                // a backup from another version keeps every setting that still fits
-                let st = store::settings_from_value(s.clone());
-                store::update_settings(|cur| *cur = st);
+                // a backup from another version keeps every safe setting that still fits
+                store::import_settings_safely(s.clone());
             }
         return Ok(());
     }
     // NewPipe subscriptions (entries carry a channel "url"; a one-line FreeTube
     // profiles.db has "id" instead and is handled further down)
     if let Some(subs) = newpipe_subscriptions(v) {
+        let mut batch = Vec::new();
         for s in subs {
             if let Some(id) = s["url"].as_str().and_then(channel_id_from_url) {
-                store::subscribe(&id, s["name"].as_str().unwrap_or(&id), None);
+                batch.push((id.clone(), s["name"].as_str().unwrap_or(&id).to_string(), None));
                 rep.subscriptions += 1;
             }
         }
+        store::subscribe_batch(&batch);
         return Ok(());
     }
     // YouTube Takeout watch-history.json
     if let Some(arr) = v.as_array() {
+        let mut hist = Vec::new();
         for e in arr {
             let Some(url) = e["titleUrl"].as_str() else { continue };
             let Some(id) = url.split("v=").nth(1).map(|s| s.chars().take(11).collect::<String>()) else { continue };
@@ -296,9 +313,10 @@ fn import_json_value(v: &Value, rep: &mut ImportReport) -> Result<()> {
                 ..Default::default()
             };
             let watched_at = parse_unix_timestamp(&e["time"]).unwrap_or(0);
-            store::history_import_entry(&vi, watched_at, 0.0, 0.0);
+            hist.push((vi, watched_at, 0.0, 0.0));
             rep.history += 1;
         }
+        store::history_import_batch(&hist);
         // single FreeTube playlist export array
         if rep.history == 0 {
             for p in arr {
